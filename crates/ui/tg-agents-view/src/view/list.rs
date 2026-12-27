@@ -19,8 +19,8 @@ use gpui_kit_assets::IconName;
 use tg_ui::names::{one_line, quoted};
 use tg_ui::{SessionStatus, Theme, Tone, motion, sizes};
 
-use super::render::{own_button, ringed_inside, text_like};
 use super::{AgentsView, LIST_PADDING};
+use crate::pieces::{own_button, ringed_inside, text_like};
 use crate::rows::{Fold, FolderRow, Part, Row, RowId, SessionRow, Told, told, told_folder};
 
 /// Lo que se le deja a un nombre antes de quitar lo que lleva al lado. Con esto, en una barra de

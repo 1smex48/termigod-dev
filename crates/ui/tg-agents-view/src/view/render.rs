@@ -1,20 +1,19 @@
 //! La barra entera: la cabecera, lo que ocupa el centro, los avisos y la pregunta.
 
 use gpui::{
-    ClickEvent, Context, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Render, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::live_region::LiveRegion;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, FocusableExt as _, Icon, Sizable as _};
 use gpui_kit_assets::IconName;
-use tg_ui::sizes::TextSize;
-use tg_ui::{Theme, Tone, motion, sizes};
+use tg_ui::{Theme, motion, sizes};
 
 use super::AgentsView;
 use super::hint::NEW_SESSION;
+use crate::pieces::{own_button, ringed, text_like};
 use crate::rows::{Announcement, Screen, waiting_label};
 
 impl Render for AgentsView {
@@ -55,6 +54,7 @@ impl Render for AgentsView {
             Screen::List => bar.child(self.header(window, cx)).child(self.list(cx)),
         };
         bar.children(self.notices(cx))
+            .children(self.untold(window, cx))
             .children(self.question(window, cx))
             .children(self.menu.as_ref().map(|menu| menu.render()))
             .children(self.hint(window, cx))
@@ -142,62 +142,4 @@ impl AgentsView {
             }));
         Some(button)
     }
-}
-
-/// Un botón sin el dibujo de GPUI Kit, para lo que va sobre el granate o lleva dos colores.
-/// `name` es lo que oye un lector de pantalla. Mientras no se le dé un foco, es solo para el
-/// ratón.
-pub(super) fn own_button(id: &'static str, name: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(ElementId::from(id))
-        .debug_selector(move || id.to_owned())
-        .role(Role::Button)
-        .aria_label(name)
-        // Pulsarlo no se lleva el foco de donde esté.
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
-}
-
-/// Le pone a un botón el anillo de foco del documento, si lo tiene y es con el teclado con lo
-/// que se está usando la app. El de GPUI Kit no se ve lo bastante en los que no llevan borde.
-pub(super) fn ringed(
-    button: impl IntoElement,
-    focus: &FocusHandle,
-    color: Tone,
-    window: &Window,
-) -> Div {
-    ringed_inside(button, Pixels::ZERO, focus, color, window)
-}
-
-/// Como [`ringed`], con un botón que se dibuja `margin` más pequeño que la zona en la que se
-/// puede pulsar: el anillo va alrededor del dibujo.
-pub(super) fn ringed_inside(
-    button: impl IntoElement,
-    margin: Pixels,
-    focus: &FocusHandle,
-    color: Tone,
-    window: &Window,
-) -> Div {
-    let outside = sizes::FOCUS_RING_GAP + sizes::INDICATOR;
-    let has_ring = focus.is_focused(window) && window.last_input_was_keyboard();
-    let ring = has_ring.then(|| {
-        div()
-            .debug_selector(|| "ring".to_owned())
-            .absolute()
-            .inset(margin - outside)
-            .rounded(sizes::RADIUS_CONTROL + outside)
-            .border(sizes::INDICATOR)
-            .border_color(color)
-    });
-    div().relative().flex_none().child(button).children(ring)
-}
-
-/// Con la letra, la interlínea y el peso de `size`.
-pub(super) fn text_like(element: Div, size: TextSize) -> Div {
-    element
-        .text_size(size.size)
-        .line_height(size.line_height)
-        .font_weight(size.weight)
 }

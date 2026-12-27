@@ -148,3 +148,154 @@ La barra es un grupo con una lista; cada fila, una opción con su nombre, su sit
 ## Decisiones (2026-12-27), el botón que se movía
 
 Lo decidió un agente por delegación del usuario. La primera pantalla iba centrada en vertical, y al llegar la lista de agentes, que puede tardar segundos, todo subía: «Nueva sesión» saltaba 52 px en una ventana de los tests, justo cuando se podía ir a pulsarlo. Lo enseñó un test de `tg-app`, que en un runner midió dónde estaba el botón y pulsó cuando ya no estaba ahí. Ahora empieza siempre a un quinto del alto de la barra, tenga lo que tenga debajo, y solo sube si no cabe. Es una propuesta: la otra opción es seguir centrándola y guardar de antemano el sitio de la lista.
+
+## Decisiones (2026-12-27), paquete P46
+
+El cuadro de «nueva sesión», `tg_agents_view::NewSession`. Lo de esta sección lo decidió también un agente por delegación del usuario. Lo que se ve y no está en `docs/identidad-visual.md` es una propuesta: está en el punto 21.
+
+### 12. Lo que tienen que saber P48 y P50
+
+- **Hay que ponerlo en la ventana**, encima de `Shell` y como último hijo de algo que la ocupe entera: `div().relative().size_full().child(shell).child(new_session.cached(…))`, con un estilo `absolute` y `size_full`. El ejemplo está en la documentación del tipo. Abierto tapa la ventana; cerrado no ocupa nada. **Sin eso, `open` da el foco a algo que no se ve.** Es lo único que cambia de lo que se había acordado, `NewSession::new(core, go_to, window, cx)` y `open(window, cx)`.
+- **La raíz tiene que ser `Root`**, de GPUI Kit, que es quien mueve el tabulador. Ya lo es.
+- **`cached` no es un adorno**: con él, lo que escriba un agente debajo no repinta el cuadro.
+- **`go_to` se llama con el cuadro cerrado y el foco ya devuelto**, y desde ahí se puede leer y llamar a las dos vistas. Que no guarde fuerte a quien guarde el cuadro.
+- **Escucha al núcleo solo mientras está abierto o se está creando una.** Cerrado y quieto no es otro suscriptor.
+- **Con la barra se entiende solo**: comparten lo que queda por contar por la ventana en la que están, sin que quien los monta haga nada.
+- **`Untouchable` está ahora en `tg-ui`**, con `Passage` y `Fade`, y no solo en `tg-shell`, como decía el punto 1: P48 borra los tres de allí.
+
+### 13. Un cuadro propio, y no el diálogo de GPUI Kit
+
+El diseño previo usaba `open_dialog`, que no hay que montar. Se dejó por lo mismo que las preguntas de `tg-shell` (nota 0013, punto 52), y por algo más *[leído en `src/root.rs` y `src/dialog/dialog.rs` de `gpui-component` 0.12.0]*:
+
+- **Al cerrarse devuelve el foco siempre**, también si ya lo tiene otro. Con la pregunta de cerrar la ventana encima, el Escape que iba para «Cancelar» interrumpiría al agente.
+- **Se repinta con lo de debajo**: con un agente escribiendo, al mismo ritmo *[medido al diseñarlo: diez de debajo, diez suyos]*. Este, ninguna de diez *[medido]*.
+- **Entra y sale en 180 ms**, y el documento de identidad pide 280 y 180.
+
+Cuesta una línea al montarlo y pintar su salida. El cuadro hace lo que las preguntas: 280 ms y 8 px al entrar, 180 al irse, 480 px de ancho, sin velo.
+
+### 14. Lo que se ve
+
+| Grupo | Qué hace |
+|---|---|
+| Nombre de la tarea | Tiene el foco al abrir. En blanco se puede: dice cómo se llamará, que es como la carpeta |
+| Agente | Los que se conocen, con su versión. El que no se puede usar está, con su motivo, y no se puede elegir. Mientras se buscan, el de la última vez, que ya vale |
+| Carpeta del proyecto | Se escribe, o «Elegir…»: sin sesiones abre el cuadro del sistema; con ellas, un menú con las ocho últimas carpetas y «Otra carpeta…». Debajo, qué hay en ella y, si algo ha ido mal, «Volver a mirar» |
+| Dónde trabaja | «En su propia carpeta y su rama», que es lo de serie, y «En la carpeta del proyecto», cada una con lo que supone para lo que se tenga a medias |
+| Sale de la rama | Solo si va en su propia carpeta. Empieza por «main, la de ahora», y se puede buscar |
+| Abajo, siempre a la vista | Lo que se va a ejecutar, el último error, dónde trabajará si no es donde se había dicho, qué falta y los botones |
+
+- **Lo de la última vez sale de la foto**: el agente, la carpeta y si iba en la suya, de la sesión más nueva. Así vale también después de reiniciar, sin guardar nada ni pedir otra orden al núcleo. Con el cuadro usado, manda lo que se dejó puesto. **La rama no se recuerda** al cambiar de carpeta ni al reiniciar. **Que no fuera en la suya vale solo para esa carpeta**: la foto no dice si se eligió o es que allí no se podía, y en otra se vuelve a lo de serie, que es lo que no toca nada del usuario.
+- **Que haya cambios sin guardar no se mira.** El encargo pedía decirlo, y `FolderInfo` no lo trae: habría que abrir los archivos, y el núcleo lo evita mientras algo trabaje ahí. Se dice siempre, en la propia opción, porque es verdad siempre: lo que está a medias no va a la carpeta nueva.
+- **De una sesión que no iba en su propia carpeta se toma la suya**, y no la principal del repositorio, que puede ser otra: una subcarpeta, o un worktree hecho a mano.
+
+### 15. Lo que no se decide solo
+
+Con lo de siempre ya puesto, un Intro crea. Así que nada de lo que llegue mientras se escribe cambia lo que ese Intro va a hacer:
+
+- **Si git no ha podido mirar la carpeta no se elige nada**, y hay que decir dónde trabaja. Pasar solo a la del proyecto lanzaría el agente sobre lo que hay a medias. Lo que se conteste vale para esa carpeta.
+- **Si no es un repositorio, o no tiene commits**, sí vale la del proyecto, porque no hay otra; y lo dice abajo, con un aviso.
+- **Si el agente elegido deja de valer**, se queda elegido, con su motivo, y no se puede crear hasta elegir otro. El primero que se pueda usar se elige solo la primera vez.
+- **Se manda la rama que se enseña**, por su nombre, y no «la de ahora»: un agente puede cambiar de rama con el cuadro abierto.
+- **Hasta que no se sabe qué hay en la carpeta no se crea.** De la misma no hay dos preguntas a la vez, porque contestan en cualquier orden; si hace falta otra, se hace cuando llega la primera, y mientras tanto lo de antes se ve pero no vale. Se vuelve a preguntar si cambian los ajustes, que es de donde sale la orden de preparación.
+
+### 16. Crear, y cómo acaba
+
+- **Se espera a que esté creada**, y entonces se cierra y se va a ella. Mientras, dice por dónde va, y siempre que cerrar no la para.
+- **Que deje de estar en la foto no quiere decir nada.** Al fallar, el núcleo la quita de la foto y después lo cuenta. Se espera al error: si no, sería de nadie, y otro Intro repetiría el número.
+- **Con un error no se pierde nada**: sale con las palabras del núcleo y el foco vuelve al nombre. La siguiente vez va **con el mismo número**, si no lo tiene ya una: así el aviso que da la ventana se quita solo cuando sale bien *[deducido de `crates/ui/tg-shell/src/shell/sessions.rs`]*. Si se han perdido respuestas (`Event::Lost`), con otro.
+- **Lo que falla con el cuadro cerrado vuelve entero** la próxima vez que se abra sin ningún nombre puesto: el nombre, el agente, la carpeta y dónde trabaja, con el motivo. Con solo el nombre, un Intro la crearía en la carpeta que se hubiera puesto después para otra. Si fallan varias, de una en una.
+- **Los avisos** (rutas largas, archivos sin copiar, cómo fue la orden) salen **en el mismo cuadro**, que es donde se está mirando, antes de ir. Si su agente no ha arrancado y la sesión se ha quedado, eso va lo primero. De lo que escribió la orden se enseñan las últimas doce líneas, sin secuencias de escape.
+- **Un aviso ya contado de ese proyecto no vuelve a parar** mientras viva la app. Que falle la orden o que no arranque el agente, siempre.
+- **Si se había cerrado el cuadro, salen en la barra**, en una tira con «Ver» y «Quitar». No se vuelve a abrir solo: taparía la ventana sin tener el teclado, y el Escape con el que se querría quitar se lo llevaría el agente de debajo. Si lo que pasa es que ha fallado, de eso avisa la ventana.
+- **La que para el usuario mientras se crea no la contesta nadie.** Diez segundos después de que desaparezca se deja de escuchar. A la que ya está creada no se la espera, aunque se cierre antes de ir a ella.
+
+### 17. El teclado y el foco
+
+- **Nada se hace con la tecla apretada, sino al soltarla**, ni Intro ni Escape. Una tecla que ya venía apretada no cuenta: ni el Intro con el que se eligió en la paleta, ni la letra del atajo si se suelta antes Ctrl. En X11, donde GPUI no dice que una tecla se repite, no cuenta la primera hasta que se suelta alguna.
+- **Si la sesión llega con una tecla apretada, se va al soltarla**, o cuando la ventana deja de estar delante. Un agente recién abierto puede preguntar si se fía de la carpeta, y las repeticiones le contestarían que sí. Cuenta la última que se ha apretado, que es la que se repite. En Windows una puede subir con otro nombre: con «?», si se suelta antes la de mayúsculas, sube «'» *[leído en `src/keyboard.rs` de `gpui-pre-windows` 0.3.15]*. Así que, si sube una que no se había apretado, se da por soltada la última, menos Intro, Escape y el espacio, que se llaman siempre igual.
+- **Intro crea** desde los campos, las listas y los textos largos; en un botón, lo pulsa. Si falta algo, lleva a donde se arregla. **Las flechas** eligen y se saltan lo que no se puede. **Tab** da la vuelta, y lo que tiene el foco queda a la vista. **Escape** cierra, y lo escrito sigue ahí, seleccionado.
+- **Si el foco se lo lleva otro, el cuadro se quita y se lo deja.** Lo que se quite con el foco puesto lo suelta antes, porque si no se lo quedaría un panel.
+- **Pulsar fuera no cierra.** En la paleta y en las preguntas sí, pero aquí hay cosas escritas.
+- **Lo que pasa sin que se mueva el foco se anuncia** a un lector de pantalla, con `LiveRegion` de GPUI Kit, como en la barra: el error, que interrumpe; por dónde va; que trabajará en la carpeta del usuario; que en la carpeta algo va mal; lo que falta, al faltar y cada vez que se intenta crear; y que está creada, con avisos o sin su agente, aquí y en la barra. Con los papeles `Alert` y `Status` solos, en Windows no se avisa de nada *[leído en `src/adapter.rs` de `accesskit_windows` 0.35.2]*.
+
+### 18. Lo que se va a ejecutar
+
+La orden de preparación y, si los ajustes los cambian, el programa del agente y los argumentos de más salen como texto y van en la parte que no se desplaza: en la ventana más pequeña no se verían de otra forma, y con el nombre y un Intro ya se habrían ejecutado. **Lo que no se ve se escribe con su código** (`\n`, `\u{202e}`), de otro color, porque una ruta de Windows puede llevar un `\n` escrito; y un argumento con espacios, entre comillas. Las ligaduras van apagadas, como en el terminal. En los textos del núcleo, las órdenes van entre «» y no entre comillas invertidas, que con IBM Plex Sans se montan en la letra de delante *[visto]*.
+
+**Se ven cuatro líneas a la vez, y se puede llegar a las demás.** Con más de treinta letras la etiqueta va encima, y en cada línea caben unas sesenta. Si aun así no cabe, dice «Hay más abajo», el tabulador para ahí y las flechas, las de página, Inicio y Fin la mueven. Si cabe, no es una parada. Lo mismo hacen un error largo, con tres líneas, y lo que escribió la orden, con ocho.
+
+### 19. Las piezas
+
+| Archivo de `src/` | Qué hace |
+|---|---|
+| `new_session/form.rs` | Qué se puede hacer, qué falta y qué se va a ejecutar, en palabras. Sin ventana |
+| `new_session/news.rs` | Lo que hay que contar de una recién creada. Sin ventana |
+| `new_session.rs` | Lo que se guarda, los eventos, el foco y el teclado |
+| `new_session/long.rs` | Un texto que puede no caber: si cabe, cómo se mueve y si queda algo |
+| `new_session/choices.rs`, `render.rs` | La lista de la que se elige una cosa, y cómo se pinta lo demás |
+| `untold.rs` | Lo que queda por contar, entre el cuadro y la barra de la misma ventana |
+| `pieces.rs` | Lo que comparte con la barra |
+
+Se repinta solo si cambia algo de lo que se dice (`Shown`), que se compara entero.
+
+### 20. Lo que se probó y lo que no
+
+- **Los tests**: de 119 a 200 en `tg-agents-view`, y uno más en `tg-ui`. Casi todos con un núcleo de mentira, en menos de un segundo entre todos. Uno va de extremo a extremo, con el núcleo, git, un pseudoterminal y `fake-agent` de verdad: el botón de la barra, elegir la carpeta, el nombre e Intro, y queda una sesión en su carpeta y en su rama, con la orden de preparación ejecutada ahí y no en la del usuario, y se va a ella. Tarda entre dos y cuatro segundos *[medido, seis veces, solo y con los demás a la vez]*.
+- **Con el `Shell` de verdad debajo**, en una copia y sin guardar la prueba, que es de P48: se abre con su atajo y desde la paleta con el Intro sin soltar, sus atajos no hacen nada mientras está, y al cerrarse el foco vuelve a su panel *[medido]*. La pregunta de cerrar la ventana no se ha probado con él: lo que hay es un test en el que el foco se lo lleva la barra, y el cuadro se quita y se lo deja.
+- **Los repintados, contados**: 0 con una foto, unos agentes y una carpeta que dicen lo mismo, 0 en diez repintados de lo de debajo, 0 en una hora quieto, sin el foco en un campo, y 0 cerrado. Con el foco en un campo parpadea el cursor de GPUI Kit, que se para a los cinco segundos.
+- **Se ha visto pintado en archivos, no en una ventana**, como la barra (punto 8): catorce estados en los dos modos, a 1.280 × 800 y a 640 × 480, con las letras de la app. De ahí salieron tres arreglos: con orden y argumentos a la vez no se veía la rama entera a 800 px de alto; las comillas invertidas; y el pie, que iba apretado. Después de la revisión, otros siete en los dos modos, con órdenes, errores y salidas que no caben.
+- **58 cambios a propósito**, de uno en uno y en una copia, según quien lo escribió; de la lista se guardaron 18, así que la cuenta no se puede repetir: 45 se notaron a la primera. De los otros 13, diez llevaron a un test nuevo o a afinar uno, y con él se notan; dos enseñaron código que sobraba, que se ha quitado; y el otro lo tapaba uno de esos dos, y ahora se nota.
+- **La revisión hizo otros 18 en lo que se pinta, lo que se oye y lo que falla, y 16 no los notaba nadie.** De ellos se notan ahora 15. El otro, que la opción elegida se presente como la que tiene el foco, los tests de GPUI no lo enseñan, como en la barra. Con lo que se corrigió son 52: 41 se notaron a la primera y diez llevaron a un test o a afinar uno.
+- **Lo que los tests no ven**: que lo que se anuncia esté puesto en el cuadro, y no solo bien hecho; que se anuncien la advertencia y lo que va mal en la carpeta; los nombres de los botones de GPUI Kit; y las ligaduras.
+- **Clippy pasa para Linux y macOS**, en `tg-ui` y en `tg-agents-view`, con la misma receta que en el punto 8. Allí no se ha ejecutado nada.
+- **Sin probar**: el cuadro del sistema de verdad, que en los tests es de mentira, y si en Windows los terminales se siguen pintando mientras está abierto; X11, del que solo se ha probado aquí la regla; y cómo suena con un lector. De lo que oye uno se ha mirado lo que se le da en las listas, en lo que se ejecuta y en lo que se anuncia, y no lo que hace con ello.
+
+
+### 21. Lo que tiene que mirar el usuario
+
+| Propuesta | La otra opción |
+|---|---|
+| 480 px de ancho, arriba y sin velo, como la paleta y las preguntas | Más ancho, u oscurecer lo demás |
+| «Dónde trabaja», dos opciones explicadas | Una casilla |
+| ✓ al final de la elegida, además del fondo y la barra | Solo la barra |
+| Los agentes que no están, siempre a la vista | Plegados |
+| Ir a la sesión cuando está creada | Ir en el acto, y el error en un aviso |
+| Cerrar mientras se crea no la para | Pararla |
+| Los avisos, en el cuadro; si se cerró, en la barra | En el panel de la sesión: pide tocar `tg-shell` |
+| Un aviso ya visto de ese proyecto no para otra vez | Siempre |
+| Pulsar fuera no cierra | Que cierre |
+| Lo que ocupa la etiqueta de lo que se ejecuta, un 45 % del pie; y lo que se ve de un texto largo, cuatro líneas, tres de un error u ocho de lo que escribió la orden | Las que diga |
+| La etiqueta encima si la orden pasa de treinta letras; «Hay más abajo»; y el código de lo que no se ve, del color de los avisos | Otra señal |
+| Los textos | Los que diga |
+
+### 22. Límites
+
+- **Los argumentos se enseñan enteros**, y alguien podría haber puesto ahí una clave.
+- **Lo que no se ve se oye igual que su código escrito**: a un lector de pantalla no le llega el color.
+- **Si se eligió trabajar en la carpeta del proyecto y se reinicia la app**, vale para esa carpeta y no para las demás. Y si entonces no había git y ahora sí, en esa carpeta sigue puesta la del proyecto: se ve cuál está elegida, y no sale ningún aviso.
+- **En macOS, de una tecla que se suelta con Cmd apretado no llega nada** *[de lo que se sabe de AppKit, sin probar]*. Al crear se olvidan las que hubiera; si se aprieta después, el cuadro espera a la siguiente, o a que la ventana deje de estar delante.
+- **Los avisos de la barra que son de P44** (que las lleva otra ventana, que no se pueden guardar) llevan solo su papel, sin `LiveRegion`: por lo del punto 17, tampoco se anuncian al salir. No se ha tocado aquí.
+- **Lo que falló y no se ha vuelto a pedir se pierde al cerrar la app.**
+- **Entre pulsar «Crear» y que el núcleo lea los ajustes pasa un instante**: si cambian justo entonces, se ejecuta lo nuevo.
+- **El nombre se corta a 200 caracteres** en el núcleo, sin decirlo.
+- **`~/` no se entiende** al escribir una carpeta: el núcleo pide la ruta completa, y lo dice.
+- **Escribir `\\equipo\…` hace que Windows se conecte a ese equipo**, porque se mira qué hay. Se espera medio segundo desde la última letra.
+- **La ruta va en su campo sin limpiar**, porque es la que se usa. Una que no sea texto se ve con el carácter de sustitución, y vale si no se toca.
+- **El error de crear sale también en el aviso de la ventana.**
+- **Si la barra no está en la disposición**, los avisos de una que se creó con el cuadro cerrado no se ven hasta que se ponga.
+- **De una carpeta en la que git sí contesta y no se fía**, se dice lo que dice el núcleo, que es cómo arreglarlo; el cuadro no lo arregla.
+- **Los menús y el desplegable son de GPUI Kit**, y sus teclas actúan al apretarlas. No crean ni cierran nada.
+- **En los textos del cuadro del sistema** manda el sistema.
+
+### 23. Lo que no se siguió del diseño previo y de su crítica, y lo descartado
+
+El diseño se escribió antes que el código y otro agente lo criticó. Se siguió casi todo de la crítica, también empezar de cero con un cuadro propio. Lo que se hizo de otra forma:
+
+- **Lo que se ejecuta no va en dos sitios**, como pedía la crítica, sino solo abajo.
+- **«Ver», en la barra, abre el cuadro con los avisos**, y no los despliega allí: a 230 px no se leen.
+- **En X11 no se copia lo de la ventana** (`Shell::is_held_still`), que sabe qué tecla abrió la paleta: aquí no se sabe cuál lo ha abierto.
+- **Dos ✓ no había**: el de «se puede usar» se cambia por el icono de todos los agentes, `square-terminal`, y el ✓ es solo de la elegida, como pedía.
+
+Descartado: el grupo de botones de radio de GPUI Kit, que no deja poner el anillo del documento; plegar la rama, que sería un pliegue para un solo control; un botón de parar aquí dentro, que ya está en la barra y en el panel; y guardar en el disco lo último que se usó, que pediría una orden nueva.
+
+**Iteraciones de interfaz**: 1, si ninguna comprobación lo devuelve.

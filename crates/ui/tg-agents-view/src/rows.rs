@@ -460,7 +460,9 @@ fn tail_of(path: &Path, depth: usize) -> String {
 
 /// Cómo se llama cada proyecto: su carpeta y, si dos se llaman igual, con las de encima que
 /// hagan falta para distinguirlos.
-fn project_names<'a>(projects: impl Iterator<Item = &'a Path>) -> BTreeMap<&'a Path, String> {
+pub(crate) fn project_names<'a>(
+    projects: impl Iterator<Item = &'a Path>,
+) -> BTreeMap<&'a Path, String> {
     let mut named: BTreeMap<_, _> = projects.map(|path| (path, folder_name(path))).collect();
     let deepest = named.keys().map(|path| path.components().count()).max();
     for depth in 2..=deepest.unwrap_or_default() {
@@ -502,7 +504,7 @@ fn notices(photo: &Sessions, keeper: Keeper) -> Vec<Notice> {
 }
 
 /// Con su punto al final.
-fn sentence(mut text: String) -> String {
+pub(crate) fn sentence(mut text: String) -> String {
     if !text.ends_with(['.', '…', '!', '?']) {
         text.push('.');
     }

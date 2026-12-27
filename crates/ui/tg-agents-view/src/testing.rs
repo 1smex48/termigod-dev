@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use tg_core::session::{
-    Access, AgentDescriptor, AgentId, AgentVersion, AuthPolicy, Can, DetectError, FoundAgent,
-    GitInfo, Installation, Leftover, Loss, Losses, Phase, SessionInfo, Sessions, State, Stopped,
-    StoreError, VersionCheck, WorktreeId,
+    Access, AgentDescriptor, AgentId, AgentVersion, AuthPolicy, Branch, Can, DetectError,
+    FolderInfo, FoundAgent, GitError, GitInfo, Head, Installation, Leftover, Loss, Losses, Phase,
+    Repository, SessionInfo, Sessions, State, Stopped, StoreError, VersionCheck, WorktreeId,
 };
+use tg_settings::LoadedSettings;
 use tg_types::{SessionId, SessionState, WaitReason};
 
 pub(crate) const WORKING: Phase = Phase::Agent(SessionState::Working);
@@ -125,4 +126,49 @@ pub(crate) fn not_saved() -> StoreError {
         path: "datos/Termigod/sessions.json".into(),
         why: "acceso denegado".to_owned(),
     }
+}
+
+/// Los ajustes de un archivo con ese texto, que tiene que valer.
+pub(crate) fn settings(text: &str) -> LoadedSettings {
+    let loaded = tg_settings::parse(text.as_bytes()).unwrap();
+    assert_eq!(loaded.problems, []);
+    loaded
+}
+
+/// Un repositorio en `/web`, en la rama `main` y con esas ramas además.
+pub(crate) fn repository(others: &[&str]) -> FolderInfo {
+    let names = ["refs/heads/main"]
+        .into_iter()
+        .chain(others.iter().copied());
+    let branches = names.map(|name| Branch {
+        full_name: name.to_owned(),
+        commit: "a1".to_owned(),
+        upstream: None,
+    });
+    FolderInfo {
+        repository: Some(Repository {
+            root: "/web".into(),
+            main: "/web".into(),
+            head: Head {
+                branch: Some("main".to_owned()),
+                commit: Some("a1".to_owned()),
+            },
+        }),
+        branches: branches.collect(),
+        prepare: None,
+        problem: None,
+    }
+}
+
+/// Una carpeta que no está en ningún repositorio.
+pub(crate) fn loose_folder() -> FolderInfo {
+    FolderInfo {
+        repository: None,
+        ..repository(&[])
+    }
+}
+
+/// Que no hay git. No se puede escribir a mano: es lo que dice al buscarlo en ningún sitio.
+pub(crate) fn no_git() -> GitError {
+    tg_git::Git::find(Vec::new()).unwrap_err()
 }

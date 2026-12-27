@@ -7,92 +7,12 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, FocusableExt as _, Icon, Sizable as _};
 use gpui_kit_assets::IconName;
-use tg_core::session::{DetectError, FoundAgent, VersionCheck};
-use tg_ui::names::{self, capitalized, one_line};
+use tg_core::session::FoundAgent;
 use tg_ui::{Theme, Tone, sizes};
 
 use super::AgentsView;
 use super::hint::NEW_SESSION;
-use super::render::{ringed, text_like};
-use super::strips::spoken;
-
-/// Cómo está un agente en este equipo.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AgentLine {
-    pub(super) mark: Mark,
-    /// Su nombre, y la versión si se sabe.
-    pub(super) name: String,
-    /// Lo que hay que saber de él, si hay algo.
-    pub(super) note: Option<String>,
-}
-
-/// El dibujo de un agente.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
-    /// Se puede usar.
-    Fine,
-    /// Se puede usar, y puede no ir bien.
-    Doubtful,
-    /// No está.
-    Missing,
-    /// Está mal puesto, y se puede arreglar.
-    Wrong,
-}
-
-impl AgentLine {
-    pub(super) fn of(agent: &FoundAgent) -> Self {
-        let name = names::name(&agent.agent.name);
-        let minimum = agent.agent.minimum_version;
-        let unknown = "No se sabe su versión: puede no decir en qué está";
-        let (mark, version, note) = match &agent.found {
-            Ok(installed) => match installed.version {
-                VersionCheck::Supported(version) => (Mark::Fine, Some(version), None),
-                VersionCheck::Older(version) => {
-                    let note = format!("Anterior a la {minimum}: puede no decir en qué está");
-                    (Mark::Doubtful, Some(version), Some(note))
-                }
-                VersionCheck::Unreadable | VersionCheck::NoAnswer => {
-                    (Mark::Doubtful, None, Some(unknown.to_owned()))
-                }
-            },
-            Err(error) => {
-                let mark = match error {
-                    DetectError::NotInstalled => Mark::Missing,
-                    DetectError::ChosenNotFound { .. } | DetectError::NeedsExecutable { .. } => {
-                        Mark::Wrong
-                    }
-                };
-                let note = capitalized(&one_line(&error.to_string()));
-                (mark, None, Some(note))
-            }
-        };
-        Self {
-            mark,
-            name: version.map_or_else(|| name.clone(), |version| format!("{name} {version}")),
-            note,
-        }
-    }
-}
-
-/// Lo que hay que decir de todos juntos: con cuáles no se ha probado Termigod, o qué hacer si no
-/// se puede usar ninguno.
-pub(super) fn agents_note(agents: &[FoundAgent]) -> Option<String> {
-    let usable = agents.iter().filter(|one| one.found.is_ok());
-    if usable.clone().next().is_none() {
-        let text = "Instala uno y vuelve a buscar. Si ya lo has hecho, cierra Termigod y vuelve a \
-                    abrirlo.";
-        return Some(text.to_owned());
-    }
-    let untested = usable.filter(|one| !one.agent.verified);
-    let untested: Vec<_> = untested.map(|one| names::name(&one.agent.name)).collect();
-    let (last, others) = untested.split_last()?;
-    let names = if others.is_empty() {
-        last.clone()
-    } else {
-        format!("{} y {last}", others.join(", "))
-    };
-    Some(format!("Sin probar todavía con Termigod: {names}."))
-}
+use crate::pieces::{AgentLine, Mark, agents_note, ringed, spoken, text_like};
 
 impl AgentsView {
     pub(super) fn first_screen(

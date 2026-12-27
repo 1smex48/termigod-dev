@@ -13,12 +13,14 @@ gpui-component.workspace = true
 gpui-kit-assets.workspace = true
 jiff.workspace = true
 tg-core.workspace = true
+tg-settings.workspace = true
 tg-types.workspace = true
 tg-ui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tg-settings.workspace = true
+tg-git.workspace = true
+tg-testkit.workspace = true
 tg-vt.workspace = true
 
 [lints]

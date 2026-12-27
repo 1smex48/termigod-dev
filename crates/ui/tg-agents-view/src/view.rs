@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, ClickEvent, Context, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Pixels, Point,
-    ScrollStrategy, Subscription, Task, Window, point,
+    App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Pixels,
+    Point, ScrollStrategy, Subscription, Task, Window, point,
 };
 use gpui_component::VirtualListScrollHandle;
 use gpui_component::menu::ShowContextMenu;
@@ -23,6 +23,7 @@ use tg_ui::{Fade, motion, sizes};
 use crate::ask::{Act, Answer, Ask, Words};
 use crate::menu::Menu;
 use crate::rows::{Announcement, Fold, Folds, Keeper, Row, RowId, Rows, Screen};
+use crate::untold::Untold;
 use crate::when::Moment;
 
 mod empty;
@@ -88,10 +89,12 @@ pub struct AgentsView {
     back: Option<FocusHandle>,
     agents: Option<Vec<FoundAgent>>,
     is_finding: bool,
+    /// Lo que hay que contar de las que se han acabado de crear con el cuadro ya cerrado.
+    untold: Entity<Untold>,
     focus: FocusHandle,
     buttons: Buttons,
     events: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
     /// Cuántas veces se ha pintado, y cuántas filas se han hecho.
     #[cfg(test)]
     painted: [usize; 2],
@@ -105,6 +108,9 @@ struct Buttons {
     start: FocusHandle,
     more: FocusHandle,
     find: FocusHandle,
+    /// Los de lo que hay que contar.
+    show: FocusHandle,
+    hush: FocusHandle,
 }
 
 /// La pregunta que se ve.
@@ -158,14 +164,16 @@ impl AgentsView {
 
     /// Como [`new`](Self::new), sin núcleo: las órdenes van a `send` y los eventos se le dan a
     /// [`on_event`](Self::on_event).
-    fn with_sender(
+    pub(crate) fn with_sender(
         send: impl Fn(Command) + 'static,
         outside: Outside,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        let untold = Untold::of(window, cx);
         let subscriptions = [
+            cx.observe(&untold, |_, _, cx| cx.notify()),
             // No lo ha traído el ratón al abrir algo: no hay a dónde devolverlo.
             cx.on_focus(&focus, window, |view, _, _| view.back = None),
             // Un Intro que se suelta en otro sitio no es para aquí.
@@ -197,6 +205,7 @@ impl AgentsView {
             back: None,
             agents: None,
             is_finding: false,
+            untold,
             focus,
             buttons: Buttons {
                 waiting: cx.focus_handle(),
@@ -204,6 +213,8 @@ impl AgentsView {
                 start: cx.focus_handle(),
                 more: cx.focus_handle(),
                 find: cx.focus_handle(),
+                show: cx.focus_handle(),
+                hush: cx.focus_handle(),
             },
             events: None,
             _subscriptions: subscriptions,
@@ -304,6 +315,11 @@ impl AgentsView {
             && offers(&before, &menu.row) != offers(&self.photo, &menu.row)
         {
             self.close_menu(window, cx);
+        }
+        if self.photo.access != Access::Loading {
+            let photo = Arc::clone(&self.photo);
+            let is_there = move |session| photo.get(session).is_some();
+            (self.untold).update(cx, |untold, cx| untold.retain(is_there, cx));
         }
         let is_announced = self.announcement.follow(&before, &self.photo);
         // Lo que no se ve en las filas también cuenta si alguien las oye, o si lo tiene abierto al lado.
@@ -661,13 +677,15 @@ impl AgentsView {
 /// El foco y el teclado.
 impl AgentsView {
     /// Por dónde pasa el tabulador, en orden.
-    fn stops(&self) -> Vec<&FocusHandle> {
+    fn stops(&self, cx: &App) -> Vec<&FocusHandle> {
         let Buttons {
             waiting,
             new,
             start,
             more,
             find,
+            show,
+            hush,
         } = &self.buttons;
         let mut stops = Vec::new();
         match self.rows.screen {
@@ -694,7 +712,12 @@ impl AgentsView {
                 }
             }
         }
-        stops.extend(self.asked.iter().flat_map(|asked| &asked.focuses));
+        match &self.asked {
+            Some(asked) => stops.extend(&asked.focuses),
+            // Con una pregunta abierta no se ve.
+            None if self.untold.read(cx).first().is_some() => stops.extend([show, hush]),
+            None => {}
+        }
         stops
     }
 
@@ -710,7 +733,7 @@ impl AgentsView {
     fn has_focus(&self, window: &Window, cx: &App) -> bool {
         let is_in_menu = (self.menu.as_ref()).is_some_and(|menu| menu.has_focus(window, cx));
         is_in_menu || self.focus.contains_focused(window, cx) || {
-            let mut stops = self.stops().into_iter();
+            let mut stops = self.stops(cx).into_iter();
             stops.any(|stop| stop.is_focused(window))
         }
     }
@@ -725,9 +748,12 @@ impl AgentsView {
             start,
             more,
             find,
+            show,
+            hush,
         } = &self.buttons;
-        let mut own = [&self.focus, waiting, new, start, more, find].into_iter();
-        let stops = self.stops();
+        let own = [&self.focus, waiting, new, start, more, find, show, hush];
+        let mut own = own.into_iter();
+        let stops = self.stops(cx);
         if let Some(focused) = own.find(|focus| focus.is_focused(window))
             && !stops.contains(&focused)
             && let Some(first) = stops.first()
@@ -754,7 +780,7 @@ impl AgentsView {
 
     /// Pasa al siguiente sitio del tabulador, o al anterior, dando la vuelta.
     fn turn_stop(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let stops = self.stops();
+        let stops = self.stops(cx);
         let last = stops.len() - 1;
         let next = match stops.iter().position(|stop| stop.is_focused(window)) {
             None => 0,

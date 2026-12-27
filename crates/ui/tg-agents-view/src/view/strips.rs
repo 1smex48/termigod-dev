@@ -10,8 +10,8 @@ use gpui_component::{FocusableExt as _, Icon, Sizable as _};
 use gpui_kit_assets::IconName;
 use tg_ui::{Theme, Tone, motion, sizes};
 
-use super::render::{ringed, text_like};
 use super::{AgentsView, Asked};
+use crate::pieces::{news_line, ringed, spoken, text_like};
 use crate::rows::Notice;
 
 /// Lo que puede ocupar una pregunta, o los avisos, del alto de la barra: con más, su texto se
@@ -122,6 +122,60 @@ impl AgentsView {
         Some(notices)
     }
 
+    /// Que una que se ha creado con el cuadro cerrado tiene avisos. Va aquí, y no encima de la
+    /// ventana, porque llega mientras se hace otra cosa.
+    pub(super) fn untold(&self, window: &Window, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let news = self.untold.read(cx).first()?;
+        if self.asked.is_some() {
+            return None;
+        }
+        let theme = Theme::of(cx);
+        let button = |id: &'static str, label, focus, is_shown| {
+            let button = Button::new(id)
+                .debug_selector(move || id.to_owned())
+                .label(label)
+                .small()
+                .focus_ring(false)
+                .track_focus(focus)
+                .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                    // El segundo de uno doble sería para la siguiente.
+                    if click.click_count() <= 1 {
+                        (view.untold).update(cx, |untold, cx| untold.answer(is_shown, cx));
+                    }
+                }));
+            ringed(button, focus, theme.focus.ring, window)
+        };
+        let icon = Icon::new(IconName::TriangleAlert)
+            .with_size(sizes::ICON_SMALL)
+            .flex_none()
+            .text_color(gpui::Hsla::from(theme.status.warning));
+        let strip = text_like(strip(cx), sizes::TEXT_SMALL)
+            .id(("untold", news.session.get()))
+            .debug_selector(|| "untold".to_owned())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p(sizes::PANEL_PADDING)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon)
+                    .child(news_line("untold-text", news).flex_1().min_w_0()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .child(button("hush", "Quitar", &self.buttons.hush, false))
+                    .child(button("show", "Ver", &self.buttons.show, true)),
+            );
+        Some(strip)
+    }
+
     /// La pregunta abierta, que llega poco a poco.
     pub(super) fn question(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let asked = self.asked.as_ref()?;
@@ -226,15 +280,4 @@ fn strip(cx: &Context<AgentsView>) -> Div {
         .border_t(sizes::SEPARATOR)
         .border_color(theme.border.separator)
         .text_color(theme.text.primary)
-}
-
-/// Un texto que le llega también a un lector de pantalla.
-pub(super) fn spoken(id: &'static str, role: Role, text: SharedString) -> Stateful<Div> {
-    let element = div().id(id).role(role).child(text.clone());
-    // El nombre de una etiqueta es su valor: `aria_label` no se leería.
-    if role == Role::Label {
-        element.aria_value(text)
-    } else {
-        element.aria_label(text)
-    }
 }

@@ -415,7 +415,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
 
 - **Depende de**: P44. **Tamaño**: 1 a 2.
 - **Qué**: el cuadro que pide el agente, entre los instalados, la carpeta o el repositorio, el nombre de la tarea, la rama de la que sale y si va en su propio worktree, que es lo de serie. Los errores de P33 salen aquí, con sus palabras. Con tres campos ya puestos, crear otra igual es un Intro. **No pide el primer mensaje**: eso se le escribe al agente en su terminal.
-- **Hecho cuando**: `cargo nextest run -p tg-agents-view`.
+- **Hecho cuando**: `cargo nextest run -p tg-agents-view`. **Hecho en local el 2026-12-27**, por delegación del usuario (nota 0017, «Decisiones (2026-12-27), paquete P46»), en dos cambios: lo que pide de `tg-ui`, y el cuadro. No es el diálogo de GPUI Kit, así que **quien monta la ventana tiene que ponerlo encima** (P48, punto 12 de la nota). Dos cosas de aquí no salieron como dice el «Qué»: que haya cambios sin guardar no se mira, porque el núcleo no lo dice, y se avisa siempre; y los avisos de una que se acaba de crear con el cuadro ya cerrado salen en la barra. Falta el CI, y verlo en una ventana (P50).
 
 #### P47. El selector de pantalla principal
 

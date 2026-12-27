@@ -603,7 +603,7 @@ fn al_llegar_la_primera_el_foco_pasa_a_la_lista(cx: &mut TestAppContext) {
 /// Lo que se dice de cada agente, y de todos.
 #[test]
 fn cada_agente_dice_lo_que_le_falta() {
-    use super::empty::{AgentLine, Mark, agents_note};
+    use crate::pieces::{AgentLine, Mark, agents_note};
     let version = AgentVersion::new(2, 0, 9);
     let missing = |program: &str| program.into();
     let agents = [

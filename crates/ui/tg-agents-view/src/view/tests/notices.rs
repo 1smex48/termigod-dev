@@ -1,6 +1,7 @@
 //! Los avisos: que se vean, que se oigan y que no se coman la barra.
 
 use super::*;
+use crate::new_session::News;
 
 /// Cada uno, con lo que se ve y lo que se oye.
 #[gpui::test]
@@ -33,7 +34,7 @@ fn los_avisos_se_ven_y_se_oyen(cx: &mut TestAppContext) {
         });
         assert_eq!((look.color, look.role), (color, role), "{id}");
         assert!(look.text.starts_with(start), "{id}: {}", look.text);
-        let spoken = super::super::strips::spoken(id.to_owned().leak(), role, look.text.clone());
+        let spoken = crate::pieces::spoken(id.to_owned().leak(), role, look.text.clone());
         let expected = (Some(role), look.text.to_string(), String::new());
         assert_eq!(Bench::heard(&spoken), expected);
         // Entero, y dentro de la barra.
@@ -161,4 +162,69 @@ fn si_se_cae_al_empezar_tambien_lo_dice(cx: &mut TestAppContext) {
     assert!(!bench.text_colors("down").is_empty());
     assert!(bench.bounds("first-screen").is_none());
     assert_eq!(bench.sent(), [SessionCommand::Load]);
+}
+
+/// Lo de una que se acabó de crear con el cuadro ya cerrado: se ve, se oye, se llega a ello con el
+/// teclado y no le quita el foco a nadie.
+#[gpui::test]
+fn lo_que_queda_por_contar_sale_en_la_barra(cx: &mut TestAppContext) {
+    let sessions = [1, 2].map(|number| session(number, "/a", CLOSED));
+    let mut bench = Bench::with(cx, sessions);
+    let add = |bench: &mut Bench, session: u64| {
+        let news = News {
+            session: id(session),
+            name: format!("sesión {session}"),
+            failure: None,
+            warnings: vec!["Uno.".to_owned()],
+            output: Vec::new(),
+        };
+        bench.update(|bar, _, cx| bar.untold.update(cx, |untold, cx| untold.add(news, cx)));
+        bench.rest();
+    };
+    add(&mut bench, 1);
+    assert_eq!(bench.focused(), "terminal");
+    let strip = bench.find("untold");
+    assert_eq!(strip.bottom(), bench.find("agents").bottom());
+    assert!(!bench.text_colors("untold").is_empty());
+
+    // De una que ya no está no hay nada que contar.
+    add(&mut bench, 2);
+    bench.change(|photo| _ = photo.list.remove(0));
+    let first = |bench: &mut Bench| {
+        bench.update(|bar, _, cx| bar.untold.read(cx).first().map(|news| news.session.get()))
+    };
+    assert_eq!(first(&mut bench), Some(2));
+
+    // Con una pregunta abierta no se ve, y el tabulador no pasa por ahí.
+    let stops = |bench: &mut Bench| {
+        bench.update(|bar, _, cx| {
+            let stops = bar.stops(cx).into_iter().cloned().collect::<Vec<_>>();
+            [&bar.buttons.hush, &bar.buttons.show].map(|focus| stops.contains(focus))
+        })
+    };
+    assert_eq!(stops(&mut bench), [true; 2]);
+    bench.update(|bar, window, cx| bar.act(Act::Remove, id(2), window, cx));
+    assert!(bench.bounds("question").is_some() && bench.bounds("untold").is_none());
+    assert_eq!(stops(&mut bench), [false; 2]);
+    bench.click("answer-No");
+
+    // Se oye al salir. Y el segundo clic de uno doble sería para la siguiente.
+    bench.update(|bar, _, cx| {
+        let region = crate::pieces::news_line("line", bar.untold.read(cx).first().unwrap());
+        let mut node = Default::default();
+        region.write_a11y_info(&mut node);
+        assert_eq!(format!("{:?}", node.live()), "Some(Polite)");
+        let text = "«\u{2068}sesión 2\u{2069}» está creada, con un aviso.";
+        assert_eq!(node.label(), Some(text));
+    });
+    let show = bench.find("show").center();
+    bench.click_at(show, 2);
+    assert_eq!(first(&mut bench), Some(2));
+
+    // Con el teclado, «Quitar» lo quita, y el foco se queda en la barra.
+    bench.focus_bar();
+    bench.update(|bar, window, cx| bar.buttons.hush.clone().focus(window, cx));
+    bench.stroke("enter");
+    assert_eq!((first(&mut bench), bench.focused()), (None, "barra"));
+    assert!(bench.bounds("untold").is_none());
 }
