@@ -176,3 +176,9 @@ Del diseño se ha cambiado además: deshacer va siempre por el camino de quitar,
 - **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), sin bajar nada. Allí no se ha ejecutado nada.
 - **`cargo xtask check`** pasa entero, en Windows.
 - **Sin comprobar**: nada con un agente de verdad; que los agentes mueran antes que la app al apagar el equipo; matar el proceso de la app, que es de P42; y cuánto tarda en mirar git al abrir con muchas sesiones. Con las cifras de la nota 0018, cincuenta serían unos 5 s de fondo *[deducido]*.
+
+## Decisiones (2026-12-27), una carpeta ya quitada no se mira
+
+Lo decidió un agente por delegación del usuario. Un test falló una vez en Linux, y tenía razón: `quitar_espera_a_que_se_acabe_de_mirar_y_no_se_vuelve_a_mirar`. Al quitar una sesión con su carpeta, el turno de esa carpeta se soltaba antes de apuntar que ya no estaba, y la sesión sigue ahí mientras se cierra su terminal. En ese rato cabía lanzar git en una carpeta borrada, si el usuario había pedido mirarla. No se perdía nada: era trabajo de más y un error que nadie llegaba a ver.
+
+Ahora se apunta en la copia de trabajo que ya no está (`is_gone`), y el turno se suelta después. El test `una_carpeta_que_ya_no_esta_no_se_mira` lo repite siempre, parando el cierre del terminal.

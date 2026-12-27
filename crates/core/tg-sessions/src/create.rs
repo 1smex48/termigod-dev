@@ -247,11 +247,17 @@ impl<T: Terminals> Shared<T> {
         let permit = permit(&self.quotas.launch).await?;
         let (outside, roots) = (Arc::clone(&self.outside), self.trees_roots());
         let done = blocking(permit, move || {
-            let _turn = turn;
-            let trees = outside.worktrees(root_of(&roots, &tree.path))?;
-            Ok(trees.remove(&tree, &mode)?)
+            let trees = outside.worktrees(root_of(&roots, &tree.path));
+            let trees = trees.map_err(Error::from);
+            let done = trees.and_then(|trees| Ok(trees.remove(&tree, &mode)?));
+            Ok((turn, done))
         })
         .await;
+        // El turno se suelta con esto ya apuntado: quien esperaba para mirarla sabe si sigue ahí.
+        let (_turn, done) = match done {
+            Ok((turn, done)) => (Some(turn), done),
+            Err(error) => (None, Err(error)),
+        };
         let is_gone = done.is_ok();
         self.change(|registry| registry.tried_to_remove(&path, is_gone));
         done

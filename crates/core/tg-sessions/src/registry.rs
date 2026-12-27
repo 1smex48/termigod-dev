@@ -194,6 +194,8 @@ struct Checkout {
     is_by_hand: bool,
     is_looking: bool,
     was_free: bool,
+    /// Se ha quitado su carpeta, y queda la sesión por quitar.
+    is_gone: bool,
     /// Lo tiene quien la mira y quien la quita: git no puede estar abriendo sus archivos
     /// mientras se borran.
     turn: Arc<tokio::sync::Mutex<()>>,
@@ -428,7 +430,8 @@ impl Registry {
                 checkout.changes_wanted = true;
             }
             checkout.was_free = is_free;
-            let is_wanted = !checkout.has_status || checkout.may_look_inside(usage);
+            let is_wanted =
+                !checkout.has_status && !checkout.is_gone || checkout.may_look_inside(usage);
             let mut here = sessions.iter().filter(|session| is_in(session, root));
             let is_shown = here.any(|session| !session.record.archived);
             if is_wanted && is_shown && !checkout.is_looking {
@@ -904,6 +907,9 @@ impl Registry {
     /// Se ha intentado quitar esa carpeta, y si ya no está. Hay que volver a ver cuáles hay, y
     /// hasta entonces que no parezca que se ha quedado suelta.
     pub(crate) fn tried_to_remove(&mut self, folder: &Path, is_gone: bool) {
+        if let Some(checkout) = self.checkouts.get_mut(folder) {
+            checkout.is_gone = is_gone;
+        }
         for place in &mut self.places {
             place.found.retain(|one| !is_gone || one.id.path != folder);
         }
@@ -1238,7 +1244,7 @@ impl Registry {
     /// usuario, `None`, que es la rama a la que siga.
     pub(crate) fn begin_status(&mut self, root: &Path) -> Option<Option<String>> {
         let checkout = self.checkouts.get_mut(root)?;
-        if mem::replace(&mut checkout.has_status, true) {
+        if checkout.is_gone || mem::replace(&mut checkout.has_status, true) {
             return None;
         }
         let here = self
@@ -1330,7 +1336,9 @@ impl Registry {
 impl Checkout {
     /// Si toca mirar los cambios sin guardar, que es abrir los archivos.
     fn may_look_inside(&self, usage: Usage) -> bool {
-        self.changes_wanted && usage == Usage::Free || self.is_by_hand && usage <= Usage::Silent
+        let is_time = self.changes_wanted && usage == Usage::Free
+            || self.is_by_hand && usage <= Usage::Silent;
+        is_time && !self.is_gone
     }
 }
 

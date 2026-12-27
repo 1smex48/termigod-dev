@@ -268,6 +268,29 @@ fn quitar_espera_a_que_se_acabe_de_mirar_y_no_se_vuelve_a_mirar() {
     });
 }
 
+/// La sesión sigue ahí mientras se cierra su terminal, que es después de borrar la carpeta.
+#[test]
+fn una_carpeta_que_ya_no_esta_no_se_mira() {
+    run(async |world| {
+        let mut app = world.app().await;
+        app.create(1, "menú").await;
+        world.exit(app.info(1).terminal.unwrap(), 0);
+        app.settle().await;
+        let (looks, closed) = (world.calls("changes").len(), world.calls("close").len());
+        world.hold("close");
+        let removed = app
+            .manager
+            .remove(ONE, Removal::Folder(tg_worktree::RemoveMode::Safe));
+        world.wait("close", closed + 1).await;
+        assert_eq!(world.calls("remove").len(), 1);
+        app.manager.refresh(ONE);
+        app.settle().await;
+        assert_eq!(world.calls("changes").len(), looks);
+        world.let_go("close");
+        removed.await.unwrap();
+    });
+}
+
 /// Ni cincuenta hilos, ni cincuenta git.
 #[test]
 fn cincuenta_sesiones() {
