@@ -166,6 +166,26 @@ fn con_el_guion_en_el_entorno_los_argumentos_son_de_otro() {
     assert_eq!(agent.finish().output, b"otro v1.2.3\n");
 }
 
+/// Con una carpeta de guiones, cada arranque hace el suyo aunque el de antes acabe de golpe,
+/// y los que vienen detrás del último lo repiten. Preguntar la versión no gasta ninguno.
+#[test]
+fn cada_arranque_hace_su_guion() {
+    let file = Script::default().save_temp().unwrap();
+    let folder = file.dir().join("guiones");
+    std::fs::create_dir(&folder).unwrap();
+    for (number, code) in [(0, 5), (1, 6), (2, 7)] {
+        let script = Script::from([Order::Exit(code)]).to_string();
+        std::fs::write(folder.join(format!("{number}.txt")), script).unwrap();
+    }
+    let run = |arg: &str| {
+        let mut command = command();
+        command.arg(arg).env(SCRIPT_VAR, &folder);
+        command.output().unwrap().status.code()
+    };
+    let args = ["--version", "a", "b", "--version", "c", "d"];
+    assert_eq!(args.map(run), [0, 5, 6, 0, 7, 7].map(Some));
+}
+
 #[test]
 fn acaba_con_el_codigo_del_guion() {
     for (script, code) in [

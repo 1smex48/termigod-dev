@@ -27,9 +27,9 @@ mod system;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::fs::OpenOptions;
-use std::io::{self, Write};
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 use std::thread;
 use std::time::Duration;
@@ -87,7 +87,9 @@ fn main() {
             println!("{}", env::var(VERSION_VAR).as_deref().unwrap_or(ours));
             return;
         }
-        _ if let Some(path) = &from_env => run_script(path),
+        _ if let Some(path) = &from_env => {
+            next_script(Path::new(path)).and_then(|path| run_script(path.as_os_str()))
+        }
         _ if let (Some(role), Some(cast)) = (role, &cast) => {
             acting::act(role, Path::new(cast), &args)
         }
@@ -116,6 +118,28 @@ fn main() {
         code
     });
     exit(code.into());
+}
+
+/// El guion de este arranque: el de esa ruta o, si es una carpeta, el que le toque de los
+/// suyos, que se llaman `0.txt`, `1.txt` y así.
+///
+/// Un arranque se queda con uno creando otro archivo al lado, que solo le sale al primero.
+fn next_script(path: &Path) -> Result<PathBuf, Failure> {
+    if !path.is_dir() {
+        return Ok(path.to_owned());
+    }
+    let mut number = 0;
+    loop {
+        let script = path.join(format!("{number}.txt"));
+        let is_last = !path.join(format!("{}.txt", number + 1)).exists();
+        match File::create_new(path.join(format!("{number}.usado"))) {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+                return Err((EXIT_FAILED, format!("{}: {error}", path.display())));
+            }
+            Err(_) if !is_last => number += 1,
+            _ => return Ok(script),
+        }
+    }
 }
 
 /// Lee el guion de esa ruta.

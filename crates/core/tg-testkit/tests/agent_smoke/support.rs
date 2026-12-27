@@ -1,13 +1,10 @@
 //! Lanzar `agent-smoke` con un `claude` de mentira, y mirar lo que dicen los dos.
 
-use std::collections::VecDeque;
 use std::env;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +23,9 @@ pub const LIMIT: Duration = Duration::from_secs(60);
 /// La carpeta en la que se le lanza, dentro de la del test.
 const WORK: &str = "trabajo";
 
+/// La de los guiones, uno para cada arranque.
+const SCRIPTS: &str = "guiones";
+
 /// La versión que dice de serie.
 pub fn version(role: Role) -> &'static str {
     let is_number = |word: &&str| word.starts_with(|c: char| c.is_ascii_digit());
@@ -36,12 +36,8 @@ pub fn version(role: Role) -> &'static str {
 /// Una carpeta con los guiones y un agente, que es `fake-agent`.
 pub struct Stage {
     role: Role,
-    /// El guion que lee el próximo arranque.
+    /// El primer guion, en la carpeta del test. Los que se leen están en [`SCRIPTS`].
     file: ScriptFile,
-    /// Los de los siguientes. Cada uno se pone en su sitio cuando el agente de antes ya
-    /// ha leído el suyo. Los que vengan detrás del último repiten el último.
-    next: Mutex<VecDeque<Script>>,
-    launched: AtomicUsize,
 }
 
 /// Cómo ha acabado `agent-smoke`.
@@ -57,18 +53,22 @@ impl Stage {
         Self::of(Role::ClaudeCode, [script.into()])
     }
 
-    /// Con un guion para cada arranque.
+    /// Con un guion para cada arranque. Los que vengan detrás del último lo repiten.
+    ///
+    /// Los reparte `fake-agent` al arrancar. Si los fuera poniendo el test, uno que acaba nada
+    /// más empezar no le daría tiempo a poner el siguiente, y se leería otra vez el mismo.
     pub fn of(role: Role, scripts: impl IntoIterator<Item = Script>) -> Self {
-        let mut scripts = scripts.into_iter();
-        let file = scripts.next().unwrap().save_temp().unwrap();
+        let scripts: Vec<_> = scripts.into_iter().collect();
+        let file = scripts[0].save_temp().unwrap();
         install(&file.dir().join(role.file())).unwrap();
-        fs::create_dir(file.dir().join(WORK)).unwrap();
-        Self {
-            role,
-            file,
-            next: Mutex::new(scripts.collect()),
-            launched: AtomicUsize::new(0),
+        for folder in [WORK, SCRIPTS] {
+            fs::create_dir(file.dir().join(folder)).unwrap();
         }
+        for (number, script) in scripts.iter().enumerate() {
+            let name = format!("{number}.txt");
+            fs::write(file.dir().join(SCRIPTS).join(name), script.to_string()).unwrap();
+        }
+        Self { role, file }
     }
 
     /// Una carpeta vacía en la que lanzarlo. Está en la del test, que se borra al acabar.
@@ -108,7 +108,7 @@ impl Stage {
         let text = |path: &Path| path.to_str().unwrap().to_owned();
         [
             ("PATH", text(self.dir())),
-            (SCRIPT_VAR, text(&self.file.path())),
+            (SCRIPT_VAR, text(&self.dir().join(SCRIPTS))),
             (REPORTS_VAR, text(&self.copy())),
             (VERSION_VAR, self.role.answer().to_owned()),
             // Si algo falla, no se queda ninguno dando vueltas.
@@ -133,13 +133,7 @@ impl Stage {
     /// Lo ejecuta hasta que acaba. En todos los finales comprueba que no dice nada de
     /// la pantalla y que no ha quedado ningún proceso.
     pub fn run(&self, args: &[&str]) -> Ran {
-        let smoke = self.command(args).spawn().unwrap();
-        let smoke = thread::spawn(move || smoke.wait_with_output().unwrap());
-        while !smoke.is_finished() {
-            self.advance();
-            thread::sleep(Duration::from_millis(5));
-        }
-        let output = smoke.join().unwrap();
+        let output = self.command(args).output().unwrap();
         let ran = Ran {
             code: output.status.code(),
             out: String::from_utf8(output.stdout).unwrap(),
@@ -151,24 +145,6 @@ impl Stage {
             wait_gone(pid);
         }
         ran
-    }
-
-    /// Pone el guion siguiente si el último agente ya tiene el suyo.
-    pub fn advance(&self) {
-        let is_pid = |report: &Report| matches!(report, Report::Pid(_));
-        let launched = self
-            .reports()
-            .iter()
-            .filter(|report| is_pid(report))
-            .count();
-        if launched > self.launched.load(Ordering::SeqCst) {
-            self.launched.store(launched, Ordering::SeqCst);
-            if let Some(script) = self.next.lock().unwrap().pop_front() {
-                let new = self.dir().join("nuevo.txt");
-                fs::write(&new, script.to_string()).unwrap();
-                fs::rename(new, self.file.path()).unwrap();
-            }
-        }
     }
 
     /// Lo que ha dicho en cada arranque, contando desde que dice su identificador.

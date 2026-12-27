@@ -15,8 +15,8 @@ pub const LIFETIME_MS: u32 = 120_000;
 /// sus hijos, que la heredan. Va en milisegundos.
 pub const LIFETIME_VAR: &str = "TG_FAKE_AGENT_LIFETIME_MS";
 
-/// La variable de entorno con la ruta del guion. Con ella, `fake-agent` no mira sus
-/// argumentos: así se hace pasar por otro programa.
+/// La variable de entorno con la ruta del guion, o de una carpeta con uno para cada arranque.
+/// Con ella, `fake-agent` no mira sus argumentos: así se hace pasar por otro programa.
 pub const SCRIPT_VAR: &str = "TG_FAKE_AGENT_SCRIPT";
 
 /// La variable de entorno con la ruta de un archivo en el que se repiten los avisos,

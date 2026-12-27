@@ -153,7 +153,7 @@ lo que sale por su terminal, hay tres variables de entorno más:
 
 | Variable | Qué hace |
 |---|---|
-| `TG_FAKE_AGENT_SCRIPT` | La ruta del guion. Con ella no mira sus argumentos, salvo que el único sea `--version`: entonces dice la suya y acaba |
+| `TG_FAKE_AGENT_SCRIPT` | La ruta del guion. Con ella no mira sus argumentos, salvo que el único sea `--version`: entonces dice la suya y acaba. Si es una carpeta, cada arranque hace el suyo: el primero `0.txt`, el segundo `1.txt` y así, y los que vengan detrás del último lo repiten. Apunta ahí cuáles van |
 | `TG_FAKE_AGENT_VERSION` | Lo que contesta a `--version`, en lugar de lo suyo. Cada programa lo dice de una forma |
 | `TG_FAKE_AGENT_REPORTS` | La ruta de un archivo, que se crea si no está. Los avisos se repiten al final de él, además de salir por el terminal |
 
