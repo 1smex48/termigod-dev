@@ -625,7 +625,7 @@ Rodea el panel con 2 px en `accent.line`, late dos veces en 1,2 s y se queda fij
 
 ### 52. Las preguntas
 
-Se pregunta solo si algo de la sesión está trabajando (`SessionInfo::is_working`), que no es lo mismo que su estado.
+Se pregunta solo si algo de la sesión está trabajando (`SessionInfo::is_working`), que no es lo mismo que su estado. **Desde P48 eso vale solo para cerrar un panel**: antes de parar, de archivar y de cerrar la ventana se pregunta también si espera respuesta o si no se sabe, y las palabras de las dos del medio son las de la barra (punto 59).
 
 | Cuándo | Lo que dice | Botones; en negrita, el que se pulsa con Intro |
 |---|---|---|
@@ -659,7 +659,7 @@ El diseño se escribió antes que el código, y otro agente lo criticó. Casi to
 
 ### 55. Límites
 
-- **Un agente que no cuenta en qué está no cuenta como trabajando**: cerrar o parar le corta lo que haga sin preguntar.
+- **Un agente que no cuenta en qué está no cuenta como trabajando**: cerrar o parar le corta lo que haga sin preguntar. Desde P48 sí se pregunta (punto 59).
 - **De una sesión que se para tapada se pierde su última pantalla.** Y de una parada a la vista queda lo que se veía, sin historial y sin poder copiarlo.
 - **Entre pulsar «Parar» y que salga el agente pasan hasta unos tres segundos** sin otra señal que su propia pantalla. Decirlo en la tira encogería el terminal justo cuando se despide.
 - **Que no se pudiera seguir la conversación** (`Opening::NotResumed`), que esta vez no se ha reanudado ninguna y lo que pase con el archivo de las sesiones lo dice la barra.
@@ -718,3 +718,35 @@ Lo que hay que mirar en una ventana, en P50:
 6. Ctrl+Mayús+N y Ctrl+Mayús+R con cada agente dentro.
 7. La zona de los agentes en una ventana de 640 px, arrastrando su borde.
 8. Un lector de pantalla en una pestaña de sesión y en una pregunta.
+
+## Decisiones (2026-12-27), paquete P48
+
+Lo que cambia en este crate al montar la barra de sesiones en la ventana (nota 0014, puntos 36 a 44). Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia.
+
+### 59. Una sola pregunta antes de cortar algo
+
+La barra y los paneles preguntaban cosas distintas en momentos distintos. **Vale la de la barra** (`tg_ui::stop_question`), en los dos sitios y al cerrar la ventana:
+
+| La sesión | Parar, archivar y cerrar la ventana | Cerrar su panel |
+|---|---|---|
+| Algo suyo está trabajando | Pregunta | Pregunta |
+| Se está creando | Pregunta | No |
+| Espera respuesta | Pregunta. Antes, solo la barra | No |
+| No cuenta en qué está | Pregunta. Antes, solo la barra | No |
+| Lo demás | No | No |
+
+- **Por qué esta y no la otra.** `SessionInfo::is_working` es falso también cuando no se sabe. Una pregunta de más cuesta una tecla; una de menos puede costar una hora de trabajo del agente. Y uno que espera respuesta está a mitad de un encargo.
+- **Al cerrar la ventana, igual**, porque se corta lo mismo, y a todas a la vez: no puede pedir menos que parar una.
+- **Cerrar un panel no corta nada**, la sesión sigue: ahí se queda como estaba.
+- **El precio**: con un agente que no cuenta nunca en qué está, cerrar la ventana pregunta siempre. Pedirlo otra vez pasado segundo y medio cierra, como antes (punto 53).
+- **Las palabras**: el título es la pregunta de la barra, «Arreglar el menú» está trabajando. ¿La paro?, y debajo sigue lo que pasa si se dice que sí. El botón de archivar pone «Parar y archivar», como allí. De una que se está creando dice «Si la paras, no se crea».
+- **Al cerrar la ventana se dice lo que se sabe**: «Hay 2 sesiones trabajando», «Hay una sesión que espera tu respuesta», «Hay 3 sesiones que no dicen si están trabajando» y, si no es lo mismo de todas, «Hay 3 sesiones que pueden estar a medias».
+- **Una diferencia se queda.** Si la sesión acaba con la pregunta puesta, la de un panel se quita sola sin hacer nada y la de la barra sigue, con «¿Paro «Arreglar el menú»?». La de un panel tapa la ventana y tiene el teclado; la de la barra no estorba. En los dos casos no se corta nada sin que se conteste.
+
+### 60. Lo que estaba dos veces
+
+- **`Passage` y `Fade`** son ya los de `tg-ui`. En `src/movement.rs` queda solo `Untouchable`.
+- **El nombre de una sesión** se limpia con `tg_ui::names`, como en la barra y en los avisos: este crate tenía su propia función, que quitaba menos cosas. Cambia que un nombre en blanco sale en la pestaña como «sin nombre» y no como «Sesión», que un salto de línea deja un espacio, y que uno larguísimo se corta.
+- **La pregunta admite tres líneas de título** y no dos: con un nombre de 60 letras, la más larga no cabía, y lo que se corta es el final, que es lo que se pregunta *[deducido de las medidas; no se ha visto pintada]*.
+
+**Iteraciones**: 1.

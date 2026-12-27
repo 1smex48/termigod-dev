@@ -10,13 +10,14 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 use tg_core::SessionCommand;
 use tg_core::session::{Phase, SessionInfo, Sessions};
-use tg_types::{PanelSpec, SessionId};
+use tg_types::{PanelSpec, SessionId, SessionState};
+use tg_ui::names::quoted;
+use tg_ui::{Stopping, stop_question};
 
 use super::Shell;
 use super::overlay::{Open, Overlay};
 use super::sessions::session_of;
 use crate::question::{Answer, Asked, Question};
-use crate::terminal::clean;
 
 /// Lo que tiene que pasar entre dos peticiones de cerrar la ventana para que la segunda valga
 /// aunque la pregunta siga ahí.
@@ -39,14 +40,16 @@ pub(super) enum Motive {
     Window,
 }
 
-/// Lo que se pregunta, según esta foto. `None` si no hay de qué: nada se cortaría.
+/// Lo que se pregunta, según esta foto. `None` si no hay de qué.
 ///
-/// Un agente que no cuenta en qué está no dice nunca que trabaja, y por él no se pregunta.
+/// Antes de cortar algo se pregunta lo mismo que en la barra de sesiones, y cuando ella
+/// ([`stop_question`]): también si no se sabe si se corta. Cerrar un panel no corta nada, así que
+/// solo se pregunta si algo suyo trabaja.
 fn asked(photo: Option<&Sessions>, motive: Motive) -> Option<Asked> {
     let photo = photo?;
-    let one = |session| {
-        let info = photo.get(session).filter(|info| info.is_working)?;
-        Some(format!("«{}» está trabajando", clean(&info.name)))
+    let stop = |session, stopping| {
+        let info = photo.get(session)?;
+        Some((stop_question(info, stopping)?, info))
     };
     let asked = |title: String, text: String, first, answers| Asked {
         title: title.into(),
@@ -56,48 +59,98 @@ fn asked(photo: Option<&Sessions>, motive: Motive) -> Option<Asked> {
     };
     let cancel = ("Cancelar", Answer::Cancel);
     Some(match motive {
-        Motive::Close(panel, session) => asked(
-            one(session)?,
-            "Si cierras el panel, la sesión sigue en marcha. La encuentras en la barra de \
-             sesiones."
-                .to_owned(),
-            2,
-            vec![
-                cancel,
-                ("Pararla y cerrar", Answer::StopAndClose(panel, session)),
-                ("Cerrar el panel", Answer::Close(panel)),
-            ],
-        ),
-        Motive::Stop(session) => asked(
-            one(session)?,
-            "Si la paras, se corta lo que esté haciendo. Se puede reanudar después.".to_owned(),
-            0,
-            vec![cancel, ("Parar", Answer::Stop(session))],
-        ),
-        Motive::Archive(session) => asked(
-            one(session)?,
-            "Si la archivas, se para y se corta lo que esté haciendo. Su carpeta se queda."
-                .to_owned(),
-            0,
-            vec![cancel, ("Archivar", Answer::Archive(session))],
-        ),
+        Motive::Close(panel, session) => {
+            let info = photo.get(session).filter(|info| info.is_working)?;
+            asked(
+                format!("{} está trabajando", quoted(&info.name)),
+                "Si cierras el panel, la sesión sigue en marcha. La encuentras en la barra de \
+                 sesiones."
+                    .to_owned(),
+                2,
+                vec![
+                    cancel,
+                    ("Pararla y cerrar", Answer::StopAndClose(panel, session)),
+                    ("Cerrar el panel", Answer::Close(panel)),
+                ],
+            )
+        }
+        Motive::Stop(session) => {
+            let (question, info) = stop(session, Stopping::Stop)?;
+            let text = match info.phase {
+                // Todavía no tiene carpeta: no queda nada que reanudar.
+                Phase::Creating => "Si la paras, no se crea.",
+                _ => "Si la paras, se corta lo que esté haciendo. Se puede reanudar después.",
+            };
+            let answers = vec![cancel, ("Parar", Answer::Stop(session))];
+            asked(question, text.to_owned(), 0, answers)
+        }
+        Motive::Archive(session) => {
+            let (question, _) = stop(session, Stopping::Archive)?;
+            let text = "Si la archivas, se para y se corta lo que esté haciendo. Su carpeta se \
+                        queda.";
+            let answers = vec![cancel, ("Parar y archivar", Answer::Archive(session))];
+            asked(question, text.to_owned(), 0, answers)
+        }
         Motive::Window => {
-            let count =
-                |is: fn(&SessionInfo) -> bool| photo.list.iter().filter(|info| is(info)).count();
-            let working = count(|info| info.is_working);
-            // Todavía no tiene carpeta, y al cerrar se olvida: de esa no queda nada que reanudar.
-            let creating = count(|info| info.phase == Phase::Creating);
-            let (title, text) = window_words(working, creating)?;
+            let (title, text) = window_words(Cut::of(photo))?;
             let answers = vec![cancel, ("Cerrar Termigod", Answer::CloseWindow)];
             asked(title, text, 0, answers)
         }
     })
 }
 
-/// Lo que se dice al cerrar la ventana con esas trabajando y esas a medio crear.
-fn window_words(working: usize, creating: usize) -> Option<(String, String)> {
+/// Cuántas sesiones se cortarían al cerrar la ventana, por lo que se sabe de cada una.
+#[derive(Debug, Clone, Copy, Default)]
+struct Cut {
+    working: usize,
+    waiting: usize,
+    /// Las que no dicen en qué están.
+    silent: usize,
+    /// Las que se están creando: de ellas no queda nada que reanudar.
+    creating: usize,
+}
+
+impl Cut {
+    /// Son aquellas por las que se preguntaría al pararlas de una en una.
+    fn of(photo: &Sessions) -> Self {
+        let mut cut = Self::default();
+        let is_cut = |info: &&SessionInfo| stop_question(info, Stopping::Stop).is_some();
+        for info in photo.list.iter().filter(is_cut) {
+            *match info.phase {
+                Phase::Creating => &mut cut.creating,
+                _ if info.is_working => &mut cut.working,
+                Phase::Agent(SessionState::NeedsAnswer { .. }) => &mut cut.waiting,
+                _ => &mut cut.silent,
+            } += 1;
+        }
+        cut
+    }
+}
+
+/// Lo que se dice al cerrar la ventana, si se corta algo.
+fn window_words(cut: Cut) -> Option<(String, String)> {
     const CLOSING: &str = "Si cierras Termigod,";
-    Some(match (working, creating) {
+    let Cut {
+        working,
+        waiting,
+        silent,
+        creating,
+    } = cut;
+    let running = working + waiting + silent;
+    // De cada una, lo que se sabe. Si no es lo mismo de todas, lo que vale para todas.
+    let [one, many] = if running == working {
+        ["trabajando"; 2]
+    } else if running == waiting {
+        ["que espera tu respuesta", "que esperan tu respuesta"]
+    } else if running == silent {
+        [
+            "que no dice si está trabajando",
+            "que no dicen si están trabajando",
+        ]
+    } else {
+        ["que pueden estar a medias"; 2]
+    };
+    Some(match (running, creating) {
         (0, 0) => return None,
         (0, 1) => (
             "Se está preparando una sesión".to_owned(),
@@ -107,14 +160,14 @@ fn window_words(working: usize, creating: usize) -> Option<(String, String)> {
             format!("Se están preparando {many} sesiones"),
             format!("{CLOSING} no se crean."),
         ),
-        (working, creating) => {
-            let (title, cut) = match working {
+        (running, creating) => {
+            let (title, cut) = match running {
                 1 => (
-                    "Hay una sesión trabajando".to_owned(),
+                    format!("Hay una sesión {one}"),
                     "se corta lo que esté haciendo. Se puede reanudar después.",
                 ),
-                many => (
-                    format!("Hay {many} sesiones trabajando"),
+                _ => (
+                    format!("Hay {running} sesiones {many}"),
                     "se corta lo que estén haciendo. Se pueden reanudar después.",
                 ),
             };
@@ -221,8 +274,8 @@ impl Shell {
         }
     }
 
-    /// Si se cierra la ventana, que lo ha pedido el usuario o el sistema. Con algo trabajando
-    /// pregunta, una vez para todas.
+    /// Si se cierra la ventana, que lo ha pedido el usuario o el sistema. Si se corta algo, o no
+    /// se sabe, pregunta, una vez para todas.
     ///
     /// Pedirlo otra vez cierra, pasado [`AGAIN`] desde la última: si la pregunta no se pudiera
     /// contestar, la app no se podría cerrar. Una tecla apretada no llega a cumplirlo nunca.

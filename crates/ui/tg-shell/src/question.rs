@@ -16,9 +16,8 @@ use gpui::{
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use tg_types::{PanelSpec, SessionId};
-use tg_ui::{Theme, motion, sizes};
+use tg_ui::{Passage, Theme, motion, sizes};
 
-use crate::movement::Passage;
 use crate::palette;
 use crate::shell::Shell;
 
@@ -160,7 +159,8 @@ impl Question {
             .line_height(sizes::TEXT.line_height)
             .child(
                 div()
-                    .line_clamp(2)
+                    // Lo que ocupa la más larga, con un nombre entero: la pregunta va al final.
+                    .line_clamp(3)
                     .text_color(theme.text.primary)
                     .text_size(sizes::TEXT_HEADING.size)
                     .line_height(sizes::TEXT_HEADING.line_height)

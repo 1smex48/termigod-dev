@@ -1,7 +1,7 @@
 # 0017 — `tg-agents-view`: la barra de sesiones
 
 - **Fecha:** 2026-12-27
-- **Estado:** decidida el 2026-12-27 por un agente, por delegación del usuario; ver «Decisiones (2026-12-27), paquete P44». Es el paquete P44 de `docs/plan-hito-2.md` (líneas 391 a 397). El crate `crates/ui/tg-agents-view` está escrito, y todavía no lo monta nadie: eso es de P48.
+- **Estado:** decidida el 2026-12-27 por un agente, por delegación del usuario; ver «Decisiones (2026-12-27), paquete P44». Es el paquete P44 de `docs/plan-hito-2.md` (líneas 391 a 397). El crate `crates/ui/tg-agents-view` está escrito, y lo monta `tg-app` desde P48 (nota 0014, punto 36).
 - **Medido con:** Windows 11 x64 y Rust 1.100.1. **En Linux y macOS no se ha ejecutado nada**, y ningún agente de verdad ha pasado por aquí.
 
 ## Resumen
@@ -27,8 +27,8 @@ El contrato con quien monta la barra son dos funciones, `Outside { go_to, new_se
 - **`go_to` y `new_session` se llaman con la barra ya suelta** (`Window::defer`): desde ahí se la puede leer y llamar.
 - **`new_session` se llama una vez aunque se pulse dos seguidas**: el segundo clic de uno doble no cuenta. Quien haga el cuadro (P46) no tiene que mirarlo.
 - **Los errores de las sesiones los enseña la ventana**, como todos. La barra reacciona a dos: al de quitar una, porque ahí hay algo que hacer, y al de que se ha caído quien las lleva (punto 4).
-- **La pregunta de antes de parar está en `tg-ui`** (`stop_question`), para que sea la misma en los dos sitios. P45 se escribe a la vez y puede traer la suya: al juntarlos, se queda una.
-- **`Passage` y `Fade` están en `tg-ui`** y, repetidos, en `crates/ui/tg-shell/src/movement.rs`: aquí no se ha tocado `tg-shell`. P48 borra los de allí; `Untouchable` se queda.
+- **La pregunta de antes de parar está en `tg-ui`** (`stop_question`), para que sea la misma en los dos sitios. P45 se escribe a la vez y puede traer la suya: al juntarlos, se queda una. Desde P48 es esta (nota 0013, punto 59).
+- **`Passage` y `Fade` están en `tg-ui`** y, repetidos, en `crates/ui/tg-shell/src/movement.rs`: aquí no se ha tocado `tg-shell`. P48 ha borrado los de allí; `Untouchable` se queda.
 - **El panel de una sesión que no ha podido arrancar tiene que decir por qué.** Al reanudar al abrir la app ese error no llega como evento: está en su fase. La barra lo dice al pasar el ratón y a un lector de pantalla, y en la fila solo cabe «ha fallado».
 
 ### 2. Las piezas

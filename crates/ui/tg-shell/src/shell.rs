@@ -17,11 +17,10 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use tg_core::{Command, CoreHandle, Error, Event, Events, Request};
 use tg_settings::LoadedSettings;
 use tg_types::{LayoutError, LayoutSpec, PanelKind, PanelSpec, Surface, TerminalId};
-use tg_ui::{Theme, motion, sizes};
+use tg_ui::{Fade, Passage, Theme, motion, sizes};
 
 use crate::actions::{ACTIONS, Entry, PALETTE};
 use crate::layouts::Layouts;
-use crate::movement::{Fade, Passage};
 use crate::notice::capitalized;
 use crate::panel::Panels;
 use crate::skin::{Dragged, Entering, Skin};

@@ -17,12 +17,11 @@ use gpui_component::{IconName, Sizable as _};
 use tg_core::TermUpdate;
 use tg_core::session::{Access, Phase, SessionInfo, Sessions, Stopped};
 use tg_types::{SessionId, SessionState, TerminalId};
-use tg_ui::{SessionStatus, Theme, motion, sizes};
+use tg_ui::{Passage, SessionStatus, Theme, motion, names, sizes};
 use tg_vt::Frame;
 
 use super::{SessionTab, TerminalPanel};
 use crate::actions::OpenPalette;
-use crate::movement::Passage;
 use crate::notice::{self, capitalized};
 use crate::{keys, palette};
 
@@ -183,30 +182,13 @@ fn known(photo: Option<&Sessions>, id: SessionId, is_asked: bool) -> Known {
     let is_ended = matches!(info.phase, Phase::Agent(SessionState::Ended { .. }));
     let is_alive = matches!(info.phase, Phase::Agent(_)) && !is_ended && info.terminal.is_some();
     Known {
-        name: Some(clean(&info.name)),
+        name: Some(names::name(&info.name).into()),
         agent: Some(info.agent_name.clone().into()),
         waits: photo.waiting.contains(&id),
         folder: info.folder.clone(),
         terminal: info.terminal,
         is_alive,
         note,
-    }
-}
-
-/// El nombre de una sesión, sin lo que cambia el sentido de la escritura o de línea: lo de
-/// detrás, en una pestaña o en una pregunta, se leería al revés. Los caracteres de control ya
-/// los quita el núcleo.
-pub(crate) fn clean(name: &str) -> SharedString {
-    let is_mark = |c: char| {
-        matches!(
-            c,
-            '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-        )
-    };
-    let name: String = name.chars().filter(|c| !is_mark(*c)).collect();
-    match name.trim() {
-        "" => "Sesión".into(),
-        name => name.to_owned().into(),
     }
 }
 

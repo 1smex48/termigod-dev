@@ -18,11 +18,10 @@ use tg_core::{Command, CoreHandle, Error, OpenTerminal, ProgramExit, Request, Te
 use tg_settings::Settings;
 use tg_terminal_view::TerminalView;
 use tg_types::{PanelKind, PanelSpec, TerminalId};
-use tg_ui::{Theme, motion, sizes};
+use tg_ui::{Passage, Theme, motion, sizes};
 use tg_vt::{Frame, FrameError, TermEvent, TextSpan};
 
 use crate::folder::Folder;
-use crate::movement::Passage;
 use crate::{Panel, grid, keys, notice};
 
 mod session;
@@ -30,7 +29,7 @@ mod session;
 pub(crate) mod tests;
 
 use session::Seat;
-pub(crate) use session::{Wish, clean};
+pub(crate) use session::Wish;
 
 /// Lo que tiene que durar un programa para que su panel se cierre solo al acabar bien. Con
 /// menos, casi seguro que no ha llegado a servir para nada: un shell mal puesto. Si el

@@ -12,10 +12,10 @@ use gpui::{
     ParentElement as _, Pixels, SharedString, Styled as _, Window, div,
 };
 use tg_terminal_view::TerminalView;
-use tg_ui::{motion, sizes};
+use tg_ui::{Passage, motion, sizes};
 
 use super::Shell;
-use crate::movement::{Passage, Untouchable};
+use crate::movement::Untouchable;
 
 /// Algo que se va.
 pub(super) struct Leaving {

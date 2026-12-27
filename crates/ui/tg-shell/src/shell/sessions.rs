@@ -13,12 +13,11 @@ use gpui::{App, Context, EventEmitter, Window, px};
 use tg_core::session::{Access, Phase, Resume, SessionInfo, Sessions, Stopped};
 use tg_core::{Command, Error, Request, SessionCommand};
 use tg_types::{PanelKind, PanelSpec, SessionId};
-use tg_ui::motion;
+use tg_ui::{Passage, motion};
 use tg_vt::{CellPixels, GridSize};
 
 use super::questions::Motive;
 use super::{About, Shell};
-use crate::movement::Passage;
 use crate::terminal::Wish;
 use crate::{convert, grid, tree};
 

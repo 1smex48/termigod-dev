@@ -25,9 +25,8 @@ use gpui_component::dock::{
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use tg_types::PanelSpec;
-use tg_ui::{Theme, motion, sizes};
+use tg_ui::{Fade, Passage, Theme, motion, sizes};
 
-use crate::movement::{Fade, Passage};
 use crate::panel::PanelHandle;
 use crate::shell::Shell;
 use crate::terminal::SessionTab;

@@ -65,8 +65,9 @@ pub(crate) fn class(kind: PanelKind) -> PanelKind {
 
 /// Quién hace la vista de cada panel, por su tipo.
 ///
-/// Un tipo sin nadie que lo haga sale como una zona vacía: hoy, el editor y los
-/// agentes. Los terminales, y las sesiones, los hace [`TerminalPanel::factory`].
+/// Un tipo sin nadie que lo haga sale como una zona vacía: hoy, el editor. Los terminales, y las
+/// sesiones, los hace [`TerminalPanel::factory`]; la zona de los agentes, quien monta la ventana,
+/// porque la barra de sesiones es de otro crate.
 #[derive(Default)]
 pub struct Panels {
     /// Por su clase ([`class`]).

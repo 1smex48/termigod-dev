@@ -4,7 +4,7 @@ use gpui::{Entity, Hsla, Role, TestAppContext, WindowVisibility, point, px, size
 use tg_core::Event;
 use tg_core::session::{Access, Stopped};
 use tg_types::{LayoutNode, LayoutSpec, SessionState};
-use tg_ui::{Theme, motion, sizes};
+use tg_ui::{Stopping, Theme, motion, sizes, stop_question};
 
 use super::*;
 use crate::terminal::tests::{Bench, ONE};
@@ -92,14 +92,21 @@ fn working(cx: &mut TestAppContext) -> Bench<'_> {
     bench
 }
 
-const TITLE: &str = "«Tarea 7» está trabajando";
+const TITLE: &str = "«\u{2068}Tarea 7\u{2069}» está trabajando";
+
+/// Lo que se pregunta antes de hacerle eso a la sesión 7, que es lo mismo que pregunta la barra de
+/// sesiones.
+fn stops(state: SessionState, stopping: Stopping) -> String {
+    stop_question(&agent(7, state), stopping).unwrap()
+}
 
 // Las palabras.
 
 /// Qué dice cada una, con qué botones y cuál se pulsa con Intro.
 #[test]
 fn lo_que_dice_cada_pregunta() {
-    let one = photo([agent(7, SessionState::Working)]);
+    const WORKING: SessionState = SessionState::Working;
+    let one = photo([agent(7, WORKING)]);
     let ask = |motive| asked(Some(&one), motive).unwrap();
     let words = |asked: &Asked| {
         let labels = asked.answers.iter().map(|(label, _)| *label);
@@ -107,37 +114,46 @@ fn lo_que_dice_cada_pregunta() {
         let first = labels[asked.first];
         (asked.text.to_string(), labels, first)
     };
-    for (motive, text, labels, first) in [
+    for (motive, title, text, labels, first) in [
         (
             Motive::Close(PANEL, ONE_ID),
+            TITLE.to_owned(),
             "Si cierras el panel, la sesión sigue en marcha. La encuentras en la barra de sesiones.",
             vec!["Cancelar", "Pararla y cerrar", "Cerrar el panel"],
             "Cerrar el panel",
         ),
         (
             Motive::Stop(ONE_ID),
+            stops(WORKING, Stopping::Stop),
             "Si la paras, se corta lo que esté haciendo. Se puede reanudar después.",
             vec!["Cancelar", "Parar"],
             "Cancelar",
         ),
         (
             Motive::Archive(ONE_ID),
+            stops(WORKING, Stopping::Archive),
             "Si la archivas, se para y se corta lo que esté haciendo. Su carpeta se queda.",
-            vec!["Cancelar", "Archivar"],
+            vec!["Cancelar", "Parar y archivar"],
             "Cancelar",
         ),
     ] {
         let asked = ask(motive);
-        assert_eq!(asked.title, TITLE);
+        assert_eq!(asked.title, title);
         assert_eq!(words(&asked), (text.to_owned(), labels, first));
     }
+    // De una a medio crear no queda nada que reanudar.
+    let creating = photo([info(7, Phase::Creating)]);
+    let question = stop_question(&creating.list[0], Stopping::Stop).unwrap();
+    let half = asked(Some(&creating), Motive::Stop(ONE_ID)).unwrap();
+    assert_eq!(half.title, question);
+    assert_eq!(half.text, "Si la paras, no se crea.");
 
     let cancel = ["Cancelar", "Cerrar Termigod"];
     let of = |working: usize, creating: usize| {
         let mut list = vec![agent(1, SessionState::Idle), info(2, Phase::Starting)];
         list.push(info(3, Phase::Stopped(Stopped::Closed)));
         let ids = 10_u64..;
-        list.extend((ids.clone().take(working)).map(|id| agent(id, SessionState::Working)));
+        list.extend((ids.clone().take(working)).map(|id| agent(id, WORKING)));
         list.extend((ids.skip(50).take(creating)).map(|id| info(id, Phase::Creating)));
         asked(Some(&photo(list)), Motive::Window)
     };
@@ -177,31 +193,103 @@ fn lo_que_dice_cada_pregunta() {
     }
 }
 
-/// Sin foto, o si no trabaja, no hay nada que preguntar. El dato es si algo suyo trabaja, y no en
-/// qué está: puede esperar respuesta con otra conversación en marcha.
+/// Lo que corta algo, o puede cortarlo, pregunta cuando pregunta la barra de sesiones, y con sus
+/// palabras: al parar, al archivar y al cerrar la ventana. Cerrar un panel no corta nada, y solo
+/// pregunta si algo suyo trabaja, aunque su estado diga otra cosa.
 #[test]
 fn de_que_se_pregunta() {
-    let motives = [
-        Motive::Close(PANEL, ONE_ID),
-        Motive::Stop(ONE_ID),
-        Motive::Archive(ONE_ID),
-        Motive::Window,
+    let close = Motive::Close(PANEL, ONE_ID);
+    let stop = [
+        (Motive::Stop(ONE_ID), Stopping::Stop),
+        (Motive::Archive(ONE_ID), Stopping::Archive),
     ];
-    let mut waits = agent(7, SessionState::NeedsAnswer { reason: None });
-    let quiet = photo([waits.clone()]);
-    waits.is_working = true;
-    let busy = photo([waits]);
-    for motive in motives {
+    for motive in [close, stop[0].0, stop[1].0, Motive::Window] {
         assert_eq!(asked(None, motive), None);
         assert_eq!(asked(Some(&photo([])), motive), None);
-        assert_eq!(asked(Some(&quiet), motive), None);
-        assert!(asked(Some(&busy), motive).is_some());
     }
+    let phases = [
+        Phase::Creating,
+        Phase::Starting,
+        Phase::Agent(SessionState::Unknown),
+        Phase::Agent(SessionState::Working),
+        Phase::Agent(SessionState::NeedsAnswer { reason: None }),
+        Phase::Agent(SessionState::ReadyForReview { failed: false }),
+        Phase::Agent(SessionState::Idle),
+        Phase::Agent(SessionState::Ended { exit_code: None }),
+        Phase::Stopped(Stopped::Closed),
+    ];
+    let mut count = 0;
+    for phase in phases {
+        for is_working in [false, true] {
+            let mut one = info(7, phase.clone());
+            one.is_working = is_working;
+            let list = photo([one.clone()]);
+            let title = |motive| Some(asked(Some(&list), motive)?.title.to_string());
+            for (motive, stopping) in stop {
+                assert_eq!(title(motive), stop_question(&one, stopping), "{phase:?}");
+            }
+            let is_cut = stop_question(&one, Stopping::Stop).is_some();
+            assert_eq!(title(Motive::Window).is_some(), is_cut, "{phase:?}");
+            assert_eq!(title(close).is_some(), is_working, "{phase:?}");
+            count += usize::from(is_cut);
+        }
+    }
+    // Las nueve si trabajan y, sin trabajar, tres.
+    assert_eq!(count, 12);
     // Un nombre no le da la vuelta a la pregunta.
     let mut odd = agent(7, SessionState::Working);
     odd.name = "a\u{202E}b".to_owned();
-    let asked = asked(Some(&photo([odd])), Motive::Stop(ONE_ID)).unwrap();
-    assert_eq!(asked.title, "«ab» está trabajando");
+    let asked = asked(Some(&photo([odd])), close).unwrap();
+    assert_eq!(asked.title, "«\u{2068}ab\u{2069}» está trabajando");
+}
+
+/// Al cerrar la ventana se dice de las que se cortarían lo que se sabe de ellas, y nada más.
+#[test]
+fn lo_que_se_dice_de_las_que_se_cortan() {
+    const WAITS: SessionState = SessionState::NeedsAnswer { reason: None };
+    const WORKS: SessionState = SessionState::Working;
+    const SILENT: SessionState = SessionState::Unknown;
+    for (states, title) in [
+        (&[WAITS][..], "Hay una sesión que espera tu respuesta"),
+        (&[WAITS, WAITS], "Hay 2 sesiones que esperan tu respuesta"),
+        (&[SILENT], "Hay una sesión que no dice si está trabajando"),
+        (
+            &[SILENT, SILENT, SILENT],
+            "Hay 3 sesiones que no dicen si están trabajando",
+        ),
+        (&[WORKS, WAITS], "Hay 2 sesiones que pueden estar a medias"),
+        (
+            &[SILENT, WAITS, WORKS],
+            "Hay 3 sesiones que pueden estar a medias",
+        ),
+    ] {
+        let of = |states: &[SessionState]| {
+            let list = (10_u64..).zip(states);
+            let mut list: Vec<_> = list.map(|(id, state)| agent(id, *state)).collect();
+            // Esta no se corta, y no se cuenta.
+            list.push(agent(7, SessionState::Idle));
+            list
+        };
+        let ask = |list: Vec<_>| asked(Some(&photo(list)), Motive::Window).unwrap();
+        let asked = ask(of(states));
+        assert_eq!(asked.title, title);
+        let cut = match states {
+            [_] => "se corta lo que esté haciendo. Se puede reanudar después.",
+            _ => "se corta lo que estén haciendo. Se pueden reanudar después.",
+        };
+        assert_eq!(asked.text, format!("Si cierras Termigod, {cut}"));
+        // Con algo suyo en marcha, trabajan, estén en lo que estén.
+        let mut busy = of(states);
+        for one in busy.iter_mut().filter(|one| one.id != ONE_ID) {
+            one.is_working = true;
+        }
+        let asked = ask(busy);
+        let title = asked.title.as_ref();
+        assert!(
+            title.ends_with("sesión trabajando") || title.ends_with("sesiones trabajando"),
+            "{title}"
+        );
+    }
 }
 
 // Cerrar un panel, parar y archivar.
@@ -250,15 +338,21 @@ fn cerrar_el_panel_de_una_que_trabaja(cx: &mut TestAppContext) {
     assert_eq!(bench.panels(), [PANEL]);
 }
 
-/// Parar y archivar preguntan si se corta algo, y si no, no.
+/// Parar y archivar preguntan si se corta algo o no se sabe, y si no, no.
 #[gpui::test]
 fn parar_y_archivar(cx: &mut TestAppContext) {
     let session = ONE_ID;
-    for (action, answer, order) in [
-        ("session.stop", "Parar", SessionCommand::Stop { session }),
+    for (action, answer, stopping, order) in [
+        (
+            "session.stop",
+            "Parar",
+            Stopping::Stop,
+            SessionCommand::Stop { session },
+        ),
         (
             "session.archive",
-            "Archivar",
+            "Parar y archivar",
+            Stopping::Archive,
             SessionCommand::Archive { session },
         ),
     ] {
@@ -269,9 +363,13 @@ fn parar_y_archivar(cx: &mut TestAppContext) {
             bench.update(|shell, window, cx| (entry.run)(shell, window, cx));
         };
         choose(&mut bench);
-        assert_eq!(bench.asks().as_deref(), Some(TITLE));
+        let question = |state| Some(stops(state, stopping));
+        assert_eq!(bench.asks(), question(SessionState::Working));
         assert_eq!(bench.focused_answer(), Some("Cancelar"));
         assert_eq!(bench.asked(), []);
+        // Mientras no se conteste, lo que dice es lo de ahora.
+        bench.sessions([agent(7, SessionState::Unknown)]);
+        assert_eq!(bench.asks(), question(SessionState::Unknown));
         bench.choose(answer);
         assert_eq!(bench.asked(), std::slice::from_ref(&order));
         assert!(bench.panels().contains(&PANEL));
@@ -295,7 +393,7 @@ fn la_pregunta_sigue_a_la_foto(cx: &mut TestAppContext) {
     let mut renamed = agent(7, SessionState::Working);
     renamed.name = "Con otro nombre".to_owned();
     bench.sessions([renamed]);
-    let title = "«Con otro nombre» está trabajando";
+    let title = "«\u{2068}Con otro nombre\u{2069}» está trabajando";
     assert_eq!(bench.asks().as_deref(), Some(title));
     bench.sessions([agent(7, SessionState::Idle)]);
     assert_eq!(bench.asks(), None);

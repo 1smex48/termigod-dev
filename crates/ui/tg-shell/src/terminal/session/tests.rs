@@ -310,18 +310,20 @@ fn lo_que_se_dice_en_cada_caso() {
     assert!(!known(Some(&photo([odd])), ID, false).is_alive);
 }
 
-/// Un nombre no puede darle la vuelta a lo que lleva detrás, ni partir la línea.
+/// Un nombre no puede darle la vuelta a lo que lleva detrás, ni partir la línea: va como en la
+/// barra de sesiones.
 #[test]
 fn el_nombre_se_ensena_limpio() {
     for (name, shown) in [
         ("Arreglar el menú", "Arreglar el menú"),
         ("a\u{202E}b\u{2066}c\u{2069}\u{200F}\u{61C}", "abc"),
-        ("uno\u{2028}dos\u{2029}", "unodos"),
-        // Un emoji lleva una marca que no es de estas.
-        ("👩\u{200D}💻 ñ", "👩\u{200D}💻 ñ"),
-        ("  \u{200E} ", "Sesión"),
+        ("uno\u{2028}dos\u{2029}", "uno dos"),
+        ("  \u{200E} ", "sin nombre"),
     ] {
-        assert_eq!(clean(name), shown);
+        let mut one = agent(7, SessionState::Idle);
+        one.name = name.to_owned();
+        let known = known(Some(&photo([one])), ID, false);
+        assert_eq!(known.name.as_deref(), Some(shown));
     }
 }
 

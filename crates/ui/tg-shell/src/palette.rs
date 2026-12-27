@@ -19,10 +19,9 @@ use gpui_component::input::{
     Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, OutdentInline,
 };
 use gpui_component::{Icon, IconName, Sizable as _};
-use tg_ui::{Theme, motion, sizes};
+use tg_ui::{Fade, Passage, Theme, motion, sizes};
 
 use crate::actions::Entry;
-use crate::movement::{Fade, Passage};
 use crate::notice::spoken;
 use crate::shell::Shell;
 use crate::{keys, search};
