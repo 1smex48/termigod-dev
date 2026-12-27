@@ -52,6 +52,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use tg_pty::CommandSpec;
+
 pub use error::{Error, ErrorKind, Result};
 pub use worktree::{NewWorktree, Private, Skipped, Special, SpecialKind};
 
@@ -379,13 +381,13 @@ impl Git {
         limits: Limits,
         input: Option<File>,
     ) -> Result<Output> {
-        let mut command = std::process::Command::new(chosen.program);
-        command
-            .args(args)
-            .env_clear()
-            .envs(self.env.iter().map(|(name, value)| (name, value)))
-            .env("PATH", &chosen.path)
-            .envs(settings.variables());
-        run::run(command, dir, limits, input)
+        let command = CommandSpec::Args {
+            program: chosen.program.to_owned(),
+            args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
+        };
+        let mut env = self.env.clone();
+        env.push(("PATH".into(), chosen.path.clone()));
+        env.extend(settings.variables());
+        run::run(command, env, dir, limits, input)
     }
 }

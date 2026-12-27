@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CSTR_LESS_THAN, CompareStringOrdinal};
 
 use super::SPAWN;
-use crate::{CommandSpec, Error, Result, SpawnSpec};
+use crate::{CommandSpec, Error, Result};
 
 /// Todo lo de un programa, comprobado y acabado en cero.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,8 +24,12 @@ pub(super) struct Command {
 }
 
 impl Command {
-    pub(super) fn new(spec: &SpawnSpec) -> Result<Self> {
-        let (program, line) = match &spec.command {
+    pub(super) fn new(
+        command: &CommandSpec,
+        cwd: &Path,
+        env: &[(OsString, OsString)],
+    ) -> Result<Self> {
+        let (program, line) = match command {
             CommandSpec::Args { program, args } => {
                 if is_batch(program) {
                     return Err(Error::new(
@@ -41,7 +45,7 @@ impl Command {
             }
             CommandSpec::Line { program, line } => (program, wide("la línea", line)?),
         };
-        for (what, path) in [("del programa", program), ("de la carpeta", &spec.cwd)] {
+        for (what, path) in [("del programa", &**program), ("de la carpeta", cwd)] {
             if !path.is_absolute() {
                 return Err(Error::new(
                     SPAWN,
@@ -52,37 +56,49 @@ impl Command {
                 ));
             }
         }
+        // Con el prefijo, el programa ve así su propia ruta, y no todos lo entienden.
+        // Pero uno con una ruta de 260 caracteres o más solo se puede lanzar con él.
+        let program = match program.as_os_str().encode_wide().count() {
+            ..260 => plain(program),
+            _ => program.into(),
+        };
         Ok(Self {
             program: wide("la ruta del programa", program.as_os_str())?,
             line,
-            env: env_block(&spec.env)?,
-            cwd: wide("la ruta de la carpeta", plain(&spec.cwd).as_os_str())?,
+            env: env_block(env)?,
+            cwd: wide("la ruta de la carpeta", plain(cwd).as_os_str())?,
         })
     }
 }
 
-/// `dir` sin el prefijo `\\?\`, que le pone `Path::canonicalize`, si sin él es
-/// la misma carpeta.
+/// `path` sin el prefijo `\\?\`, o `\\?\UNC\` si es de la red, que le pone
+/// `Path::canonicalize`, si sin él es la misma. Es lo que hace la biblioteca
+/// estándar.
 ///
 /// Windows lo admite, pero hay shells que no: `cmd` se va a la carpeta de
-/// Windows, y en PowerShell falla `cd ..`. No hace falta para una ruta larga: la
-/// carpeta de un proceso no puede pasar de 258 caracteres, con él o sin él.
-fn plain(dir: &Path) -> Cow<'_, Path> {
-    let on_disk = matches!(
-        dir.components().next(),
-        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::VerbatimDisk(_))
-    );
-    if on_disk {
-        let units: Vec<u16> = dir.as_os_str().encode_wide().skip(4).collect();
-        let short = PathBuf::from(OsString::from_wide(&units));
-        // Con el prefijo la ruta va tal cual, y sin él Windows le quita, por
-        // ejemplo, los puntos del final de un nombre. Si no cambia nada, es la
-        // misma.
-        if std::path::absolute(&short).is_ok_and(|path| path.as_os_str() == short.as_os_str()) {
-            return short.into();
-        }
+/// Windows, y en PowerShell falla `cd ..`. A una carpeta no le hace falta por
+/// larga que sea su ruta: la de un proceso no puede pasar de 258 caracteres, con
+/// él o sin él.
+fn plain(path: &Path) -> Cow<'_, Path> {
+    let kind = match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+        _ => None,
+    };
+    let (start, prefix) = match kind {
+        Some(Prefix::VerbatimDisk(_)) => ("", r"\\?\"),
+        Some(Prefix::VerbatimUNC(..)) => (r"\\", r"\\?\UNC\"),
+        _ => return path.into(),
+    };
+    let units = path.as_os_str().encode_wide().skip(prefix.len());
+    let units: Vec<u16> = start.encode_utf16().chain(units).collect();
+    let short = PathBuf::from(OsString::from_wide(&units));
+    // Con el prefijo la ruta va tal cual, y sin él Windows le quita, por
+    // ejemplo, los puntos del final de un nombre. Si no cambia nada, es la
+    // misma.
+    if std::path::absolute(&short).is_ok_and(|path| path.as_os_str() == short.as_os_str()) {
+        return short.into();
     }
-    dir.into()
+    path.into()
 }
 
 /// `text` en UTF-16 y acabado en cero. Si ya llevaba uno es un error, porque
@@ -191,16 +207,16 @@ fn env_block(env: &[(impl AsRef<OsStr>, impl AsRef<OsStr>)]) -> Result<Vec<u16>>
         }
         variables.push((units, value));
     }
-    // Conserva el orden entre las iguales, así que la última es la que vale.
+    // Conserva el orden entre las iguales.
     variables.sort_by(|(a, _), (b, _)| compare_names(a, b));
 
     let mut block = Vec::new();
-    for (index, (name, value)) in variables.iter().enumerate() {
-        if let Some((next, _)) = variables.get(index + 1)
-            && compare_names(name, next).is_eq()
-        {
+    for same in variables.chunk_by(|(a, _), (b, _)| compare_names(a, b).is_eq()) {
+        // Vale la última, con el nombre de la primera. Es lo que hace Windows si se
+        // le da otro valor a una que ya está, y también la biblioteca estándar.
+        let ([(name, _), ..], [.., (_, value)]) = (same, same) else {
             continue;
-        }
+        };
         let start = block.len();
         block.extend_from_slice(name);
         if block[start..].contains(&0) {
@@ -286,14 +302,15 @@ mod tests {
     }
 
     #[test]
-    fn el_entorno_va_en_orden_y_de_las_repetidas_vale_la_ultima() {
+    fn el_entorno_va_en_orden_y_las_repetidas_son_una() {
         let env = [
             ("Zeta", "1"),
             ("ruta", "vieja"),
             ("=C:", r"C:\x"),
             ("alfa", "a=b"),
             ("RUTA", ""),
-            // `ñ` y `Ñ` son la misma, y `_` va detrás de las letras.
+            // `ñ` y `Ñ` son la misma, y `_` va detrás de las letras. Queda el primer
+            // nombre, con el último valor.
             ("ñ", "1"),
             ("Ñ", "2"),
             ("_", "x"),
@@ -301,7 +318,7 @@ mod tests {
         ];
         assert_eq!(
             text(&env_block(&env).unwrap()),
-            "=C:=C:\\x\0alfa=a=b\0Ruta=nueva\0Zeta=1\0_=x\0Ñ=2\0\0"
+            "=C:=C:\\x\0alfa=a=b\0ruta=nueva\0Zeta=1\0_=x\0ñ=2\0\0"
         );
     }
 
@@ -333,6 +350,8 @@ mod tests {
                 r"c:\mi carpeta (ñandú) & más",
             ),
             (r"\\?\C:\a\", r"C:\a\"),
+            (r"\\?\UNC\servidor\datos", r"\\servidor\datos"),
+            (r"\\?\UNC\servidor\datos\mi ñ\", r"\\servidor\datos\mi ñ\"),
         ] {
             assert_eq!(plain(Path::new(dir)).as_os_str(), expected, "{dir}");
         }
@@ -340,7 +359,8 @@ mod tests {
             r"C:\a",
             r"C:\a\..\b.",
             r"\\servidor\datos",
-            r"\\?\UNC\servidor\datos",
+            r"\\?\UNC\servidor\datos\a.",
+            r"\\?\UNC\servidor\datos\a/b",
             r"\\?\Volume{00000000-0000-0000-0000-000000000000}\a",
             // Sin el prefijo, Windows leería otra cosa.
             r"\\?\C:",
@@ -353,6 +373,29 @@ mod tests {
             r"\\?\C:\a\NUL",
         ] {
             assert_eq!(plain(Path::new(dir)).as_os_str(), dir, "{dir}");
+        }
+    }
+
+    #[test]
+    fn el_programa_pierde_el_prefijo_si_sin_el_se_puede_lanzar() {
+        let long = format!(r"\\?\C:\{}\p.exe", "x".repeat(247));
+        assert_eq!(long.len(), 260);
+        let shorter = long.replacen('x', "", 1);
+        for (program, expected) in [
+            (r"C:\a b\p.exe", r"C:\a b\p.exe"),
+            (r"\\?\C:\a b\p.exe", r"C:\a b\p.exe"),
+            (r"\\?\C:\a.\p.exe", r"\\?\C:\a.\p.exe"),
+            (&shorter, &shorter[4..]),
+            (&long, &long),
+        ] {
+            let command = CommandSpec::Args {
+                program: program.into(),
+                args: Vec::new(),
+            };
+            let command = Command::new(&command, Path::new(r"C:\"), &[]).unwrap();
+            assert_eq!(text(&command.program), format!("{expected}\0"));
+            // Su nombre en la línea, como lo pide quien lanza.
+            assert_eq!(text(&command.line), format!("\"{program}\"\0"));
         }
     }
 

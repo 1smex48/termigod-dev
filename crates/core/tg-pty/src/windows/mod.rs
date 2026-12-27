@@ -11,7 +11,7 @@
 //! - `attached`: los que siguen en el terminal aunque salieran del árbol.
 //! - `command`: la ruta, la línea, el entorno y la carpeta.
 //! - `process`: el programa, que nace suspendido y dentro de su job.
-//! - `program`: uno sin terminal, que no usa nada más que el job.
+//! - `program`: uno sin terminal, que usa `command`, `process` y `job`.
 //! - `pipe`: las dos tuberías, que se acaban cuando acaba el anfitrión.
 //!
 //! El escritor es el mismo que en Unix: la cola de `src/queue.rs`.
@@ -41,7 +41,7 @@ use self::console::{PseudoConsole, coord, width_flags};
 use self::job::Job;
 use self::pair::Pair;
 use self::pipe::{HostPipe, PipeReader};
-use self::process::{Process, Suspended};
+use self::process::{Link, Process, Suspended};
 use crate::queue::QueueWriter;
 use crate::{ClosePolicy, Error, ExitWaiter, Pty, PtySystem, Result, SpawnSpec};
 
@@ -73,7 +73,7 @@ impl ConptySystem {
     fn open(&self, spec: &SpawnSpec, flags: u32) -> Result<ConptyPty> {
         // Lo que no depende de Windows, antes de crear nada.
         let size = coord(SPAWN, spec.size)?;
-        let mut command = Command::new(spec)?;
+        let mut command = Command::new(&spec.command, &spec.cwd, &spec.env)?;
 
         hear_ctrl_c()?;
         let (input, output) = (pipe::input()?, pipe::output()?);
@@ -84,9 +84,10 @@ impl ConptySystem {
         // Desde aquí, lo que falle suelta el programa sin que haya ejecutado
         // nada, y muere.
         let job = Job::new(spec.on_close)?;
-        let program = Suspended::create(&mut command, &console, &job)?;
+        let program = Suspended::create(&mut command, Link::Console(&console), &job)?;
         console.release()?;
         let process = program.resume()?;
+        job.started(spec.on_close)?;
         console.started(&process);
         Ok(ConptyPty {
             console: Some(console),
@@ -312,11 +313,12 @@ mod tests {
 
     /// Un programa recién creado, su job y lo que hay que tener mientras tanto: el
     /// pseudoterminal en el que está.
-    fn suspended() -> (Suspended, Job, impl Sized) {
+    fn suspended(policy: ClosePolicy) -> (Suspended, Job, impl Sized) {
         let (console, ends) = console();
-        let mut command = Command::new(&list_tests()).unwrap();
-        let job = Job::new(ClosePolicy::KillTree).unwrap();
-        let program = Suspended::create(&mut command, &console, &job).unwrap();
+        let spec = list_tests();
+        let mut command = Command::new(&spec.command, &spec.cwd, &spec.env).unwrap();
+        let job = Job::new(policy).unwrap();
+        let program = Suspended::create(&mut command, Link::Console(&console), &job).unwrap();
         (program, job, (console, ends))
     }
 
@@ -335,23 +337,27 @@ mod tests {
     }
 
     /// Al que matan mientras lanza un programa no le da tiempo a nada, y Windows cierra sus
-    /// handles. Si el programa no estuviera ya en su job se quedaría parado para siempre.
+    /// handles. Si el programa no estuviera ya en su job, o no fuera de los que matan al
+    /// cerrarse, se quedaría parado para siempre. Con un proceso al que matan de verdad, en
+    /// `tests/conpty/killed.rs`.
     #[test]
     fn nace_dentro_de_su_job() {
-        let (program, job, _guard) = suspended();
-        let process = program.process.clone();
-        assert_eq!(process.wait(100).unwrap(), None);
-        drop(job);
-        let status = process.wait(LIMIT).unwrap();
-        // Con el código que pone Windows, y no con el de `Suspended` al soltarlo.
-        assert_eq!(status.and_then(|status| status.code()), Some(0));
-        drop(program);
+        for policy in [ClosePolicy::LeaveDetached, ClosePolicy::KillTree] {
+            let (program, job, _guard) = suspended(policy);
+            let process = program.process.clone();
+            assert_eq!(process.wait(100).unwrap(), None);
+            drop(job);
+            let status = process.wait(LIMIT).unwrap();
+            // Con el código que pone Windows, y no con el de `Suspended` al soltarlo.
+            assert_eq!(status.and_then(|status| status.code()), Some(0));
+            drop(program);
+        }
     }
 
     /// Es lo que pasa si falla algo después de crearlo.
     #[test]
     fn lo_que_no_llega_a_arrancar_muere() {
-        let (program, _job, _guard) = suspended();
+        let (program, _job, _guard) = suspended(ClosePolicy::KillTree);
         let process = program.process.clone();
         assert_eq!(process.wait(100).unwrap(), None);
         drop(program);
@@ -360,17 +366,9 @@ mod tests {
     }
 
     #[test]
-    fn no_poder_meterlo_en_su_job_o_ponerlo_en_marcha_es_un_error() {
-        // Uno que ya ha acabado no entra en ningún job.
-        let (program, job, _guard) = suspended();
-        job.kill().unwrap();
-        program.process.wait(LIMIT).unwrap().unwrap();
-        let other = Job::new(ClosePolicy::KillTree).unwrap();
-        let error = other.assign(program.as_handle()).unwrap_err();
-        assert!(error.detail().contains("meter el programa"), "{error}");
-
+    fn no_poder_ponerlo_en_marcha_es_un_error() {
         // Un handle que no es de un hilo no se puede poner en marcha.
-        let (mut program, _job, _guard) = suspended();
+        let (mut program, _job, _guard) = suspended(ClosePolicy::KillTree);
         let process = program.process.clone();
         program.thread = program.as_handle().try_clone_to_owned().unwrap();
         let error = program.resume().err().unwrap();

@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tg_agent::{ProcessExit, StatusTracker};
-use tg_pty::Program;
+use tg_pty::{CommandSpec, Program, ProgramSpec};
 use tg_term::{ProgramExit, TermUpdate, TerminalHost, Updates};
 use tg_testkit::fake_agent::battery::{self, SECRET};
 use tg_testkit::fake_agent::{Cast, FloodCheck, LIFETIME_VAR, Opened, Report, Role, Script};
@@ -279,14 +279,19 @@ fn el_que_lanza_hijos_y_nietos_dice_quienes_son() {
     let (input, _open) = io::pipe().unwrap();
     // En un archivo y no por una tubería, que también tienen los hijos.
     let output = cast.dir().join("salida");
-    let mut command = Command::new(program);
-    command
-        .envs(cast.env())
-        .current_dir(cast.dir())
-        .stdin(input)
-        .stdout(File::create(&output).unwrap())
-        .stderr(Stdio::null());
-    let program = Program::spawn(command).unwrap();
+    let ours = cast.env().map(|(name, value)| (name.into(), value));
+    let program = Program::spawn(ProgramSpec {
+        command: CommandSpec::Args {
+            program,
+            args: Vec::new(),
+        },
+        cwd: cast.dir().into(),
+        env: std::env::vars_os().chain(ours).collect(),
+        stdin: Some(input.into()),
+        stdout: Some(File::create(&output).unwrap().into()),
+        stderr: None,
+    });
+    let program = program.unwrap();
     let start = Instant::now();
     let pids = loop {
         let launches = cast.launches(Role::Codex).unwrap();

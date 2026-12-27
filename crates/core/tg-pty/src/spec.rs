@@ -15,15 +15,15 @@ pub struct SpawnSpec {
     /// El programa.
     pub command: CommandSpec,
     /// Su carpeta actual, con la ruta completa. El programa la ve tal como está
-    /// aquí, menos el prefijo `\\?\` que le pone `Path::canonicalize`: se quita
-    /// si la ruta es de un disco y sin él es la misma carpeta, porque hay shells
+    /// aquí, menos el prefijo `\\?\` que le pone `Path::canonicalize`, también a
+    /// una de la red: se quita si sin él es la misma carpeta, porque hay shells
     /// que no lo entienden.
     pub cwd: PathBuf,
     /// Su entorno completo: el programa ve estas variables y ninguna más. No
     /// se mezcla con el de este proceso ni con el del registro de Windows, ni se
     /// le añade nada: `TERM` y las demás las pone quien llama. De una variable
-    /// repetida vale la última, y en Windows los nombres no distinguen
-    /// mayúsculas.
+    /// repetida vale la última; en Windows los nombres no distinguen mayúsculas,
+    /// y queda el de la primera.
     pub env: Vec<(OsString, OsString)>,
     /// El tamaño con el que nace. En Windows, como mucho 32 767 columnas y
     /// filas.

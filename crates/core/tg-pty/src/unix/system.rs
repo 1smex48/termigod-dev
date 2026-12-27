@@ -26,7 +26,7 @@ impl PtySystem for UnixPtySystem {
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn Pty>> {
         let failed =
             |detail: &'static str| move |error: io::Error| Error::system(SPAWN, detail, &error);
-        let program = check(&spec)?;
+        let program = check(&spec.command, &spec.cwd, &spec.env)?;
         let (master, programs) = launch::terminal(spec.size)?;
         let mut command = launch::command(&spec, program, programs)?;
         let notice = io::pipe().map_err(failed("no se pudo crear una tubería"))?;

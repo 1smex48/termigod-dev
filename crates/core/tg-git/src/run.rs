@@ -5,15 +5,16 @@
 //! otro programa con la salida abierta, se queda esperando mientras ese viva. Un archivo
 //! se lee cuando git ha acabado, y no espera a nadie.
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tg_pty::Program;
+use tg_pty::{CommandSpec, Program, ProgramSpec};
 
 use crate::{Error, ErrorKind, Limits, Result};
 
@@ -65,10 +66,11 @@ pub(crate) fn input(bytes: &[u8]) -> io::Result<File> {
     Ok(reader)
 }
 
-/// Ejecuta `command` en `dir`, con `input` en la entrada, o sin nada. Cuando vuelve, ni él ni lo
-/// que haya lanzado siguen en marcha.
+/// Ejecuta `command` en `dir` y con `env`, con `input` en la entrada, o sin nada. Cuando vuelve,
+/// ni él ni lo que haya lanzado siguen en marcha.
 pub(crate) fn run(
-    mut command: Command,
+    command: CommandSpec,
+    env: Vec<(OsString, OsString)>,
     dir: &Path,
     limits: Limits,
     input: Option<File>,
@@ -80,14 +82,17 @@ pub(crate) fn run(
     let temporary = "guardar lo que dice git en un archivo temporal";
     let file = || unnamed_file(&std::env::temp_dir(), &NEXT).map_err(failed(temporary));
     let ((stdout, said), (stderr, errors)) = (file()?, file()?);
-    command
-        .current_dir(dir)
-        .stdin(input.map_or_else(Stdio::null, Stdio::from))
-        .stdout(stdout)
-        .stderr(stderr);
+    let spec = ProgramSpec {
+        command,
+        cwd: dir.to_owned(),
+        env,
+        stdin: input.map(Into::into),
+        stdout: Some(stdout.into()),
+        stderr: Some(stderr.into()),
+    };
 
     let start = Instant::now();
-    let mut program = Program::spawn(command).map_err(|error| not_started(dir, &error))?;
+    let mut program = Program::spawn(spec).map_err(|error| not_started(dir, &error))?;
     let mut pause = Duration::from_millis(1);
     let status = loop {
         let status = program.try_wait().map_err(failed("esperar a git"))?;
@@ -184,8 +189,6 @@ fn unnamed_file(folder: &Path, next: &AtomicU32) -> io::Result<(File, File)> {
 
 #[cfg(test)]
 mod tests {
-    use tg_testkit::fake_agent::{self, Order, Script};
-
     use super::*;
 
     #[test]
@@ -230,20 +233,6 @@ mod tests {
             assert_eq!(read.as_deref(), expected.map(str::as_bytes), "{limit}");
             assert_eq!(from, left.as_bytes(), "{limit}");
         }
-    }
-
-    /// Si git tuviera la entrada de la app, se quedaría esperando a que alguien escriba.
-    #[test]
-    fn no_tiene_nada_en_la_entrada() {
-        let script = Script::from(vec![Order::Read(None), Order::Exit(0)]);
-        let script = script.save_temp().unwrap();
-        let mut command = Command::new(fake_agent::path().unwrap());
-        // Esta no se cierra mientras dura el test.
-        let (input, _open) = io::pipe().unwrap();
-        command.arg(script.name()).stdin(input);
-        let limits = Limits::default();
-        let output = run(command, script.dir(), limits, None).unwrap();
-        assert!(output.status.success());
     }
 
     #[test]

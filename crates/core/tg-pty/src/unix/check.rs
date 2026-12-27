@@ -1,21 +1,25 @@
-//! Lo que se mira de un `SpawnSpec` antes de abrir nada, y lo que el programa
-//! recién nacido le cuenta a este proceso si no llega a arrancar.
+//! Lo que se mira de un `SpawnSpec` o de un `ProgramSpec` antes de abrir nada, y lo que
+//! el programa recién nacido le cuenta a este proceso si no llega a arrancar.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use super::SPAWN;
-use crate::{CommandSpec, Error, Result, SpawnSpec};
+use crate::{CommandSpec, Error, Result};
 
-/// El programa y sus argumentos, si todo lo que lleva `spec` se puede lanzar.
-pub(super) fn check(spec: &SpawnSpec) -> Result<(&Path, &[OsString])> {
-    let CommandSpec::Args { program, args } = &spec.command else {
+/// El programa y sus argumentos, si se puede lanzar en `cwd` y con `env`.
+pub(super) fn check<'a>(
+    command: &'a CommandSpec,
+    cwd: &Path,
+    env: &[(OsString, OsString)],
+) -> Result<(&'a Path, &'a [OsString])> {
+    let CommandSpec::Args { program, args } = command else {
         return refuse(
             "una línea ya montada solo se puede lanzar en Windows: aquí van el programa y sus \
              argumentos por separado",
         );
     };
-    for (path, what) in [(program, "del programa"), (&spec.cwd, "de la carpeta")] {
+    for (path, what) in [(&**program, "del programa"), (cwd, "de la carpeta")] {
         // Sin ella, el sistema buscaría el programa en el `PATH`.
         if !path.as_os_str().as_encoded_bytes().starts_with(b"/") {
             let path = path.display();
@@ -26,10 +30,12 @@ pub(super) fn check(spec: &SpawnSpec) -> Result<(&Path, &[OsString])> {
     for arg in args {
         whole("un argumento", arg)?;
     }
-    for (name, value) in &spec.env {
+    for (name, value) in env {
         whole("el nombre de una variable de entorno", name)?;
         let bytes = name.as_encoded_bytes();
-        if bytes.is_empty() || bytes.contains(&b'=') {
+        // Uno que empieza por `=` vale, como para la biblioteca estándar: este
+        // proceso puede tener alguna así, y entonces no se podría lanzar nada.
+        if bytes.is_empty() || bytes[1..].contains(&b'=') {
             let name = name.display();
             return refuse(format!("«{name}» no puede ser una variable de entorno"));
         }
@@ -94,7 +100,7 @@ impl Step {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ClosePolicy, GlyphWidth, GridSize};
+    use crate::{ClosePolicy, GlyphWidth, GridSize, SpawnSpec};
 
     fn spec() -> SpawnSpec {
         SpawnSpec {
@@ -103,11 +109,19 @@ mod tests {
                 args: vec!["".into(), "con espacio".into()],
             },
             cwd: "/".into(),
-            env: vec![("VACIA".into(), "".into()), ("ñ".into(), "a=b".into())],
+            env: vec![
+                ("VACIA".into(), "".into()),
+                ("ñ".into(), "a=b".into()),
+                ("=A".into(), "".into()),
+            ],
             size: GridSize::new(80, 24).unwrap(),
             glyph_width: GlyphWidth::Grapheme,
             on_close: ClosePolicy::KillTree,
         }
+    }
+
+    fn check(spec: &SpawnSpec) -> Result<(&Path, &[OsString])> {
+        super::check(&spec.command, &spec.cwd, &spec.env)
     }
 
     #[test]
@@ -133,7 +147,7 @@ mod tests {
                 line: "sh -c ls".into(),
             }
         };
-        let cases: [(Change, &str); 11] = [
+        let cases: [(Change, &str); 13] = [
             (line, "solo se puede lanzar en Windows"),
             (
                 |spec| spec.command = args("sh", ""),
@@ -156,6 +170,8 @@ mod tests {
             ),
             (|spec| spec.env[0].0 = "".into(), "«» no puede ser una var"),
             (|spec| spec.env[1].0 = "A=B".into(), "«A=B» no puede ser"),
+            (|spec| spec.env[1].0 = "=A=".into(), "«=A=» no puede ser"),
+            (|spec| spec.env[1].0 = "==".into(), "«==» no puede ser"),
             (|spec| spec.env[1].0 = "A\0B".into(), "el nombre de una var"),
         ];
         for (change, expected) in cases {

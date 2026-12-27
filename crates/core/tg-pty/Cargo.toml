@@ -35,11 +35,15 @@ rustix = { workspace = true, features = ["event", "fs", "process", "pty"] }
 [dev-dependencies]
 tg-testkit.workspace = true
 
-# Lo que usan los tests: la línea con la que nació uno, y parar otro a medio
-# arrancar.
+# Lo que usan los tests: la línea con la que nació uno, parar otro a medio
+# arrancar y matar a quien lanza uno justo cuando lo acaba de crear.
 [target.'cfg(windows)'.dev-dependencies.windows-sys]
 workspace = true
-features = ["Win32_System_Diagnostics_Debug", "Win32_System_Environment"]
+features = [
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Environment",
+    "Win32_System_Kernel",
+]
 
 [lints]
 workspace = true

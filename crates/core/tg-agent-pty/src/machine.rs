@@ -4,13 +4,12 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tg_agent::{EnvVars, Machine};
-use tg_pty::{Program, is_program, path_folders, stops};
+use tg_pty::{CommandSpec, Program, ProgramSpec, is_program, path_folders, stops};
 
 /// Lo que se espera a que un agente diga su versión, lo mismo que en `agent-smoke`. Es mucho
 /// por la primera vez, en la que un antivirus puede mirar el programa entero: el de Claude Code
@@ -89,20 +88,24 @@ impl LocalMachine {
         };
         let path = std::env::join_paths(&self.folders).map_err(io::Error::other)?;
         let (answer, said) = unnamed_file(&std::env::temp_dir(), &NEXT)?;
-        let mut command = Command::new(program);
-        command
-            .arg("--version")
-            .current_dir(folder)
-            .env_clear()
-            .envs(self.env.clone().into_vec())
-            .env("PATH", path)
-            .envs(ASKING)
-            .stdin(Stdio::null())
-            .stdout(answer)
-            .stderr(Stdio::null());
+        // De una repetida vale la última.
+        let mut env = self.env.clone().into_vec();
+        env.push(("PATH".into(), path));
+        env.extend(ASKING.map(|(name, value)| (name.into(), value.into())));
+        let spec = ProgramSpec {
+            command: CommandSpec::Args {
+                program: program.to_owned(),
+                args: vec!["--version".into()],
+            },
+            cwd: folder.to_owned(),
+            env,
+            stdin: None,
+            stdout: Some(answer.into()),
+            stderr: None,
+        };
 
         let start = Instant::now();
-        let mut program = Program::spawn(command)?;
+        let mut program = Program::spawn(spec)?;
         // Al salir de aquí con él en marcha, se mata.
         let status = loop {
             if let Some(status) = program.try_wait()? {

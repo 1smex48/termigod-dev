@@ -503,7 +503,7 @@ Es lo que dice `KillTree` (`crates/core/tg-pty/src/spec.rs`). Lo de Windows est�
 
 - **No se apunta el número de proceso de los agentes**, que era lo que quedaba por decidir (nota 0016, «Límites», y el plan, «Riesgos»). En Linux el sistema mata siempre al agente, y en macOS solo se quedaría uno que no haga caso de SIGHUP, que de los de verdad no se sabe. Lo que sí queda, lo que lanzó en segundo plano, no lo diría ese número. Si P50 ve que alguno se queda, se hace, con la versión 2 del archivo.
 - **Lo que queda no impide abrir otra app**: no tiene cogidas ni las sesiones ni las carpetas. Pero sigue en la suya, y Termigod no lo sabe.
-- **En Windows salió un fallo**: a la app se la puede matar mientras nace un programa, y se quedaba parado para siempre. Está arreglado para los agentes, en `tg-pty`; para git, no (nota 0003, «Decisiones (2026-12-27), nacer dentro del job»). Por eso el proceso que hace de app va en un `tg_pty::Program`: lo que deje muere al acabar la prueba.
+- **En Windows salió un fallo**: a la app se la puede matar mientras nace un programa, y se quedaba parado para siempre. Está arreglado en `tg-pty`, primero para los agentes y, en otro cambio del mismo día, para git y los shells (nota 0003, «Decisiones (2026-12-27)», «nacer dentro del job» y «un programa sin terminal también nace dentro del job»). El proceso que hace de app va en un `tg_pty::Program` para que lo que deje en marcha muera al acabar la prueba.
 
 ### 3. Sin conversación que seguir
 

@@ -1,5 +1,5 @@
-//! El programa: nace suspendido, pegado al pseudoterminal y dentro de su job, y
-//! echa a andar cuando está todo lo demás.
+//! El programa: nace suspendido, con su pseudoterminal o con sus tuberías y dentro de
+//! su job, y echa a andar cuando está todo lo demás.
 
 use std::ffi::c_void;
 use std::io;
@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use windows_sys::Win32::Foundation::{ERROR_DIRECTORY, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
@@ -84,17 +85,14 @@ pub(super) fn kill(process: BorrowedHandle) {
     unsafe { TerminateProcess(process.as_raw_handle(), KILLED) };
 }
 
-/// Pone en marcha un programa que nació suspendido, por su hilo principal.
-pub(super) fn resume(thread: BorrowedHandle<'_>) -> Result<()> {
-    // SAFETY: el handle está abierto.
-    if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
-        return Err(Error::system(
-            SPAWN,
-            "no se pudo poner en marcha",
-            &io::Error::last_os_error(),
-        ));
-    }
-    Ok(())
+/// Con qué habla el programa.
+#[derive(Clone, Copy)]
+pub(super) enum Link<'a> {
+    /// Con el pseudoterminal en el que nace. No hereda ningún handle.
+    Console(&'a PseudoConsole),
+    /// Con su entrada, su salida y la de sus errores. Se tienen que poder heredar, y
+    /// son lo único que hereda. Nace sin ventana.
+    Streams(&'a [OwnedHandle; 3]),
 }
 
 /// El programa recién creado, que todavía no ha ejecutado nada. Si se suelta
@@ -106,12 +104,8 @@ pub(super) struct Suspended {
 }
 
 impl Suspended {
-    pub(super) fn create(
-        command: &mut Command,
-        console: &PseudoConsole,
-        job: &Job,
-    ) -> Result<Self> {
-        let mut attributes = AttributeList::new(console, job)?;
+    pub(super) fn create(command: &mut Command, link: Link<'_>, job: &Job) -> Result<Self> {
+        let mut attributes = AttributeList::new(link, job)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         // Con el flag y los tres handles a cero, Windows le da los del
@@ -119,20 +113,33 @@ impl Suspended {
         // redirigida, el programa se queda con ella (nota 0003, trampa 3).
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.lpAttributeList = attributes.raw();
+        let (mut window, mut inherits) = (0, 0);
+        if let Link::Streams([stdin, stdout, stderr]) = link {
+            startup.StartupInfo.hStdInput = stdin.as_raw_handle();
+            startup.StartupInfo.hStdOutput = stdout.as_raw_handle();
+            startup.StartupInfo.hStdError = stderr.as_raw_handle();
+            // La app no tiene consola, y Windows abriría una para él.
+            window = CREATE_NO_WINDOW;
+            // Solo lo que dice la lista de atributos, que sin esto no vale.
+            inherits = 1;
+        }
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: los cuatro textos de `command` acaban en cero (el entorno,
         // en dos) y la línea se puede escribir. `startup` dice su tamaño
-        // extendido, como piden los flags; la lista de atributos, el
-        // pseudoterminal y el job siguen vivos durante la llamada, e `info`
-        // recibe el resultado. No se hereda ningún handle.
+        // extendido, como piden los flags; la lista de atributos, lo que hay en
+        // `link` y el job siguen vivos durante la llamada, e `info` recibe el
+        // resultado.
         let created = unsafe {
             CreateProcessW(
                 command.program.as_ptr(),
                 command.line.as_mut_ptr(),
                 null(),
                 null(),
-                0,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                inherits,
+                EXTENDED_STARTUPINFO_PRESENT
+                    | CREATE_UNICODE_ENVIRONMENT
+                    | CREATE_SUSPENDED
+                    | window,
                 command.env.as_ptr().cast(),
                 command.cwd.as_ptr(),
                 &startup.StartupInfo,
@@ -167,9 +174,12 @@ impl Suspended {
         })
     }
 
-    /// Lo pone en marcha.
+    /// Lo pone en marcha, por su hilo principal.
     pub(super) fn resume(mut self) -> Result<Process> {
-        resume(self.thread.as_handle())?;
+        // SAFETY: el handle está abierto.
+        if unsafe { ResumeThread(self.thread.as_raw_handle()) } == u32::MAX {
+            return Err(failed("poner en marcha"));
+        }
         self.resumed = true;
         Ok(self.process.clone())
     }
@@ -192,19 +202,19 @@ impl Drop for Suspended {
 /// Cuántos lleva [`AttributeList`].
 const ATTRIBUTES: u32 = 2;
 
-/// La lista de atributos de `CreateProcessW`: el pseudoterminal y el job en los
-/// que nace.
+/// La lista de atributos de `CreateProcessW`: el job en el que nace, y su
+/// pseudoterminal o lo que hereda.
 struct AttributeList<'a> {
     /// En `usize`, para que esté alineada.
     buffer: Vec<usize>,
     /// La lista guarda dónde está esto, y no una copia.
     _jobs: Vec<HANDLE>,
-    /// Los dueños de los dos handles, que tienen que seguir abiertos.
-    _owners: (&'a PseudoConsole, &'a Job),
+    /// Los dueños de los handles, que tienen que seguir abiertos.
+    _owners: (Link<'a>, &'a Job),
 }
 
 impl<'a> AttributeList<'a> {
-    fn new(console: &'a PseudoConsole, job: &'a Job) -> Result<Self> {
+    fn new(link: Link<'a>, job: &'a Job) -> Result<Self> {
         let mut size = 0;
         // SAFETY: con la lista nula solo dice en `size` cuánto ocupa. Falla
         // siempre, y es lo que tiene que pasar.
@@ -222,18 +232,30 @@ impl<'a> AttributeList<'a> {
         let mut list = Self {
             buffer,
             _jobs: jobs,
-            _owners: (console, job),
+            _owners: (link, job),
         };
-        // SAFETY: el valor de este es el propio `HPCON`, no un puntero a él, y
-        // `_owners` lo mantiene abierto mientras viva la lista.
-        unsafe {
-            list.set(
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-                console.raw() as *const c_void,
-                size_of_val(&console.raw()),
-            )
+        match link {
+            // SAFETY: el valor de este es el propio `HPCON`, no un puntero a él, y
+            // `_owners` lo mantiene abierto mientras viva la lista.
+            Link::Console(console) => unsafe {
+                list.set(
+                    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                    console.raw() as *const c_void,
+                    size_of_val(&console.raw()),
+                )
+            }
+            .ok_or_else(|| failed("pegar al pseudoterminal"))?,
+            // SAFETY: el valor es la dirección de los handles, que un `OwnedHandle`
+            // es uno y nada más, y `_owners` los mantiene donde están.
+            Link::Streams(streams) => unsafe {
+                list.set(
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    streams.as_ptr().cast(),
+                    size_of_val(streams),
+                )
+            }
+            .ok_or_else(|| failed("darle su entrada y sus salidas"))?,
         }
-        .ok_or_else(|| failed("pegar al pseudoterminal"))?;
         // SAFETY: el valor es la dirección de los handles, y solo hay uno. Los
         // guarda `_jobs`, que no cambia y se suelta después de la lista.
         unsafe {

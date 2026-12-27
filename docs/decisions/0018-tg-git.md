@@ -52,7 +52,7 @@ En Windows, el `git.exe` que está en el `PATH` es un lanzador de 43 KB que arra
 | `taskkill /T` | No encuentra lo que se quedó sin padre, y es otro programa que puede no contestar |
 | Un crate de fuera, como hace Paneflow con `win32job` | Una dependencia más para lo que ya está escrito |
 
-- **En Windows** nace suspendido, entra en su job y entonces arranca. Del job no se puede salir. **En Linux y macOS** tiene su propia sesión, así que tampoco puede preguntar nada en el terminal desde el que se abrió la app.
+- **En Windows** nace suspendido y dentro de su job, y entonces arranca. Hasta el 2026-12-27 entraba en él después de nacer, y si a la app la mataban entre medias se quedaba parado para siempre (nota 0003, «Decisiones (2026-12-27), un programa sin terminal también nace dentro del job»). Del job no se puede salir. **En Linux y macOS** tiene su propia sesión, así que tampoco puede preguntar nada en el terminal desde el que se abrió la app.
 - **Cuando acaba bien** muere también lo que haya dejado en marcha: en Windows, todo; en Linux y macOS, lo de su grupo de procesos. Buscar lo demás es leer la lista de procesos entera, y pasaría en cada consulta.
 - **Sirve para lo que lance P33**, la orden de preparación y la prueba de escritura.
 
@@ -103,7 +103,7 @@ Cada archivo se borra de la carpeta nada más crearlo y sigue abierto, así que 
 
 ## Lo que no está comprobado
 
-- **Que nazca suspendido y sin ventana** (`CREATE_SUSPENDED`, `CREATE_NO_WINDOW`). Lo primero solo se vería si git lanzara algo antes de entrar en el job, y lo segundo, desde un programa sin consola: hay que mirarlo con la app (P50).
+- **Que no se vea ninguna ventana** (`CREATE_NO_WINDOW`), desde un programa sin consola: hay que mirarlo con la app (P50). Desde el 2026-12-27, dos tests de `tg-pty` comprueban que lo que se lanza así no entra en la consola de quien lo lanza, y que nace ya en su job (nota 0003, «Decisiones (2026-12-27), un programa sin terminal también nace dentro del job»).
 - **Linux y macOS**, como dice arriba. Allí hay tests que en Windows no están; entre ellos, el de un `.git` que es una tubería con nombre, que sin mirarlo antes dejaría el hilo esperando para siempre, y el de un archivo que git no puede mirar.
 - **Que un repositorio de otro usuario dé el aviso de `safe.directory` por el camino entero**: el texto sale del git de verdad, que tiene una variable para hacer como que la carpeta es de otro, pero este crate la quita, como las demás `GIT_…`.
 

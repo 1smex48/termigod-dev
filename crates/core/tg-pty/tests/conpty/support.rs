@@ -553,7 +553,7 @@ pub fn copy_handles(pid: u32) -> Vec<OwnedHandle> {
 }
 
 /// El primer hilo que Windows da del programa `pid`.
-fn first_thread(pid: u32) -> u32 {
+pub fn first_thread(pid: u32) -> u32 {
     // SAFETY: el resultado se mira antes de usarlo.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
     assert_ne!(snapshot, INVALID_HANDLE_VALUE);
@@ -573,9 +573,10 @@ fn first_thread(pid: u32) -> u32 {
     entry.th32ThreadID
 }
 
-fn open_thread(id: u32) -> OwnedHandle {
+/// El hilo `id`, para hacerle lo que diga `access`.
+pub fn open_thread(id: u32, access: u32) -> OwnedHandle {
     // SAFETY: no se hereda; el resultado se mira antes de usarlo.
-    let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, id) };
+    let thread = unsafe { OpenThread(access, 0, id) };
     assert!(!thread.is_null());
     // SAFETY: es un handle recién creado, que no tiene nadie más.
     unsafe { OwnedHandle::from_raw_handle(thread) }
@@ -583,13 +584,13 @@ fn open_thread(id: u32) -> OwnedHandle {
 
 fn resume_thread(id: u32) {
     // SAFETY: el handle está abierto, con permiso para esto.
-    let before = unsafe { ResumeThread(open_thread(id).as_raw_handle()) };
+    let before = unsafe { ResumeThread(open_thread(id, THREAD_SUSPEND_RESUME).as_raw_handle()) };
     assert_ne!(before, u32::MAX);
 }
 
-fn is_suspended(id: u32) -> bool {
+pub fn is_suspended(id: u32) -> bool {
     // SAFETY: el handle está abierto, con permiso para esto.
-    let before = unsafe { SuspendThread(open_thread(id).as_raw_handle()) };
+    let before = unsafe { SuspendThread(open_thread(id, THREAD_SUSPEND_RESUME).as_raw_handle()) };
     assert_ne!(before, u32::MAX);
     resume_thread(id);
     before > 0

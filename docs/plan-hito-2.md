@@ -376,7 +376,7 @@ El tamaño está en días, con la misma medida que en el hito 1, para poder comp
   | Reanudar sin conversación | Empieza otra, y se dice |
   | 100 MiB de salida en una mientras otra pide permiso | El aviso de la segunda no espera |
   | Archivos trampa donde guardan lo suyo los agentes | Criterio 8 |
-- **Hecho cuando**: `cargo nextest run -p tg-core` en local; los criterios, en los cuatro runners. Ningún guion tarda más de 5 segundos sin decir por qué. **Hecho en local el 2026-12-27**, por delegación del usuario (nota 0010, «Decisiones (2026-12-27), paquete P42», con la prueba de cada fila). Lo que se aparta de lo de arriba: a Claude Code, si la app muere antes de que se le escriba nada, hay que pedirle una conversación nueva; no empieza otra él solo, y P44 tiene que ofrecerlo. El número de proceso de un agente no se apunta en `sessions.json`. Salió un fallo de `tg-pty`, arreglado para los agentes y no para git (nota 0003, «Decisiones (2026-12-27), nacer dentro del job»): lo de git es un cambio aparte, antes de P50. Falta el CI.
+- **Hecho cuando**: `cargo nextest run -p tg-core` en local; los criterios, en los cuatro runners. Ningún guion tarda más de 5 segundos sin decir por qué. **Hecho en local el 2026-12-27**, por delegación del usuario (nota 0010, «Decisiones (2026-12-27), paquete P42», con la prueba de cada fila). Lo que se aparta de lo de arriba: a Claude Code, si la app muere antes de que se le escriba nada, hay que pedirle una conversación nueva; no empieza otra él solo, y P44 tiene que ofrecerlo. El número de proceso de un agente no se apunta en `sessions.json`. Salió un fallo de `tg-pty`, arreglado ese mismo día, primero para los agentes y después, en otro cambio, para git y los shells (nota 0003, «Decisiones (2026-12-27)», «nacer dentro del job» y «un programa sin terminal también nace dentro del job»). Falta el CI.
 
 ### Fase C. La interfaz
 
@@ -444,7 +444,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
 
 #### P50. En una ventana, y las medidas
 
-- **Depende de**: P48, y de un cambio aparte en `tg-pty`, que `Program` cree el proceso dentro de su job (nota 0003, «Decisiones (2026-12-27), nacer dentro del job»): sin él, al matar la app puede quedar un git parado para siempre; con agentes de verdad, del permiso. **Tamaño**: 1 a 2.
+- **Depende de**: P48; con agentes de verdad, del permiso. El cambio aparte de `tg-pty` que pedía, que al matar la app no quede un git parado para siempre, está escrito desde el 2026-12-27, a falta del CI (nota 0003, «Decisiones (2026-12-27), un programa sin terminal también nace dentro del job»). **Tamaño**: 1 a 2.
 - **Qué**: guiones nuevos en `docs/decisions/0014-datos/`, como los del hito 1, con `fake-agent`: tres sesiones, matar la app y volver, el anillo, un aviso, el selector. Los renders y la CPU con una sesión trabajando (criterio 7), la memoria con tres sesiones, y el arranque con tres por reanudar. Y a mano, con permiso, lo mismo con al menos dos agentes de verdad, y los dos casos con otra cosa trabajando (P34): una orden en segundo plano cuando el agente ya ha acabado, y una petición de permiso mientras algo sigue.
 - **Hecho cuando**: las cifras están en la nota 0017, separando lo medido de lo deducido.
 

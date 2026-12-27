@@ -6,10 +6,9 @@
 
 use std::io::{BufRead, BufReader, PipeWriter, pipe};
 use std::path::Path;
-use std::process::Command as Process;
 
 use tg_core::CoreConfig;
-use tg_pty::Program;
+use tg_pty::{CommandSpec, Program, ProgramSpec, Stream};
 
 use crate::studio::Studio;
 use crate::support::{assert_alive, config_in, is_alive, kill, try_kill, wait_gone};
@@ -26,11 +25,8 @@ const READY: &str = "lista para que la maten: ";
 
 pub struct App {
     pid: u32,
-    /// Al soltarlo muere la app, si sigue viva, con lo que haya lanzado. En Windows, también lo
-    /// que quede de una ya muerta: puede ser un git que no llegó a poner en marcha
-    /// (`tg_pty::Program`), que se quedaría para siempre con la salida de quien haya lanzado los
-    /// tests, y quien la lee no vería el final. En Linux y macOS, lo que sobrevive a una muerta
-    /// no lo mata esto: ver [`Survivor`].
+    /// Al soltarlo muere la app, si sigue viva, con lo que haya lanzado. En Linux y macOS, lo
+    /// que sobrevive a una muerta no lo mata esto: ver [`Survivor`].
     _program: Program,
     /// Su entrada. Si este proceso muere antes, se le acaba, y ella acaba.
     _input: PipeWriter,
@@ -41,23 +37,29 @@ impl App {
     /// repositorio.
     #[track_caller]
     pub fn start(studio: &Studio, test: &str) -> Self {
-        let env = studio.config().env;
+        let mut env = studio.config().env;
         let path = env.iter().rfind(|(name, _)| name == "PATH");
         let path = path.unwrap().1.clone();
+        env.extend([
+            ("PATH".into(), std::env::var_os("PATH").unwrap()),
+            (PATH_VAR.into(), path),
+            (HOME_VAR.into(), studio.home().into()),
+        ]);
         let (from_us, input) = pipe().unwrap();
         let (output, to_us) = pipe().unwrap();
-        let mut command = Process::new(std::env::current_exe().unwrap());
-        command
-            .args([test, "--exact", "--nocapture", "--test-threads=1"])
-            .current_dir(studio.path("repo"))
-            .env_clear()
-            .envs(env)
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env(PATH_VAR, path)
-            .env(HOME_VAR, studio.home())
-            .stdin(from_us)
-            .stdout(to_us);
-        let program = Program::spawn(command).unwrap();
+        let args = [test, "--exact", "--nocapture", "--test-threads=1"];
+        let program = Program::spawn(ProgramSpec {
+            command: CommandSpec::Args {
+                program: std::env::current_exe().unwrap(),
+                args: args.map(Into::into).into(),
+            },
+            cwd: studio.path("repo"),
+            env,
+            stdin: Some(from_us.into()),
+            stdout: Some(to_us.into()),
+            stderr: Some(our_errors()),
+        });
+        let program = program.unwrap();
         let mut said = Vec::new();
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             if let Some(pid) = line.strip_prefix(READY) {
@@ -96,6 +98,20 @@ impl App {
         kill(self.pid);
         wait_gone(self.pid);
     }
+}
+
+/// Donde escribe sus errores la prueba: ahí salen también los de la app.
+fn our_errors() -> Stream {
+    #[cfg(unix)]
+    use std::os::fd::AsFd as _;
+    #[cfg(windows)]
+    use std::os::windows::io::AsHandle as _;
+    let errors = std::io::stderr();
+    #[cfg(unix)]
+    let errors = errors.as_fd().try_clone_to_owned();
+    #[cfg(windows)]
+    let errors = errors.as_handle().try_clone_to_owned();
+    errors.unwrap()
 }
 
 /// Un programa que sobrevive a la app. Muere al soltar esto, también si la prueba falla antes de

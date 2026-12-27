@@ -6,8 +6,8 @@
 //! - [`Pty`] es uno abierto: su lector y su escritor, su tamaño, si salió su
 //!   programa, matarlo y cerrarlo.
 //! - [`ExitWaiter`] espera a que salga el programa, desde otro hilo.
-//! - `Program` es aparte: un programa sin terminal, como git, que se mata con todo lo
-//!   que haya lanzado.
+//! - `Program` es aparte: un programa sin terminal, como git, que se lanza con un
+//!   `ProgramSpec` y se mata con todo lo que haya lanzado.
 //! - `path_folders`, `is_program` y `stops` son para dar con la ruta de un programa del usuario,
 //!   y para saber por dónde se llega a ella.
 //!
@@ -42,7 +42,7 @@ pub use error::{Error, Result};
 #[cfg(any(unix, windows))]
 pub use find::{is_program, path_folders, stops};
 #[cfg(any(unix, windows))]
-pub use program::Program;
+pub use program::{Program, ProgramSpec, Stream};
 pub use pty::{ExitWaiter, Pty, PtySystem};
 pub use spec::{ClosePolicy, CommandSpec, GlyphWidth, SpawnSpec};
 pub use tg_types::GridSize;

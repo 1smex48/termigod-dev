@@ -5,12 +5,11 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tg_pty::Program;
+use tg_pty::{CommandSpec, Program, ProgramSpec};
 
 /// Lo que se le deja a la orden de preparación.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,16 +143,16 @@ fn try_run(
     }
     // A un archivo y no a una tubería, por lo que dice `tg-git` en `src/run.rs`.
     let (output, said) = unnamed_file(dir)?;
-    let mut command = shell(order, env)?;
-    command
-        .current_dir(dir)
-        .env_clear()
-        .envs(env.iter().map(|(name, value)| (name, value)))
-        .stdin(Stdio::null())
-        .stdout(output.try_clone()?)
-        .stderr(output);
+    let spec = ProgramSpec {
+        command: shell(order, env)?,
+        cwd: dir.to_owned(),
+        env: env.to_vec(),
+        stdin: None,
+        stdout: Some(output.try_clone()?.into()),
+        stderr: Some(output.into()),
+    };
     let start = Instant::now();
-    let mut program = Program::spawn(command)?;
+    let mut program = Program::spawn(spec)?;
     let end = loop {
         if let Some(status) = program.try_wait()? {
             break match status.code() {
@@ -181,30 +180,30 @@ fn try_run(
 
 /// El shell del sistema, con la orden tal como la escribió el usuario.
 #[cfg(windows)]
-fn shell(order: &str, env: &[(OsString, OsString)]) -> io::Result<Command> {
-    use std::os::windows::process::CommandExt;
-    // Con la ruta entera: solo por el nombre, la biblioteca estándar lo busca antes en el `PATH`
-    // de la orden, y ahí puede haber otro.
+fn shell(order: &str, env: &[(OsString, OsString)]) -> io::Result<CommandSpec> {
     let mut windows = env.iter().rev();
     let windows = windows.find(|(name, _)| name.eq_ignore_ascii_case("SystemRoot"));
     let (_, windows) = windows
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "falta la variable `SystemRoot`"))?;
-    let mut command = Command::new(Path::new(windows).join(r"System32\cmd.exe"));
+    let program = Path::new(windows).join(r"System32\cmd.exe");
     // `chcp` es para que lo que escriban los programas de Windows sea UTF-8; lo que escriba el
     // propio `cmd`, como un `echo`, no cambia. Con `/s`, `cmd`
     // quita la primera comilla y la última, y lo de dentro no se toca. Y solo lee una línea.
     let order = order.lines().filter(|line| !line.trim().is_empty());
     let order = order.collect::<Vec<_>>().join(" & ");
-    command.raw_arg(format!("/d /s /c \"chcp 65001 >nul & {order}\""));
-    Ok(command)
+    let mut line = OsString::from("\"");
+    line.push(&program);
+    line.push(format!("\" /d /s /c \"chcp 65001 >nul & {order}\""));
+    Ok(CommandSpec::Line { program, line })
 }
 
 /// El shell del sistema, con la orden tal como la escribió el usuario.
 #[cfg(unix)]
-fn shell(order: &str, _: &[(OsString, OsString)]) -> io::Result<Command> {
-    let mut command = Command::new("/bin/sh");
-    command.arg("-c").arg(order);
-    Ok(command)
+fn shell(order: &str, _: &[(OsString, OsString)]) -> io::Result<CommandSpec> {
+    Ok(CommandSpec::Args {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), order.into()],
+    })
 }
 
 /// Un archivo que ya no está en ninguna carpeta, abierto para escribir y para leer: puede
