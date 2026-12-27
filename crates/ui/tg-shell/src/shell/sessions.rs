@@ -5,17 +5,25 @@
 //! dicho al núcleo, para no repetirlo: qué se ve ([`SessionCommand::Show`]) y con qué tamaño
 //! nacen ([`SessionCommand::SetSize`]). Todo lo que puede cambiarlo acaba en [`Shell::follow`].
 
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context, EventEmitter, Window, px};
 use tg_core::session::{Access, Phase, Resume, SessionInfo, Sessions, Stopped};
 use tg_core::{Command, Error, Request, SessionCommand};
 use tg_types::{PanelKind, PanelSpec, SessionId};
+use tg_ui::motion;
 use tg_vt::{CellPixels, GridSize};
 
+use super::questions::Motive;
 use super::{About, Shell};
+use crate::movement::Passage;
 use crate::terminal::Wish;
 use crate::{convert, grid, tree};
+
+/// Abrir donde se pide una sesión nueva.
+type StartSession = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// La sesión con la que está el usuario ha cambiado: la del panel que tiene el foco. Con el foco
 /// en la zona de los agentes, o fuera de los paneles, sigue siendo la última mientras se vea.
@@ -38,6 +46,10 @@ pub(super) struct Followed {
     current: Option<SessionId>,
     /// El panel que tenía el foco en el último fotograma.
     pub(super) focused: Option<PanelSpec>,
+    /// Las que han pedido respuesta y a las que el usuario no ha ido desde entonces, con su
+    /// anillo.
+    rings: HashMap<SessionId, Passage>,
+    start: Option<StartSession>,
 }
 
 impl Followed {
@@ -61,7 +73,7 @@ impl Shell {
         self.sessions.photo()?.get(session)
     }
 
-    fn order(&self, command: SessionCommand) {
+    pub(super) fn order(&self, command: SessionCommand) {
         (self.send)(Command::Session(command));
     }
 
@@ -83,6 +95,7 @@ impl Shell {
         };
 
         self.follow_size(window, cx);
+        self.see(window, cx);
 
         // Con la ventana escondida no se ve ninguna. Si está delante solo importa de las que se
         // ven.
@@ -109,6 +122,59 @@ impl Shell {
             self.sessions.current = current;
             cx.emit(SessionFocused(current));
         }
+    }
+
+    /// La sesión que el usuario tiene delante: la del foco, si la ventana también lo está.
+    fn seen(&self, window: &Window, cx: &App) -> Option<SessionId> {
+        let focused = self
+            .focused(window, cx)
+            .filter(|_| window.is_window_active());
+        focused.and_then(session_of)
+    }
+
+    /// Ha ido a esa: su anillo se apaga.
+    fn see(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let seen = self.seen(window, cx);
+        if seen.is_some_and(|seen| self.sessions.rings.remove(&seen).is_some()) {
+            self.tell_rings(cx);
+        }
+    }
+
+    /// El anillo que tiene que llevar un panel, si lleva alguno.
+    pub(super) fn ring_of(&self, panel: PanelSpec) -> Option<Passage> {
+        self.sessions.rings.get(&session_of(panel)?).copied()
+    }
+
+    fn tell_rings(&self, cx: &mut Context<Self>) {
+        for (spec, handle) in self.panels.live() {
+            if let Some(panel) = handle.terminal() {
+                panel.update(cx, |panel, cx| panel.set_ring(self.ring_of(*spec), cx));
+            }
+        }
+    }
+
+    /// Enciende el anillo de las que se han puesto a esperar desde la foto de antes, también si
+    /// ya esperaban y es otra vez, y apaga el de las que ya no tienen agente. **Que deje de
+    /// esperar sola no lo apaga**: se queda hasta que el usuario va.
+    fn follow_rings(
+        &mut self,
+        before: Option<&Sessions>,
+        photo: &Sessions,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seen = self.seen(window, cx);
+        let since = |photo: &Sessions, id| photo.get(id).map(|info| info.since);
+        for &id in photo.waiting.iter().filter(|id| Some(**id) != seen) {
+            let old = before.filter(|before| before.waiting.contains(&id));
+            if old.is_none_or(|old| since(old, id) != since(photo, id)) {
+                let ring = Passage::start(motion::DURATION_ATTENTION, cx);
+                self.sessions.rings.insert(id, ring);
+            }
+        }
+        let rings = &mut self.sessions.rings;
+        rings.retain(|&id, _| photo.get(id).is_some_and(is_running));
+        self.tell_rings(cx);
     }
 
     /// Dice con qué tamaño nace una sesión nueva, que es el del sitio en el que se abriría su
@@ -144,6 +210,7 @@ impl Shell {
     ) {
         let before = self.sessions.photo.replace(Arc::clone(&photo));
         self.tell_sessions(window, cx);
+        self.follow_rings(before.as_deref(), &photo, window, cx);
 
         // Las que estaban y se han quitado o archivado, y las que vuelven a estar en marcha.
         let (mut gone, mut settled) = (Vec::new(), Vec::new());
@@ -170,8 +237,9 @@ impl Shell {
         for session in gone {
             self.close_session(session, window, cx);
         }
+        self.follow_question(window, cx);
         // Lo que se puede hacer es otra cosa.
-        if self.palette.is_some() {
+        if self.overlay.is_some() {
             cx.notify();
         }
     }
@@ -193,8 +261,9 @@ impl Shell {
     }
 
     /// El núcleo se ha parado: ya no hay sesiones de las que preocuparse.
-    pub(super) fn forget_sessions(&mut self) {
+    pub(super) fn forget_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sessions.photo = None;
+        self.follow_question(window, cx);
     }
 
     /// Las respuestas que se esperaban pueden haberse perdido. De una sesión que se pidió y
@@ -253,7 +322,9 @@ impl Shell {
     }
 
     /// Va a esa sesión: le da el foco a su panel y, si no está en esta disposición, lo abre
-    /// junto a las demás. Si hay algo encima, como la paleta, se cierra.
+    /// junto a las demás. Si hay algo encima, como la paleta o una pregunta, se cierra. Con un
+    /// diálogo de GPUI Kit abierto hay que cerrarlo antes: al cerrarse devuelve el foco a quien
+    /// lo tenía.
     ///
     /// Vale para una que se acaba de pedir y no está en ninguna foto. Si puede que ya no exista,
     /// quien llama lo mira antes. Hasta que se ven los paneles no hace nada.
@@ -263,7 +334,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_palette(None, window, cx);
+        self.close_overlay(None, window, cx);
         let Some(spec) = self.layouts.current() else {
             return;
         };
@@ -289,7 +360,71 @@ impl Shell {
         self.focus(Some(panel), window, cx);
     }
 
-    /// Hace lo que se ha pedido de la sesión de un panel, con un botón o desde la paleta.
+    /// Qué hace la acción «Nueva sesión», que es abrir donde se pide una. Sin esto, la paleta no
+    /// la ofrece.
+    pub fn set_new_session(&mut self, open: StartSession) {
+        self.sessions.start = Some(open);
+    }
+
+    // Lo que se puede hacer desde un panel, y lo que se hace, para la lista de acciones.
+
+    pub(crate) fn can_start_session(&self) -> bool {
+        self.sessions.start.is_some()
+    }
+
+    pub(crate) fn start_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(start) = self.sessions.start.clone() {
+            // Que pueda usar esta vista, que ahora se está cambiando.
+            window.defer(cx, move |window, cx| start(window, cx));
+        }
+    }
+
+    /// La siguiente a la que hay que ir, detrás de `here`: primero las que esperan, en el orden en
+    /// que se pusieron, y después las que ya no esperan y siguen con su anillo, si tienen un panel
+    /// donde se vea. De la última se pasa a la primera. `None` si no hay ninguna otra.
+    fn next_waiting(&self, here: Option<SessionId>) -> Option<SessionId> {
+        let mut queue = self.sessions.photo()?.waiting.clone();
+        let rings = self.sessions.rings.keys();
+        let is_unseen =
+            |id: &&SessionId| !queue.contains(id) && self.layouts.panel_of(**id).is_some();
+        let mut unseen: Vec<_> = rings.filter(is_unseen).copied().collect();
+        unseen.sort();
+        queue.extend(unseen);
+        let at = queue.iter().position(|id| Some(*id) == here);
+        let next = at.map_or(0, |at| (at + 1) % queue.len());
+        let next = queue.get(next).copied();
+        next.filter(|next| Some(*next) != here)
+    }
+
+    pub(crate) fn can_go_to_waiting(&self, here: PanelSpec) -> bool {
+        self.next_waiting(session_of(here)).is_some()
+    }
+
+    /// Va a la siguiente que espera.
+    pub(crate) fn go_to_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.here(window, cx).and_then(session_of);
+        if let Some(next) = self.next_waiting(here) {
+            self.go_to_session(next, window, cx);
+        }
+    }
+
+    /// Si se le puede pedir eso a la sesión de ese panel. Desde otro, como la zona de los
+    /// agentes, no: ahí puede haber señalada otra.
+    pub(crate) fn can_wish(&self, here: PanelSpec, wish: Wish) -> bool {
+        let info = session_of(here).and_then(|session| self.session(session));
+        info.is_some_and(|info| wish.is_allowed(info))
+    }
+
+    /// Le pide eso a la sesión del panel que tiene el foco, si se puede.
+    pub(crate) fn wish(&mut self, wish: Wish, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.here(window, cx);
+        if let Some(here) = here.filter(|here| self.can_wish(*here, wish)) {
+            self.grant(here, wish, window, cx);
+        }
+    }
+
+    /// Hace lo que se ha pedido de la sesión de un panel, con un botón o desde la paleta. Si le
+    /// corta el trabajo a su agente, pregunta antes.
     pub(super) fn grant(
         &mut self,
         panel: PanelSpec,
@@ -300,8 +435,14 @@ impl Shell {
         let Some(session) = session_of(panel) else {
             return;
         };
-        if wish == Wish::ClosePanel {
-            return self.close(panel, window, cx);
+        let motive = match wish {
+            Wish::ClosePanel => return self.close(panel, window, cx),
+            Wish::Stop => Some(Motive::Stop(session)),
+            Wish::Archive => Some(Motive::Archive(session)),
+            Wish::Resume | Wish::StartOver => None,
+        };
+        if motive.is_some_and(|motive| self.ask(motive, window, cx)) {
+            return;
         }
         // Lo que fallara antes ya no importa.
         let is_about = |about| match about {

@@ -247,3 +247,59 @@ fn cerrar_el_panel_no_para_la_sesion(cx: &mut TestAppContext) {
     bench.quit();
     wait_gone(pid);
 }
+
+/// Un agente que pide permiso con el foco en otro sitio enciende su anillo, y al ir a él se apaga.
+/// Mientras trabaja, cerrar su panel y cerrar la ventana preguntan; «Pararla y cerrar» lo para.
+#[gpui::test]
+fn pide_permiso_y_se_para_preguntando(cx: &mut TestAppContext) {
+    let studio = Studio::new();
+    studio.install(Role::Codex, battery::turn(Role::Codex));
+    let mut bench = studio.open(cx);
+    bench.cx.update(|window, _| window.activate_window());
+    let id = studio.create(&mut bench, Role::Codex);
+    let panel = bench.panel_of(id);
+    bench.wait_state(id, SessionState::Idle);
+    bench.wait_text(panel, battery::SECRET);
+    bench.press("enter");
+    bench.wait_state(id, SessionState::Working);
+
+    let has_ring = |bench: &mut Bench| {
+        bench.cx.run_until_parked();
+        bench.cx.debug_bounds("ring").is_some()
+    };
+    // Se le escribe y se va a la zona de los agentes antes de que conteste. Se sigue viendo.
+    bench.press("enter");
+    bench.press(&keys("panel.focus_left"));
+    assert!(!has_ring(&mut bench));
+    let reason = Some(tg_types::WaitReason::Permission);
+    bench.wait_state(id, SessionState::NeedsAnswer { reason });
+    assert!(has_ring(&mut bench));
+    bench.press(&keys("session.next_waiting"));
+    assert!(!has_ring(&mut bench));
+
+    // Con el permiso dado, sigue trabajando.
+    bench.press("enter");
+    bench.wait_state(id, SessionState::Working);
+    let pid = studio.pid(Role::Codex);
+    assert!(!bench.cx.simulate_close());
+    bench.press("escape");
+    bench.release("escape");
+    assert_eq!(bench.cx.windows().len(), 1);
+    bench.press(&keys("panel.close"));
+    bench.release("w");
+    // Que acabe de entrar lo que se pulsa.
+    bench.frames(30);
+    assert!(is_alive(pid));
+    // El de en medio.
+    let stop = bench.cx.debug_bounds("answer-1").unwrap().center();
+    bench.cx.simulate_click(stop, Modifiers::none());
+    assert!(!bench.panels().contains(&panel));
+    bench.wait("que se pare", |bench| {
+        let info = bench.info(id).unwrap();
+        matches!(info.phase, Phase::Agent(SessionState::Ended { .. })) && info.can.remove
+    });
+    wait_gone(pid);
+    // Sin nada trabajando, la ventana se cierra sin preguntar.
+    assert!(bench.cx.simulate_close());
+    bench.quit();
+}

@@ -9,6 +9,7 @@ use tg_terminal_view::actions::{Copy, Paste};
 use tg_types::{PanelSpec, Surface};
 
 use crate::shell::Shell;
+use crate::terminal::Wish;
 use crate::tree::{Place, Side};
 
 actions!(
@@ -42,6 +43,18 @@ actions!(
         ShowAgents,
         /// Vuelve a la disposición de fábrica de la superficie que se ve.
         ResetLayout,
+        /// Abre donde se pide una sesión de agente nueva.
+        NewSession,
+        /// Va a la siguiente sesión que espera respuesta.
+        NextWaiting,
+        /// Vuelve a lanzar el agente de la sesión, con la conversación que tenía.
+        ResumeSession,
+        /// Lo lanza con otra conversación.
+        StartOver,
+        /// Para la sesión.
+        StopSession,
+        /// Aparta la sesión.
+        ArchiveSession,
         /// Abre la paleta de acciones, o la cierra.
         OpenPalette,
     ]
@@ -64,20 +77,20 @@ pub(crate) struct Entry {
     pub(crate) by_view: bool,
     /// Si dejar la tecla apretada la repite. Lo que abre o cierra algo, no.
     pub(crate) repeats: bool,
-    /// Su atajo de serie en Windows y Linux, escrito como en los ajustes.
-    keys: &'static str,
-    /// El de macOS.
-    mac_keys: &'static str,
+    /// Su atajo de serie, escrito como en los ajustes, si tiene: el de Windows y Linux, y el de
+    /// macOS.
+    keys: Option<[&'static str; 2]>,
 }
 
 impl Entry {
-    /// Su atajo de serie en este sistema.
-    pub(crate) fn keys(&self) -> &'static str {
-        if cfg!(target_os = "macos") {
-            self.mac_keys
+    /// Su atajo de serie en este sistema, si tiene.
+    pub(crate) fn keys(&self) -> Option<&'static str> {
+        let [keys, mac_keys] = self.keys?;
+        Some(if cfg!(target_os = "macos") {
+            mac_keys
         } else {
-            self.keys
-        }
+            keys
+        })
     }
 }
 
@@ -99,8 +112,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.open_terminal(Place::Tab, window, cx),
         by_view: false,
         repeats: false,
-        keys: "ctrl+shift+t",
-        mac_keys: "super+t",
+        keys: Some(["ctrl+shift+t", "super+t"]),
     },
     // Las hace la vista del terminal, que en cada sistema les pone además otras teclas.
     Entry {
@@ -111,8 +123,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: Shell::copy,
         by_view: true,
         repeats: true,
-        keys: "ctrl+shift+c",
-        mac_keys: "super+c",
+        keys: Some(["ctrl+shift+c", "super+c"]),
     },
     Entry {
         name: "terminal.paste",
@@ -122,8 +133,70 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: Shell::paste,
         by_view: true,
         repeats: true,
-        keys: "ctrl+shift+v",
-        mac_keys: "super+v",
+        keys: Some(["ctrl+shift+v", "super+v"]),
+    },
+    Entry {
+        name: "session.new",
+        title: "Nueva sesión",
+        action: || Box::new(NewSession),
+        can: |shell, _, _| shell.can_start_session(),
+        run: Shell::start_session,
+        by_view: false,
+        repeats: false,
+        keys: Some(["ctrl+shift+n", "super+n"]),
+    },
+    Entry {
+        name: "session.next_waiting",
+        title: "Ir a la siguiente que espera",
+        action: || Box::new(NextWaiting),
+        can: |shell, here, _| shell.can_go_to_waiting(here),
+        run: Shell::go_to_waiting,
+        by_view: false,
+        repeats: false,
+        keys: Some(["ctrl+shift+r", "shift+super+r"]),
+    },
+    // Estas cuatro, de la sesión del panel que tiene el foco.
+    Entry {
+        name: "session.resume",
+        title: "Reanudar la sesión",
+        action: || Box::new(ResumeSession),
+        can: |shell, here, _| shell.can_wish(here, Wish::Resume),
+        run: |shell, window, cx| shell.wish(Wish::Resume, window, cx),
+        by_view: false,
+        repeats: false,
+        keys: None,
+    },
+    Entry {
+        name: "session.stop",
+        title: "Parar la sesión",
+        action: || Box::new(StopSession),
+        can: |shell, here, _| shell.can_wish(here, Wish::Stop),
+        run: |shell, window, cx| shell.wish(Wish::Stop, window, cx),
+        by_view: false,
+        repeats: false,
+        keys: None,
+    },
+    Entry {
+        name: "session.archive",
+        title: "Archivar la sesión",
+        action: || Box::new(ArchiveSession),
+        can: |shell, here, _| shell.can_wish(here, Wish::Archive),
+        run: |shell, window, cx| shell.wish(Wish::Archive, window, cx),
+        by_view: false,
+        repeats: false,
+        keys: None,
+    },
+    // El nombre lo dice entero, porque en la paleta no sale el aviso de su botón: la que hay se
+    // queda sin forma de reanudarla desde aquí.
+    Entry {
+        name: "session.start_over",
+        title: "Dejar esta conversación y empezar otra",
+        action: || Box::new(StartOver),
+        can: |shell, here, _| shell.can_wish(here, Wish::StartOver),
+        run: |shell, window, cx| shell.wish(Wish::StartOver, window, cx),
+        by_view: false,
+        repeats: false,
+        keys: None,
     },
     Entry {
         name: "panel.close",
@@ -133,8 +206,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: Shell::close_focused,
         by_view: false,
         repeats: false,
-        keys: "ctrl+shift+w",
-        mac_keys: "super+w",
+        keys: Some(["ctrl+shift+w", "super+w"]),
     },
     Entry {
         name: "panel.split_right",
@@ -144,8 +216,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.open_terminal(Place::Right, window, cx),
         by_view: false,
         repeats: false,
-        keys: "ctrl+shift+d",
-        mac_keys: "super+d",
+        keys: Some(["ctrl+shift+d", "super+d"]),
     },
     Entry {
         name: "panel.split_down",
@@ -155,8 +226,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.open_terminal(Place::Below, window, cx),
         by_view: false,
         repeats: false,
-        keys: "ctrl+shift+a",
-        mac_keys: "shift+super+d",
+        keys: Some(["ctrl+shift+a", "shift+super+d"]),
     },
     Entry {
         name: "tab.next",
@@ -166,8 +236,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.turn_tab(true, window, cx),
         by_view: false,
         repeats: true,
-        keys: "ctrl+shift+pagedown",
-        mac_keys: "shift+super+right",
+        keys: Some(["ctrl+shift+pagedown", "shift+super+right"]),
     },
     Entry {
         name: "tab.previous",
@@ -177,8 +246,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.turn_tab(false, window, cx),
         by_view: false,
         repeats: true,
-        keys: "ctrl+shift+pageup",
-        mac_keys: "shift+super+left",
+        keys: Some(["ctrl+shift+pageup", "shift+super+left"]),
     },
     Entry {
         name: "panel.focus_left",
@@ -188,8 +256,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.focus_side(Side::Left, window, cx),
         by_view: false,
         repeats: true,
-        keys: "alt+shift+left",
-        mac_keys: "alt+super+left",
+        keys: Some(["alt+shift+left", "alt+super+left"]),
     },
     Entry {
         name: "panel.focus_right",
@@ -199,8 +266,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.focus_side(Side::Right, window, cx),
         by_view: false,
         repeats: true,
-        keys: "alt+shift+right",
-        mac_keys: "alt+super+right",
+        keys: Some(["alt+shift+right", "alt+super+right"]),
     },
     Entry {
         name: "panel.focus_up",
@@ -210,8 +276,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.focus_side(Side::Up, window, cx),
         by_view: false,
         repeats: true,
-        keys: "alt+shift+up",
-        mac_keys: "alt+super+up",
+        keys: Some(["alt+shift+up", "alt+super+up"]),
     },
     Entry {
         name: "panel.focus_down",
@@ -221,8 +286,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.focus_side(Side::Down, window, cx),
         by_view: false,
         repeats: true,
-        keys: "alt+shift+down",
-        mac_keys: "alt+super+down",
+        keys: Some(["alt+shift+down", "alt+super+down"]),
     },
     Entry {
         name: "layout.terminal_first",
@@ -232,8 +296,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.show(Surface::TerminalFirst, window, cx),
         by_view: false,
         repeats: true,
-        keys: "ctrl+shift+f1",
-        mac_keys: "super+1",
+        keys: Some(["ctrl+shift+f1", "super+1"]),
     },
     Entry {
         name: "layout.editor_first",
@@ -243,8 +306,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.show(Surface::EditorFirst, window, cx),
         by_view: false,
         repeats: true,
-        keys: "ctrl+shift+f2",
-        mac_keys: "super+2",
+        keys: Some(["ctrl+shift+f2", "super+2"]),
     },
     Entry {
         name: "layout.agents_first",
@@ -254,8 +316,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: |shell, window, cx| shell.show(Surface::AgentsFirst, window, cx),
         by_view: false,
         repeats: true,
-        keys: "ctrl+shift+f3",
-        mac_keys: "super+3",
+        keys: Some(["ctrl+shift+f3", "super+3"]),
     },
     Entry {
         name: "layout.reset",
@@ -265,8 +326,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: Shell::reset_layout,
         by_view: false,
         repeats: true,
-        keys: "ctrl+shift+f5",
-        mac_keys: "alt+super+0",
+        keys: Some(["ctrl+shift+f5", "alt+super+0"]),
     },
     Entry {
         name: PALETTE,
@@ -276,8 +336,7 @@ pub(crate) const ACTIONS: &[Entry] = &[
         run: Shell::toggle_palette,
         by_view: false,
         repeats: false,
-        keys: "ctrl+shift+p",
-        mac_keys: "shift+super+p",
+        keys: Some(["ctrl+shift+p", "shift+super+p"]),
     },
 ];
 
@@ -289,8 +348,10 @@ mod tests {
 
     use super::*;
 
-    fn both(entry: &Entry) -> [KeyCombo; 2] {
-        [entry.keys, entry.mac_keys].map(|keys| keys.parse().unwrap())
+    /// Los de los dos sistemas, o ninguno.
+    fn both(entry: &Entry) -> impl Iterator<Item = KeyCombo> {
+        let keys = entry.keys.into_iter().flatten();
+        keys.map(|keys| keys.parse().unwrap())
     }
 
     /// Los nombres y los atajos valen en los ajustes, están escritos como los escriben
@@ -305,8 +366,8 @@ mod tests {
             assert_eq!(name.as_str(), entry.name);
             assert!(names.insert(entry.name), "{}", entry.name);
             assert!(actions.insert((entry.action)().name()), "{}", entry.name);
-            let written = [entry.keys, entry.mac_keys];
-            for ((combo, keys), used) in both(entry).into_iter().zip(written).zip(&mut used) {
+            let written = entry.keys.into_iter().flatten();
+            for ((combo, keys), used) in both(entry).zip(written).zip(&mut used) {
                 assert_eq!(combo.to_string(), keys);
                 assert!(used.insert(combo), "{keys} está dos veces");
             }

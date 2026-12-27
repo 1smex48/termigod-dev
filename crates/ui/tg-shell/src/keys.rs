@@ -57,7 +57,7 @@ pub(crate) fn bind(user: &Keybindings, cx: &mut App) -> Vec<String> {
 
     let defaults = ACTIONS.iter().filter_map(|entry| {
         // Que todos valen lo mira un test.
-        let combo: KeyCombo = entry.keys().parse().ok()?;
+        let combo: KeyCombo = entry.keys()?.parse().ok()?;
         Some((combo, (entry.action)()))
     });
     let mut problems = Vec::new();

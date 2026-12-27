@@ -520,3 +520,201 @@ Con `docs/decisions/0014-datos/pasos/paleta.ps1`, el 2026-12-26, con la compilac
 Lo decidió un agente por delegación del usuario. **En Linux y en macOS, un Intro que llega antes de que el programa ponga el modo crudo le llega como un salto de línea** (`\n`, y no `\r`): lo cambia el terminal del sistema al recibirlo, y pasa igual en cualquier emulador. `lo_tecleado_al_abrir_no_se_pierde` teclea justo entonces y esperaba un `\r`, así que se agotó en macOS y pasó en Linux por suerte. Ahora su programa no pone el modo crudo, como un shell que está arrancando, y se comprueba que llega entero.
 
 Otros seis tests de `programs.rs` esperaban una señal que el programa daba antes de poner el modo crudo, o ninguna, y tecleaban después: pasaban por lo mismo. Ahora la da después. En `tg-pty` había otro, `soltar_el_lector_solo_cierra_al_que_sigue_escribiendo`, que ya no usa el Intro.
+
+## Decisiones (2026-12-27), paquete P45
+
+Los paneles de las sesiones de agentes, el anillo que pide atención, las acciones y las preguntas al cerrar (`docs/plan-hito-2.md`, P45). Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia. Lo que tiene que ver o contestar está en el punto 57.
+
+- **Código citado**: el de `crates/ui/tg-shell` que llega con esta sección, por archivo. GPUI y GPUI Kit, los que compila cargo: `gpui-pre` 0.3.15, `gpui-component` 0.12.0 y `gpui-base` 0.12.0.
+- **Medido en** Windows 11 x64 con las ventanas de mentira de los tests. **Nadie lo ha visto en una pantalla**, no se ha lanzado ningún agente de verdad, y en Linux y en macOS falta su CI.
+
+### 45. Lo que se dicen esta ventana, la barra y la app
+
+La barra de sesiones (P44) y esta ventana no se conocen: las une `tg-app` (P48).
+
+| Qué | Cómo |
+|---|---|
+| Ir a una sesión | `Shell::go_to_session(sesión)` |
+| Con cuál está el usuario | El evento `SessionFocused(Option<SessionId>)` |
+| La acción «Nueva sesión» | `Shell::set_new_session(función)`, después de crear `Shell`. Sin ella, la paleta no la ofrece |
+| Reanudar, parar y archivar | Cada uno manda su orden y hace su pregunta, con las mismas palabras (punto 52) |
+| `Restore`, `SetSize` y `Show` | Solo esta ventana. `Load` y `FindAgents`, la barra |
+
+- **`SessionFocused` no pasa a ninguna cuando el foco va a la zona de los agentes**, a la paleta o a una pregunta: sigue siendo la última mientras se vea. Si no, la fila seleccionada se apagaría al pulsar la barra. En un terminal o en el editor, sí.
+- **Quitar o archivar una sesión cierra su panel**, se pida donde se pida: lo dice la foto del núcleo. La barra no tiene que avisar.
+- **Quien hace los paneles recibe el `PanelSpec` entero** y se busca por clase de panel: el de una sesión lo hace quien hace los terminales. La llamada de `tg-app` no cambia y ya vale para los dos.
+- **Desde este cambio la app empieza siempre a llevar las sesiones**: al saber lo que mide manda `SetSize` y `Restore`.
+
+### 46. El panel de una sesión
+
+Es un `TerminalPanel` que no abre ni cierra nada (`src/terminal/session.rs`). Todo lo que sabe sale de la foto por una sola función, `known`: el nombre, el agente, la carpeta, el terminal, si hay a quién escribir y lo que hay que decir.
+
+| Caso | Lo que dice | Botones |
+|---|---|---|
+| Sin foto, o recién pedida | Nada | |
+| Leyéndose las guardadas | «Leyendo las sesiones guardadas» o, si no se puede, por qué | |
+| No está en la foto | «Esta sesión ya no existe» | Cerrar el panel |
+| Las tiene otra ventana de Termigod | «La tiene otra ventana de Termigod, y aquí no se puede usar» | |
+| Haciéndose su carpeta | «Preparando su carpeta» | Parar |
+| Lanzándose | «Lanzando Claude Code», con el nombre de su agente | Parar |
+| Acabada o parada | «terminada», «terminada (código 3)» | Reanudar · Archivar · Empezar otra |
+| No se ha podido lanzar | El motivo, con el icono de error | Los mismos |
+| La app murió haciendo su carpeta | «Termigod murió mientras hacía su carpeta. Se quita desde la barra de sesiones» | Cerrar el panel |
+| En marcha | Nada: solo su terminal | |
+
+- **Va en una tira debajo de la pantalla**, como la de un shell que ha acabado, o en medio del panel si no hay pantalla. Los botones son los que deja la foto (`SessionInfo::can`).
+- **Con el agente acabado, teclear no hace nada**, tampoco Intro: relanzar un agente se pide a propósito. Tab y Mayús+Tab tampoco se van a otra parte de la ventana. Los botones no están en el orden del tabulador, porque con un agente muerto a mitad de una frase Mayús+Tab e Intro archivarían la sesión; con el teclado se llega por la paleta, y la tira acaba diciendo con qué teclas.
+- **«Empezar otra» va la última y avisa**: «Empieza de cero. La conversación de ahora ya no se podrá reanudar desde aquí». En la paleta, donde ese aviso no sale, se llama «Dejar esta conversación y empezar otra».
+- **Un segundo clic seguido no cuenta** en los botones: el de un doble clic en «Reanudar» caería en «Parar», que sale en su sitio.
+- **Al volver a lanzarla, la vista es otra desde que lo dice la foto**, con el foco si lo tenía la de antes: lo que se teclea ya es para el agente nuevo.
+- **La última pantalla solo se enseña si es la última.** De una sesión tapada el núcleo no cuenta nada, así que si se para mientras tanto lo que hay es de cuando se tapó: se quita y queda el texto en medio.
+- **La pestaña pone el nombre de la sesión**, y nunca el título que ponga el agente, con el icono `square-terminal`. El nombre de su agente sale al pasar el ratón y como descripción para un lector de pantalla: en marcha, el panel no lo dice en ningún otro sitio. Al nombre se le quitan las marcas que cambian el sentido de la escritura y los saltos de línea de Unicode, que darían la vuelta a lo que lleva detrás.
+- **La carpeta que diga el agente no se usa**: un terminal que se abre desde el panel empieza en la carpeta de la sesión.
+- **Hay un panel por sesión en las tres disposiciones.** Un archivo tocado a mano con dos se queda con uno al leerlo: el mismo terminal no se puede ver en dos vistas (nota 0012, punto 29).
+- **Para lo demás cuenta como un terminal** (`class`, en `src/panel.rs`): hereda el foco y el sitio al cerrar otro, y se lleva el foco al arrancar con «Terminal primero». Volver a la disposición de fábrica conserva las sesiones junto a los terminales.
+
+### 47. Lo que se le dice al núcleo
+
+Todo lo que puede cambiarlo acaba en una función, `Shell::follow` (`src/shell/sessions.rs`), que manda solo lo que cambia: poner una disposición, un cambio del dock, el foco, el tamaño, los ajustes y que la ventana pase delante, detrás o se esconda.
+
+| Orden | Cuándo |
+|---|---|
+| `Show` | Con todas las que se ven, y si la ventana está delante. Con la ventana minimizada o escondida, ninguna. Tapada entera por otras, tampoco si el sistema lo dice, y Windows no lo dice (punto 55) |
+| `SetSize` | Con lo que mediría un panel nuevo donde se abriría. No depende del foco |
+| `Restore` | Una vez, detrás del primer `SetSize`; si no cabe ni una letra, sin él |
+
+- **El de una sesión no manda nunca `Open` ni `Close`.**
+- **Un error de una que ya no existe se calla**, que es lo normal cuando se cruzan dos órdenes. El de reanudar, solo si su panel se ve y ya lo dice. Copiar de una parada sí avisa, porque su pantalla se sigue viendo y su terminal está cerrado.
+
+### 48. Ir a una sesión, y la que no llega a existir
+
+`go_to_session` le da el foco a su panel. Si está tapado, lo destapa; si está en otra disposición, pone el mismo en esta; y si no está en ninguna, lo abre: en una pestaña junto al que tiene el foco si es de una sesión o un terminal, si no junto a la primera sesión a la vista, después junto al primer terminal, y si no hay ninguno, a la derecha.
+
+**Vale para una que se acaba de pedir**, que puede fallar antes de salir en ninguna foto. Mientras, su panel no dice nada. Con el error de crearla se cierra y sale un aviso; si se cae quien lleva las sesiones, también; y si se pierden respuestas (`Event::Lost`), dice que no existe hasta que una foto lo desmienta. Lo de estar pedida lo lleva cada panel, así que dos seguidas no se estorban.
+
+### 49. La zona de los agentes no baja de 200 px
+
+Al repartir una división de lado a lado, si a la zona de los agentes le tocan menos de `SIDEBAR_MIN_WIDTH`, mide eso y los demás se reparten el resto en su proporción (`extents`, en `src/convert.rs`). Si a alguno no le quedaran 100 px, que es lo menos que deja el dock, solo cuentan los pesos.
+
+- **No cambia lo guardado**: en una ventana de 800 px mide 200, y al ensancharla vuelve a su 18 %. Mover otro borde mientras tanto tampoco: su parte se conserva y se reparten los demás.
+- **Al arrastrar su borde por debajo del mínimo se ve estrecha hasta que se suelta**: GPUI Kit no admite un mínimo por panel. Al soltar vuelve a 200.
+
+### 50. El anillo
+
+Rodea el panel con 2 px en `accent.line`, late dos veces en 1,2 s y se queda fijo. Con el movimiento reducido, fijo desde el principio.
+
+- **Va encima del panel y no dentro** (`src/skin.rs`): cae en el margen del terminal, no le quita una celda, no recibe el ratón y no lo repinta. Son 75 fotogramas del grupo de pestañas y ninguno del terminal *[medido]*.
+- **Se enciende** cuando una sesión se pone a esperar respuesta, o vuelve a hacerlo, si no es la que se tiene delante. **Se apaga** al ir a ella, con la ventana delante, o cuando ya no hay agente.
+- **Que la sesión siga sola no lo apaga**, como pide el documento de identidad. Entonces la pestaña no dice «necesita respuesta», que ya no es verdad, sino «sin ver desde que pidió respuesta», y «Ir a la siguiente que espera» pasa también por ella.
+- **La pestaña lleva además un punto** de 6 px mientras haya anillo: si la tapa otra, es lo único que se ve.
+
+### 51. Las acciones
+
+| Acción | En la paleta | Windows y Linux | macOS |
+|---|---|---|---|
+| `session.new` | Nueva sesión | Ctrl+Mayús+N | Cmd+N |
+| `session.next_waiting` | Ir a la siguiente que espera | Ctrl+Mayús+R | Cmd+Mayús+R |
+| `session.resume` | Reanudar la sesión | | |
+| `session.stop` | Parar la sesión | | |
+| `session.archive` | Archivar la sesión | | |
+| `session.start_over` | Dejar esta conversación y empezar otra | | |
+
+- **Las cuatro últimas no llevan atajo de serie**, y se les puede poner. Valen desde el panel de la sesión: en la barra puede haber señalada otra.
+- **`session.start_over` no estaba en el plan**: sin ella, ese botón no se podría usar con el teclado.
+- **PSReadLine no usa ninguna de las dos combinaciones** *[medido con `Get-PSReadLineKeyHandler` al diseñarlo]*. Con los agentes dentro no se ha mirado.
+
+### 52. Las preguntas
+
+Se pregunta solo si algo de la sesión está trabajando (`SessionInfo::is_working`), que no es lo mismo que su estado.
+
+| Cuándo | Lo que dice | Botones; en negrita, el que se pulsa con Intro |
+|---|---|---|
+| Cerrar su panel | «Si cierras el panel, la sesión sigue en marcha. La encuentras en la barra de sesiones.» | Cancelar · Pararla y cerrar · **Cerrar el panel** |
+| Pararla | «Si la paras, se corta lo que esté haciendo. Se puede reanudar después.» | **Cancelar** · Parar |
+| Archivarla | «Si la archivas, se para y se corta lo que esté haciendo. Su carpeta se queda.» | **Cancelar** · Archivar |
+| Cerrar la ventana | «Hay 3 sesiones trabajando», y que se corta lo que estén haciendo | **Cancelar** · Cerrar Termigod |
+
+- **Cerrar un panel no para la sesión**, y si no trabaja se cierra sin preguntar.
+- **La pregunta sigue a la foto**: de ella se guarda solo de qué va. Si cambia cuántas trabajan, lo dice; si ya no hay de qué preguntar, se quita sin hacer nada.
+- **Una sesión a la que se le está haciendo la carpeta** cuenta al cerrar la ventana, y con otras palabras: «Si cierras Termigod, no se crea». De esa no queda nada que reanudar.
+- **Un doble clic no contesta**: ni el segundo clic que cae en un botón, ni el que cae fuera, que es cancelar. Tampoco el Intro con el que se eligió en la paleta, si sigue apretado, y el Escape que cancela no le llega al agente.
+- **Los botones son los de GPUI Kit; el cuadro, nuestro** (`src/question.rs`). El diálogo del kit va fuera de `Shell` y al cerrarse deja la ventana un rato sin foco *[leído en `src/root.rs`]*. Comparte con la paleta el foco, las teclas apretadas y la salida (`src/shell/overlay.rs`).
+
+### 53. Que la ventana se pueda cerrar siempre
+
+- **Pedirlo otra vez cierra**, si ha pasado segundo y medio desde la última vez que se pidió. Es la salida por si la pregunta no se pudiera contestar.
+- **Se cuenta desde la última petición, y son 1,5 s**, para que Alt+F4 apretado no cierre nunca: el sistema repite una tecla entre 250 ms y un segundo después de pulsarla, según tenga puesto el teclado el usuario, y desde ahí sin parar. Con medio segundo, la primera repetición podía bastar.
+- **Al apagar Windows no se pregunta**: GPUI contesta que sí al sistema y acaba sin pasar por el permiso de cierre *[leído, `gpui-pre-windows`, `src/platform.rs:1237-1238`]*. En macOS la pregunta tampoco frena el apagado: el permiso de cierre solo se consulta al cerrar una ventana, y GPUI no atiende la llamada en la que el sistema deja decir que no (`applicationShouldTerminate:`) *[leído, `gpui-pre-macos`, `src/window.rs:3518` y `src/platform.rs:84-96`; sin ejecutarlo]*. En Linux, un escritorio que cierre las ventanas al salir vería la pregunta *[deducido]*.
+- **Con la ventana minimizada o detrás, pasa delante** para que se vea.
+- **Con el núcleo parado no se pregunta**: ya no queda ningún agente.
+
+### 54. Lo que se apartó del diseño previo y de su crítica
+
+El diseño se escribió antes que el código, y otro agente lo criticó. Casi todo lo de la crítica está arriba. Lo que no se siguió tal cual:
+
+- **El plazo para cerrar a la segunda** iba a ser de 500 ms desde la última petición; el punto 53 dice por qué son 1.500.
+- **Las que siguen con su anillo entran en «Ir a la siguiente» solo si tienen un panel.** Sin él no hay ningún anillo que ver, y llevaría a una que ya no pide nada.
+- **Un número de panel repetido en un archivo tocado a mano** no se arregla al ir a una sesión: sale el aviso de que no cabe.
+- **El anillo no va en un mapa que comparten la ventana y las pestañas**, sino con el título, en lo que ya repinta solo la barra.
+
+### 55. Límites
+
+- **Un agente que no cuenta en qué está no cuenta como trabajando**: cerrar o parar le corta lo que haga sin preguntar.
+- **De una sesión que se para tapada se pierde su última pantalla.** Y de una parada a la vista queda lo que se veía, sin historial y sin poder copiarlo.
+- **Entre pulsar «Parar» y que salga el agente pasan hasta unos tres segundos** sin otra señal que su propia pantalla. Decirlo en la tira encogería el terminal justo cuando se despide.
+- **Que no se pudiera seguir la conversación** (`Opening::NotResumed`), que esta vez no se ha reanudado ninguna y lo que pase con el archivo de las sesiones lo dice la barra.
+- **En X11, Ctrl+Mayús+W apretado** abre y cierra la pregunta sin parar mientras dure (punto 22).
+- **Al destapar una sesión** se ve un instante lo de antes, hasta que llega su pantalla.
+- **En Windows, una ventana tapada entera por otras cuenta como visible**: el sistema no avisa de eso, y sus sesiones siguen mandando pantallas. En Linux depende del escritorio, y en macOS sí se sabe *[leído, `gpui-pre`, `src/platform.rs:95-105`]*.
+- **En macOS, «Salir» desde el Dock corta a los agentes sin preguntar**, por lo que dice el punto 53 *[deducido]*. GPUI no da dónde ponerlo.
+- **Pedir otra vez que se cierre la ventana la cierra aunque se esté leyendo la pregunta**, pasado segundo y medio (punto 53). La pregunta no lo dice.
+
+### 56. Para los demás paquetes
+
+- **P44**: `set_current` con cada `SessionFocused`. Las preguntas, con las palabras del punto 52. Si 200 px no bastan para una fila, se dice.
+- **P46**: se manda `Create`, **se cierra el cuadro y después se llama a `go_to_session`** con ese número. Al revés, el foco vuelve a quien lo tenía antes de abrir el cuadro. El diálogo de GPUI Kit, si es él, lo devuelve en el acto con `close_dialog`; cerrado con sus botones o con Escape deja la ventana sin foco mientras se va, y después lo devuelve solo si no lo ha cogido nadie *[leído, `src/root.rs`, `close_dialog` y `defer_close_dialog`]*. Si no se puede crear, esta ventana ya lo avisa.
+- **P47**: que no exista `Shell` hasta que se haya elegido, o las sesiones se reanudarían debajo del selector.
+- **P48**: la barra es un `Panel` de tipo `Agents`, y como su crate no conoce este, el envoltorio va en `tg-app`. Al pulsar un aviso, `activate_window` y `go_to_session`, si la sesión sigue en la foto; `Show` lo manda ya esta ventana.
+- **P50**: lo del punto 58.
+
+### 57. Lo que tiene que ver o contestar el usuario
+
+Ninguna de estas cosas está en `docs/identidad-visual.md`. Mientras, vale lo decidido:
+
+| Lo que hay | La alternativa |
+|---|---|
+| El anillo rodea el contenido del panel | Rodear también sus pestañas |
+| Cada pulso se apaga del todo | Solo hasta la mitad |
+| El anillo sigue aunque la sesión deje de esperar sola | Apagarlo entonces, como la barra |
+| Un punto de 6 px en la pestaña de la que pide atención | Nada en la pestaña |
+| Lo que se dice de una sesión, en una tira debajo, o en medio si no hay pantalla | Siempre en la tira |
+| Quitar o archivar una sesión cierra su panel | Dejarlo, diciendo que ya no existe |
+| Al cerrar la ventana, Intro es «Cancelar» | Que sea «Cerrar Termigod» |
+| Con esa pregunta puesta, pulsar otra vez la cruz pasado segundo y medio cierra, y corta a todas las que trabajan | Decirlo en la pregunta, o que la cruz no conteste nunca y solo valgan sus botones |
+| La pregunta va sin velo detrás, como la paleta | Oscurecer lo demás |
+| Ctrl+Mayús+N y Ctrl+Mayús+R | Otras |
+| Una sesión nueva se abre en una pestaña | Dividiendo |
+
+**Iteraciones**: 1 en cada uno de los dos cambios, si ninguna comprobación los devuelve.
+
+### 58. Lo que se probó y lo que no
+
+- **De 241 tests a 312 en `check`.** Cinco son de extremo a extremo (`src/programs/sessions.rs`), con el núcleo y un pseudoterminal de verdad y `fake-agent` haciendo de agente, en carpetas sueltas y sin git: dos sesiones a la vez, cada una con lo suyo; una que acaba con 3, no se relanza al teclear y sí al pulsar «Reanudar»; una tapada que vuelve con lo de ahora; cerrar el panel, que no mata al agente; y una que pide permiso, enciende su anillo y se para desde la pregunta. Los demás, con un núcleo de mentira.
+- **Al azar**: dos semillas de 30 pasos cada una con cierres, idas a una sesión, divisiones, cambios de disposición y fotos con más o menos sesiones. Tras cada paso, lo último que se le ha dicho al núcleo es lo que se ve, y cada sesión está en un solo panel.
+- **82 cambios a propósito**, en una copia y de uno en uno: 76 hacían fallar algún test a la primera. De los otros seis, uno quitaba código que sobraba, y se ha quitado; los otros cinco tienen ahora su test y se han repetido. No se ha cambiado a propósito cada línea: lo que no está en la lista puede no vigilarlo nadie.
+- **La revisión encontró otros siete que no notaba nadie**, y ya los nota un test: lo que oye un lector de pantalla en una pregunta (qué es, su título y su texto) y en la pestaña de una sesión (que espera y qué agente es), el aviso de «Empezar otra», y que la paleta abierta se entere de que otra sesión se ha puesto a esperar.
+- *[medido]*: los cinco con programas, doce veces seguidas, doce bien, en unos 3,3 s cada vez, porque esperan los tres segundos que tiene un agente para salir; y todos los del crate en seis procesos a la vez, los seis bien, en 13,1 s como mucho.
+- **Clippy pasa para Linux y macOS** (`x86_64-unknown-linux-gnu` y `aarch64-apple-darwin`) con la receta de la nota 0003 (paquete P15) y lo que añade la 0011, sin bajar nada, en `tg-shell` y en `tg-app`, y repetido con el código final. No se ha ejecutado nada en ninguno de los dos.
+- **De paso**: el texto de una zona vacía ya le llega a un lector de pantalla, que lo saca del valor de la etiqueta y no de su nombre (nota 0011, «el estado de una sesión», punto 4).
+- **Lo que no se puede mirar en un test**: el color de los iconos, el peso de la letra, la sombra, y que Windows deje pasar la ventana delante.
+
+Lo que hay que mirar en una ventana, en P50:
+
+1. La tira y el texto en medio, en los dos modos, y con un panel estrecho.
+2. El anillo y su punto en los dos modos: si los dos pulsos se notan sin molestar, y si 2 px bastan.
+3. Que al arrancar con sesiones guardadas se puede escribir en la de delante sin hacer clic.
+4. Cerrar con Alt+F4, un toque y apretado; con la cruz; y desde la barra de tareas con la ventana minimizada.
+5. Apagar y reiniciar con una sesión trabajando. En macOS, también «Salir» desde el Dock.
+6. Ctrl+Mayús+N y Ctrl+Mayús+R con cada agente dentro.
+7. La zona de los agentes en una ventana de 640 px, arrastrando su borde.
+8. Un lector de pantalla en una pestaña de sesión y en una pregunta.

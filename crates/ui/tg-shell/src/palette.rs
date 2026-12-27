@@ -168,7 +168,7 @@ impl Palette {
     }
 
     fn close(&self, key: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        _ = (self.shell).update(cx, |shell, cx| shell.close_palette(key, window, cx));
+        _ = (self.shell).update(cx, |shell, cx| shell.close_overlay(key, window, cx));
     }
 
     fn row(

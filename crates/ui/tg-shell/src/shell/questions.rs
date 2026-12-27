@@ -1,0 +1,251 @@
+//! Lo que se pregunta antes de cortarle el trabajo a un agente o de perderlo de vista, y cuándo
+//! se deja cerrar la ventana.
+//!
+//! De una pregunta abierta se guarda solo de qué va ([`Motive`]). Lo que dice se saca de la foto
+//! cada vez que llega una ([`asked`]): si ya no hay de qué preguntar, se cierra sola, y no se hace
+//! nada.
+
+use std::time::Duration;
+
+use gpui::{AppContext as _, Context, Focusable as _, Window};
+use tg_core::SessionCommand;
+use tg_core::session::{Phase, SessionInfo, Sessions};
+use tg_types::{PanelSpec, SessionId};
+
+use super::Shell;
+use super::overlay::{Open, Overlay};
+use super::sessions::session_of;
+use crate::question::{Answer, Asked, Question};
+use crate::terminal::clean;
+
+/// Lo que tiene que pasar entre dos peticiones de cerrar la ventana para que la segunda valga
+/// aunque la pregunta siga ahí.
+///
+/// Es la salida si la pregunta no se puede contestar. No puede ser menos: con Alt+F4 apretado, el
+/// sistema pide cerrar otra vez entre 250 ms y un segundo después de la primera, según tenga
+/// puesto el teclado el usuario, y desde ahí sin parar.
+const AGAIN: Duration = Duration::from_millis(1500);
+
+/// De qué va una pregunta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Motive {
+    /// Cerrar el panel de una sesión.
+    Close(PanelSpec, SessionId),
+    /// Pararla.
+    Stop(SessionId),
+    /// Archivarla, que la para.
+    Archive(SessionId),
+    /// Cerrar la ventana, que las para todas.
+    Window,
+}
+
+/// Lo que se pregunta, según esta foto. `None` si no hay de qué: nada se cortaría.
+///
+/// Un agente que no cuenta en qué está no dice nunca que trabaja, y por él no se pregunta.
+fn asked(photo: Option<&Sessions>, motive: Motive) -> Option<Asked> {
+    let photo = photo?;
+    let one = |session| {
+        let info = photo.get(session).filter(|info| info.is_working)?;
+        Some(format!("«{}» está trabajando", clean(&info.name)))
+    };
+    let asked = |title: String, text: String, first, answers| Asked {
+        title: title.into(),
+        text: text.into(),
+        answers,
+        first,
+    };
+    let cancel = ("Cancelar", Answer::Cancel);
+    Some(match motive {
+        Motive::Close(panel, session) => asked(
+            one(session)?,
+            "Si cierras el panel, la sesión sigue en marcha. La encuentras en la barra de \
+             sesiones."
+                .to_owned(),
+            2,
+            vec![
+                cancel,
+                ("Pararla y cerrar", Answer::StopAndClose(panel, session)),
+                ("Cerrar el panel", Answer::Close(panel)),
+            ],
+        ),
+        Motive::Stop(session) => asked(
+            one(session)?,
+            "Si la paras, se corta lo que esté haciendo. Se puede reanudar después.".to_owned(),
+            0,
+            vec![cancel, ("Parar", Answer::Stop(session))],
+        ),
+        Motive::Archive(session) => asked(
+            one(session)?,
+            "Si la archivas, se para y se corta lo que esté haciendo. Su carpeta se queda."
+                .to_owned(),
+            0,
+            vec![cancel, ("Archivar", Answer::Archive(session))],
+        ),
+        Motive::Window => {
+            let count =
+                |is: fn(&SessionInfo) -> bool| photo.list.iter().filter(|info| is(info)).count();
+            let working = count(|info| info.is_working);
+            // Todavía no tiene carpeta, y al cerrar se olvida: de esa no queda nada que reanudar.
+            let creating = count(|info| info.phase == Phase::Creating);
+            let (title, text) = window_words(working, creating)?;
+            let answers = vec![cancel, ("Cerrar Termigod", Answer::CloseWindow)];
+            asked(title, text, 0, answers)
+        }
+    })
+}
+
+/// Lo que se dice al cerrar la ventana con esas trabajando y esas a medio crear.
+fn window_words(working: usize, creating: usize) -> Option<(String, String)> {
+    const CLOSING: &str = "Si cierras Termigod,";
+    Some(match (working, creating) {
+        (0, 0) => return None,
+        (0, 1) => (
+            "Se está preparando una sesión".to_owned(),
+            format!("{CLOSING} no se crea."),
+        ),
+        (0, many) => (
+            format!("Se están preparando {many} sesiones"),
+            format!("{CLOSING} no se crean."),
+        ),
+        (working, creating) => {
+            let (title, cut) = match working {
+                1 => (
+                    "Hay una sesión trabajando".to_owned(),
+                    "se corta lo que esté haciendo. Se puede reanudar después.",
+                ),
+                many => (
+                    format!("Hay {many} sesiones trabajando"),
+                    "se corta lo que estén haciendo. Se pueden reanudar después.",
+                ),
+            };
+            let rest = match creating {
+                0 => String::new(),
+                1 => " Otra se está preparando, y no se crea.".to_owned(),
+                many => format!(" Otras {many} se están preparando, y no se crean."),
+            };
+            (title, format!("{CLOSING} {cut}{rest}"))
+        }
+    })
+}
+
+impl Shell {
+    /// Pregunta, si hay de qué. Dice si lo ha hecho: si no, se puede seguir. Si había otra cosa
+    /// encima, la quita.
+    pub(super) fn ask(
+        &mut self,
+        motive: Motive,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(asked) = asked(self.sessions.photo(), motive) else {
+            return false;
+        };
+        self.close_overlay(None, window, cx);
+        // Sin ningún panel no hay dónde preguntar, ni quien se quede con el foco después.
+        let Some(from) = self.here(window, cx) else {
+            return false;
+        };
+        cx.stop_active_drag(window);
+        let back = window.focused(cx);
+        let shell = cx.weak_entity();
+        let view = cx.new(|cx| Question::new(shell, asked, cx));
+        view.focus_handle(cx).focus(window, cx);
+        self.overlay = Some(Open {
+            view: Overlay::Question(view, motive),
+            from,
+            back,
+        });
+        cx.notify();
+        true
+    }
+
+    /// Pone al día la pregunta que haya abierta. Si ya no hay de qué preguntar, se quita sin
+    /// hacer nada.
+    pub(super) fn follow_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Open {
+            view: Overlay::Question(view, motive),
+            ..
+        }) = &self.overlay
+        else {
+            return;
+        };
+        let is_there = |panel| {
+            let spec = self.layouts.current();
+            spec.is_some_and(|spec| spec.panels().any(|one| *one == panel))
+        };
+        let asked = match *motive {
+            Motive::Close(panel, _) if !is_there(panel) => None,
+            motive => asked(self.sessions.photo(), motive),
+        };
+        match asked {
+            Some(asked) => view.clone().update(cx, |view, cx| view.set(asked, cx)),
+            None => self.close_overlay(None, window, cx),
+        }
+    }
+
+    /// Hace lo que se ha contestado. `key` es la tecla con la que se ha hecho, si puede seguir
+    /// apretada.
+    pub(crate) fn answer(
+        &mut self,
+        answer: Answer,
+        key: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_overlay(key, window, cx);
+        match answer {
+            Answer::Cancel => {}
+            Answer::Close(panel) => self.close(panel, window, cx),
+            Answer::StopAndClose(panel, session) => {
+                self.order(SessionCommand::Stop { session });
+                self.close(panel, window, cx);
+            }
+            Answer::Stop(session) => self.order(SessionCommand::Stop { session }),
+            Answer::Archive(session) => self.order(SessionCommand::Archive { session }),
+            // No vuelve a preguntar.
+            Answer::CloseWindow => window.remove_window(),
+        }
+    }
+
+    /// Cierra un panel como lo pide el usuario, con su cruz o con el atajo: si es de una sesión
+    /// que trabaja, pregunta antes.
+    pub(crate) fn request_close(
+        &mut self,
+        panel: PanelSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let motive = session_of(panel).map(|session| Motive::Close(panel, session));
+        if !motive.is_some_and(|motive| self.ask(motive, window, cx)) {
+            self.close(panel, window, cx);
+        }
+    }
+
+    /// Si se cierra la ventana, que lo ha pedido el usuario o el sistema. Con algo trabajando
+    /// pregunta, una vez para todas.
+    ///
+    /// Pedirlo otra vez cierra, pasado [`AGAIN`] desde la última: si la pregunta no se pudiera
+    /// contestar, la app no se podría cerrar. Una tecla apretada no llega a cumplirlo nunca.
+    ///
+    /// Al apagar Windows no se pasa por aquí: GPUI no pregunta (nota 0013, punto 53).
+    pub(super) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let last = self.close_asked.replace(now);
+        let is_asking = (self.overlay.as_ref())
+            .is_some_and(|open| matches!(open.view, Overlay::Question(_, Motive::Window)));
+        if is_asking {
+            return last.is_some_and(|last| now.duration_since(last) >= AGAIN);
+        }
+        if !self.ask(Motive::Window, window, cx) {
+            return true;
+        }
+        // Minimizada, o detrás de otra, no se vería la pregunta.
+        if !window.is_window_active() || !window.is_visible() {
+            window.activate_window();
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1197,6 +1197,30 @@ fn un_panel_al_minimo_crece_en_proporcion(cx: &mut TestAppContext) {
     }
 }
 
+/// En una ventana en la que no caben, el dock mide lo que puede y no lo que se le dice. Elegir
+/// una pestaña no vuelve a poner la disposición sin parar, ni la cambia.
+#[gpui::test]
+fn en_una_ventana_diminuta_no_se_repite(cx: &mut TestAppContext) {
+    let layout = |active| {
+        spec(row([
+            (18, LayoutNode::tabs(0, [AGENTS])),
+            (52, LayoutNode::tabs(active, [TERMINAL, terminal(10)])),
+            (30, LayoutNode::tabs(0, [EDITOR])),
+        ]))
+    };
+    let mut bench = Bench::with(cx, Surface::TerminalFirst, layout(0));
+    bench.cx.simulate_resize(size(px(240.), px(160.)));
+    bench.frames(30);
+    for (action, active) in [("tab.next", 1), ("tab.previous", 0)] {
+        bench.cx.simulate_keystrokes(&crate::testing::keys(action));
+        bench.cx.run_until_parked();
+        assert_eq!(bench.docked(), layout(active));
+        assert_eq!(bench.saved(), [(Surface::TerminalFirst, layout(active))]);
+        bench.frames(30);
+        assert_eq!(bench.frames(30), 0);
+    }
+}
+
 /// Lo mismo sin que nadie arrastre nada: la ventana pasa por una medida en la que a un
 /// panel le tocan 100 px justos.
 #[gpui::test]

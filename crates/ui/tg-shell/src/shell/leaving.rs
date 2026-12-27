@@ -1,12 +1,14 @@
 //! Lo que ya no está y todavía se ve irse: el terminal de un panel que se ha cerrado, un
-//! aviso y la paleta.
+//! aviso, la paleta y una pregunta.
 //!
 //! Se pinta encima de lo que ha ocupado su sitio, que está ya como va a quedar: nada cambia
 //! de tamaño por esto. No recibe el ratón ni las teclas, y el programa de ese terminal se ha
 //! mandado cerrar antes de empezar: lo que se ve es su última pantalla.
 
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Bounds, Context, Entity, InteractiveElement as _, IntoElement as _,
+    AnyElement, AnyView, Bounds, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Pixels, SharedString, Styled as _, Window, div,
 };
 use tg_terminal_view::TerminalView;
@@ -14,7 +16,6 @@ use tg_ui::{motion, sizes};
 
 use super::Shell;
 use crate::movement::{Passage, Untouchable};
-use crate::palette::Palette;
 
 /// Algo que se va.
 pub(super) struct Leaving {
@@ -30,7 +31,12 @@ pub(super) enum Gone {
     Terminal(Entity<TerminalView>, Bounds<Pixels>),
     /// Un aviso, y cuántos tenía debajo.
     Notice(SharedString, usize),
-    Palette(Entity<Palette>),
+    /// Lo que estaba abierto encima de todo, cuánto tardó en entrar y hacia dónde se va.
+    Overlay {
+        view: AnyView,
+        entered: Duration,
+        toward: Pixels,
+    },
 }
 
 impl Shell {
@@ -38,7 +44,8 @@ impl Shell {
     pub(super) fn leave(&mut self, what: Gone, cx: &mut Context<Self>) {
         let entered = match what {
             Gone::Terminal(..) => motion::DURATION_SLOW,
-            Gone::Notice(..) | Gone::Palette(_) => motion::DURATION_NORMAL,
+            Gone::Notice(..) => motion::DURATION_NORMAL,
+            Gone::Overlay { entered, .. } => entered,
         };
         let passage = Passage::start(motion::exit_duration(entered), cx);
         self.leaving.push(Leaving {
@@ -94,7 +101,7 @@ impl Shell {
         terminals.collect()
     }
 
-    /// Los avisos y la paleta que se van, para pintarlos encima de la ventana entera.
+    /// Los avisos y lo que estaba abierto y se va, para pintarlos encima de la ventana entera.
     pub(super) fn leaving_others(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let others = self.leaving.iter().filter_map(|leaving| {
             let gone = leaving.gone;
@@ -112,10 +119,10 @@ impl Shell {
                         .bottom(place - motion::DISTANCE_MEDIUM * gone)
                         .opacity(1. - gone)
                 }
-                Gone::Palette(view) => div()
+                Gone::Overlay { view, toward, .. } => div()
                     .absolute()
                     .left_0()
-                    .top(-motion::DISTANCE_SHORT * gone)
+                    .top(*toward * gone)
                     .size_full()
                     .opacity(1. - gone)
                     .child(view.clone()),

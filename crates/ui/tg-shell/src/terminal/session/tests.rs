@@ -117,6 +117,16 @@ impl Bench<'_> {
         self.click_at(at, 1);
     }
 
+    /// Lleva el ratón ahí y dice si, al rato, sale un texto encima.
+    fn has_tooltip(&mut self, at: Point<Pixels>) -> bool {
+        let quads = |bench: &mut Self| bench.cx.update(|window, _| window.painted_quads().len());
+        self.cx.simulate_mouse_move(at, None, Modifiers::none());
+        self.frames(20);
+        let before = quads(self);
+        self.wait(motion::DELAY_TOOLTIP);
+        quads(self) > before
+    }
+
     /// Las órdenes que no son decir qué se ve ni lo que mide.
     pub(crate) fn asked(&mut self) -> Vec<SessionCommand> {
         let mut orders = self.orders();
@@ -412,6 +422,27 @@ fn el_tabulador_no_se_lleva_el_foco(cx: &mut TestAppContext) {
         bench.press(key);
         assert_eq!(bench.focused(), Some(other));
     }
+
+    // Tampoco se llega desde fuera a los botones de una acabada.
+    bench.sessions([ended(0)]);
+    bench.update(|shell, window, cx| shell.go_to_session(ID, window, cx));
+    assert!(bench.bounds("wish-archive".to_owned()).is_some());
+    assert!(!bench.tab_goes_in());
+}
+
+/// Sin agente, la vista deja de quedarse con las teclas aunque nadie le haya dicho a ella que ha
+/// acabado: de una que se para puede no llegar nada más.
+#[gpui::test]
+fn sin_agente_no_se_queda_con_las_teclas(cx: &mut TestAppContext) {
+    let mut bench = running(cx);
+    assert!(bench.takes("enter", false));
+    bench.sessions([closed(ended(0))]);
+    assert_eq!(bench.screen_title(PANEL).as_deref(), Some("ahora"));
+    assert!(!bench.takes("enter", false));
+    // Tampoco si vuelve a llegar su pantalla, como al suscribirse otra vez.
+    bench.sessions([ended(0)]);
+    bench.opened(7, "ahora");
+    assert!(!bench.takes("enter", false));
 }
 
 /// Al volver a lanzarla cambia de terminal, y el panel sigue siendo el mismo, con el foco. La
@@ -478,7 +509,15 @@ fn la_que_se_para_tapada_no_ensena_algo_viejo(cx: &mut TestAppContext) {
     assert_eq!(bench.says(PANEL).as_deref(), Some("terminada"));
     assert_eq!(bench.focused(), Some(PANEL));
 
-    // También si se destapa y se para antes de que llegue su pantalla.
+    // También si al taparla había una pantalla por leer: es de entonces.
+    bench.sessions([agent(7, SessionState::Working)]);
+    bench.press(&keys("tab.next"));
+    bench.opened(7, "por leer");
+    bench.sessions([closed(ended(0))]);
+    bench.press(&keys("tab.previous"));
+    assert_eq!(bench.screen_title(PANEL), None);
+
+    // Y si se destapa y se para antes de que llegue su pantalla.
     bench.sessions([agent(7, SessionState::Working)]);
     bench.opened(7, "y otra");
     bench.press(&keys("tab.next"));
@@ -538,6 +577,18 @@ fn lo_que_escribe_el_agente_no_sale_de_su_terminal(cx: &mut TestAppContext) {
     assert_eq!(bench.opens()[0].cwd, folder);
 }
 
+/// Al pasar el ratón por la pestaña de una sesión sale el nombre de su agente, que en marcha no
+/// está en ningún otro sitio del panel. En la de un terminal no sale nada.
+#[gpui::test]
+fn la_pestana_dice_que_agente_es(cx: &mut TestAppContext) {
+    let mut bench = running(cx);
+    for (tab, has_tooltip) in [("tab-1", false), ("tab-5", true)] {
+        let tab = bench.bounds(tab.to_owned()).unwrap();
+        let title = gpui::point(tab.left() + gpui::px(40.), tab.center().y);
+        assert_eq!(bench.has_tooltip(title), has_tooltip, "{tab:?}");
+    }
+}
+
 /// Cada botón manda lo suyo, y un segundo clic seguido no cuenta: cae en lo que haya salido en
 /// su sitio.
 #[gpui::test]
@@ -574,14 +625,25 @@ fn cada_boton_pide_lo_suyo(cx: &mut TestAppContext) {
     assert_eq!(bench.bounds("session-hint".to_owned()), None);
 }
 
-/// Lo que se pierde al empezar otra se dice antes, también en voz alta.
-#[test]
-fn empezar_otra_avisa_de_lo_que_se_pierde() {
+/// Lo que se pierde al empezar otra se dice antes: sale al pasar el ratón por su botón, y en los
+/// demás no sale nada. El botón del kit da ese mismo texto como descripción a un lector de pantalla
+/// (`gpui-component`, `src/button/button.rs`).
+#[gpui::test]
+fn empezar_otra_avisa_de_lo_que_se_pierde(cx: &mut TestAppContext) {
     use Wish::{Archive, ClosePanel, Resume, StartOver, Stop};
     let warning = StartOver.warning().unwrap();
     assert!(warning.contains("ya no se podrá reanudar"));
     for wish in [Resume, Archive, Stop, ClosePanel] {
         assert_eq!(wish.warning(), None);
+    }
+
+    let mut bench = running(cx);
+    bench.sessions([ended(3)]);
+    bench.wait(LONG);
+    for wish in [Resume, Archive, StartOver] {
+        let at = bench.at(wish.name());
+        let has_warning = wish.warning().is_some();
+        assert_eq!(bench.has_tooltip(at), has_warning, "{wish:?}");
     }
 }
 

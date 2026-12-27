@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
@@ -29,13 +30,15 @@ use crate::tree::{self, Place, Side};
 use crate::{convert, keys, notice};
 
 mod leaving;
+mod overlay;
 mod palette;
+mod questions;
 mod sessions;
 #[cfg(test)]
 mod tests;
 
 use leaving::{Gone, Leaving};
-use palette::Open;
+use overlay::Open;
 use sessions::Followed;
 pub use sessions::SessionFocused;
 
@@ -61,8 +64,8 @@ pub struct Shell {
     entering: Entering,
     /// Lo que se acaba de quitar, mientras se va.
     leaving: Vec<Leaving>,
-    /// La paleta de acciones, si está abierta.
-    palette: Option<Open>,
+    /// La paleta de acciones o una pregunta, si hay algo abierto.
+    overlay: Option<Open>,
     /// Lo que medía el dock en el último fotograma.
     measured: Size<Pixels>,
     /// En cuántos fotogramas más hay que mirar si el dock ha cambiado el reparto.
@@ -75,8 +78,10 @@ pub struct Shell {
     key_problems: Vec<String>,
     /// La acción que ha pedido la tecla que se está repartiendo, si no se repite.
     asked: Option<&'static Entry>,
-    /// La tecla que ha abierto o cerrado la paleta, mientras puede seguir apretada.
+    /// La tecla que ha abierto o cerrado lo de encima, mientras puede seguir apretada.
     held_key: Option<String>,
+    /// La última vez que se ha pedido cerrar la ventana.
+    close_asked: Option<Instant>,
     sessions: Followed,
     /// Cómo se llama el shell que se abre si los ajustes no dicen otro.
     first_shell: Option<SharedString>,
@@ -166,6 +171,12 @@ impl Shell {
         let visible = cx.observe_window_visibility(window, |shell, _, window, cx| {
             shell.follow(window, cx);
         });
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            // Sin esta vista no hay nada por lo que preguntar.
+            let may = this.update(cx, |shell, cx| shell.may_close(window, cx));
+            may.unwrap_or(true)
+        });
         let mut shell = Self {
             area,
             layouts: Layouts::new(surface),
@@ -173,7 +184,7 @@ impl Shell {
             dragged,
             entering,
             leaving: Vec::new(),
-            palette: None,
+            overlay: None,
             measured: Size::default(),
             settling: 0,
             notices: Vec::new(),
@@ -182,6 +193,7 @@ impl Shell {
             key_problems: Vec::new(),
             asked: None,
             held_key: None,
+            close_asked: None,
             sessions: Followed::default(),
             first_shell: None,
             asked_shells: false,
@@ -241,8 +253,8 @@ impl Shell {
     }
 
     /// Cierra un panel: se quita de las tres disposiciones y se suelta su vista. Si es un
-    /// terminal, se cierra, con lo que tenga en marcha y sin preguntar. Si es de una sesión,
-    /// ella sigue como esté.
+    /// terminal, se cierra, con lo que tenga en marcha. Si es de una sesión, ella sigue como
+    /// esté. En los dos casos, sin preguntar.
     ///
     /// Si era el único de una, esa pasa a tener uno nuevo, del tipo que su superficie
     /// pone delante. El foco se queda donde estaba, o pasa a otro cercano si lo tenía el que
@@ -327,7 +339,8 @@ impl Shell {
     /// deja pasar y se hace al acabar el reparto. Sin tecla, como desde un menú, no hay
     /// evento, y se hace igual.
     ///
-    /// Con la paleta abierta, su atajo la cierra y se hace lo mismo que sin ella.
+    /// Con la paleta abierta, su atajo la cierra y se hace lo mismo que sin ella. Con una
+    /// pregunta, igual: se queda sin contestar.
     fn act(&mut self, entry: &'static Entry, window: &mut Window, cx: &mut Context<Self>) {
         if self.asked.is_some() || entry.by_view {
             // Es de otro atajo con la misma tecla, uno que pierde: GPUI los prueba todos
@@ -335,7 +348,7 @@ impl Shell {
             // no hay ninguna.
             cx.propagate();
         } else if entry.repeats {
-            self.close_palette(None, window, cx);
+            self.close_overlay(None, window, cx);
             (entry.run)(self, window, cx);
         } else {
             self.asked = Some(entry);
@@ -343,7 +356,7 @@ impl Shell {
             cx.defer_in(window, |shell, window, cx| {
                 if let Some(entry) = shell.asked.take() {
                     if entry.name != PALETTE {
-                        shell.close_palette(None, window, cx);
+                        shell.close_overlay(None, window, cx);
                     }
                     (entry.run)(shell, window, cx);
                 }
@@ -442,7 +455,7 @@ impl Shell {
 
     pub(crate) fn close_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(panel) = self.focused(window, cx) {
-            self.close(panel, window, cx);
+            self.request_close(panel, window, cx);
         }
     }
 
@@ -529,6 +542,7 @@ impl Shell {
         terminal.update(cx, |terminal, cx| {
             terminal.start_in(settings, shell, None, cx);
             terminal.follow(self.sessions.photo(), window, cx);
+            terminal.set_ring(self.ring_of(panel), cx);
         });
         cx.subscribe_in(
             terminal,
@@ -548,7 +562,7 @@ impl Shell {
         .detach();
         // En uno que ha acabado ya no se puede pegar.
         cx.observe(terminal, |shell, _, cx| {
-            if shell.palette.is_some() {
+            if shell.overlay.is_some() {
                 cx.notify();
             }
         })
@@ -677,7 +691,7 @@ impl Shell {
             }
             Event::Sessions(photo) => self.on_sessions(photo, window, cx),
             // Al pararse el núcleo se cierra la ventana.
-            Event::Stopped => self.forget_sessions(),
+            Event::Stopped => self.forget_sessions(window, cx),
             // `LoadSurface` la manda otro.
             Event::SurfaceLoaded { .. }
             // Son respuestas a lo que pide la barra de sesiones, y a elegir la pantalla
@@ -850,11 +864,11 @@ impl Shell {
         }
     }
 
-    /// El panel a la vista que tiene el foco, él o algo de dentro. Con la paleta abierta, el
+    /// El panel a la vista que tiene el foco, él o algo de dentro. Con algo abierto encima, el
     /// que lo tenía.
     fn focused(&self, window: &Window, cx: &App) -> Option<PanelSpec> {
         let mut shown = tree::shown(self.layouts.current()?);
-        if let Some(open) = &self.palette {
+        if let Some(open) = &self.overlay {
             return shown.find(|panel| *panel == open.from);
         }
         shown.find(|panel| {
@@ -863,13 +877,13 @@ impl Shell {
     }
 
     /// Le da el foco a `panel`, que está a la vista, si es que hay alguno. Si ya lo tiene,
-    /// puede tenerlo en algo de dentro, y ahí se queda. Con la paleta abierta, lo tendrá
+    /// puede tenerlo en algo de dentro, y ahí se queda. Con algo abierto encima, lo tendrá
     /// cuando se cierre.
     fn focus(&mut self, panel: Option<PanelSpec>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = panel.filter(|_| panel != self.focused(window, cx)) else {
             return;
         };
-        if let Some(open) = &mut self.palette {
+        if let Some(open) = &mut self.overlay {
             open.now_from(panel);
             cx.notify();
         } else if let Some(handle) = self.panels.get(panel) {
@@ -972,9 +986,9 @@ impl Render for Shell {
         });
         // Lo que ocupa la ventana entera se guarda pintado: con un terminal escribiendo debajo,
         // la paleta no se vuelve a pintar.
-        let palette = self.palette.as_ref().map(|open| {
+        let overlay = self.overlay.as_ref().map(|open| {
             let whole = StyleRefinement::default().absolute().top_0().left_0();
-            open.view.clone().cached(whole.size_full())
+            open.view.view().cached(whole.size_full())
         });
         root.key_context(keys::CONTEXT)
             .capture_key_down(cx.listener(Self::on_key_down))
@@ -1000,6 +1014,6 @@ impl Render for Shell {
             )
             .children(notices.map(|(index, notice)| self.strip(index, notice, window, cx)))
             .children(self.leaving_others(cx))
-            .children(palette)
+            .children(overlay)
     }
 }

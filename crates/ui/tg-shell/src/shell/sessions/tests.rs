@@ -6,12 +6,15 @@ use std::rc::Rc;
 
 use gpui::{Subscription, TestAppContext, WindowVisibility, point, px, size};
 use tg_core::session::{Phase, SessionError, Stopped};
-use tg_core::{Event, SessionCommand};
+use tg_core::{Event, SessionCommand, TermUpdate};
 use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, SessionState, Surface};
+
+use tg_vt::TermEvent;
 
 use super::*;
 use crate::terminal::tests::{Bench, ONE};
 use crate::testing::{Random, agent, column, info, keys, row, session, spec, tabs, terminal};
+use crate::tree::Place;
 
 const AGENTS: PanelSpec = PanelSpec::new(PanelId::new(50), PanelKind::Agents);
 const EDITOR: PanelSpec = PanelSpec::new(PanelId::new(51), PanelKind::Editor);
@@ -630,6 +633,8 @@ fn el_ancho_minimo_de_los_agentes(cx: &mut TestAppContext) {
     bench.cx.simulate_resize(size(px(800.), px(600.)));
     bench.cx.run_until_parked();
     for _ in 0..2 {
+        // Como si la ventana llevara rato con ese tamaño: ya no se mira en cada fotograma.
+        bench.update(|shell, _, _| shell.settling = 0);
         let border = left(&mut bench, "tab-1");
         drag(&mut bench, border, 140.);
         let at = left(&mut bench, "tab-1");
@@ -659,4 +664,354 @@ fn la_de_fabrica_conserva_las_sesiones(cx: &mut TestAppContext) {
         assert!(panels.contains(&panel), "{panels:?}");
     }
     assert_eq!(bench.shows().last(), Some(&show([8], true)));
+}
+
+// El anillo.
+
+fn waiting(raw: u64, since: u64) -> SessionInfo {
+    let mut info = agent(raw, SessionState::NeedsAnswer { reason: None });
+    let second = std::time::Duration::from_secs(since);
+    info.since = Some(std::time::SystemTime::UNIX_EPOCH + second);
+    info
+}
+
+impl Bench<'_> {
+    /// Las que llevan anillo, por la pestaña, que es donde se ve aunque estén tapadas.
+    fn ringing(&mut self) -> Vec<u64> {
+        self.cx.run_until_parked();
+        let panels = self.panels().into_iter();
+        let sessions = panels.filter_map(|panel| Some((panel.id.get(), session_of(panel)?)));
+        let sessions: Vec<_> = sessions.collect();
+        let ringing = sessions.into_iter().filter(|(panel, _)| {
+            let dot = self.bounds(format!("attention-{panel}"));
+            dot.is_some_and(|dot| dot.size.width == tg_ui::sizes::ATTENTION_DOT)
+        });
+        ringing.map(|(_, session)| session.get()).collect()
+    }
+
+    fn renders(&mut self, panel: PanelSpec) -> u64 {
+        let panel = self.panel(panel);
+        (self.cx).read(|cx| panel.read(cx).last_seen().unwrap().0.read(cx).renders())
+    }
+}
+
+/// Se enciende cuando pide respuesta y no se está con ella, y se apaga al ir, con el ratón, el
+/// teclado o desde la barra. Que siga sola no lo apaga; que acabe, sí. Otra espera es otro.
+#[gpui::test]
+fn cuando_hay_anillo(cx: &mut TestAppContext) {
+    let mut bench = front(cx, two());
+    let idle = |raw| agent(raw, SessionState::Idle);
+    bench.sessions([idle(7), idle(8)]);
+    bench.opened(7, "siete");
+    bench.opened(8, "ocho");
+    bench.focus_on(session(5, 7));
+    assert_eq!(bench.ringing(), [0; 0]);
+
+    // La que se tiene delante no lo necesita. Con la ventana detrás, sí, hasta que se vuelve.
+    bench.sessions([waiting(7, 1), waiting(8, 1)]);
+    assert_eq!(bench.ringing(), [8]);
+    bench.cx.deactivate_window();
+    bench.sessions([waiting(7, 2), waiting(8, 1)]);
+    assert_eq!(bench.ringing(), [7, 8]);
+    bench.cx.update(|window, _| window.activate_window());
+    assert_eq!(bench.ringing(), [8]);
+
+    // Ni otra foto, ni lo que escriba, ni que siga sola.
+    let update = TermUpdate {
+        events: vec![TermEvent::Bell],
+        ..TermUpdate::default()
+    };
+    bench.tell(tg_types::TerminalId::new(8), update);
+    bench.sessions([idle(7), agent(8, SessionState::Working)]);
+    assert_eq!(bench.ringing(), [8]);
+    bench.click_on("tab-6");
+    assert_eq!(bench.ringing(), [0; 0]);
+    bench.focus_on(SEVEN);
+    assert_eq!(bench.ringing(), [0; 0]);
+
+    // La misma espera no vuelve a sonar después de haber ido; otra, sí.
+    bench.sessions([idle(7), waiting(8, 5)]);
+    assert_eq!(bench.ringing(), [8]);
+    bench.go_to(8);
+    bench.focus_on(SEVEN);
+    bench.sessions([idle(7), waiting(8, 5)]);
+    assert_eq!(bench.ringing(), [0; 0]);
+    bench.sessions([idle(7), waiting(8, 9)]);
+    assert_eq!(bench.ringing(), [8]);
+    // Acaba, se para o se quita.
+    let ended = agent(8, SessionState::Ended { exit_code: None });
+    bench.sessions([idle(7), ended]);
+    assert_eq!(bench.ringing(), [0; 0]);
+
+    // Uno que no estaba en esta disposición, o que se abre después, también lo lleva.
+    bench.press(&keys("layout.editor_first"));
+    bench.sessions([waiting(7, 20), waiting(8, 20)]);
+    bench.press(&keys("layout.terminal_first"));
+    bench.focus_on(AGENTS);
+    assert_eq!(bench.ringing(), [8]);
+    let mut list = vec![waiting(7, 20), waiting(8, 20), waiting(9, 20)];
+    bench.sessions(list.clone());
+    bench.update(|shell, window, cx| {
+        shell.put(session(60, 9), session(6, 8), Place::Right, window, cx);
+    });
+    assert_eq!(bench.ringing(), [8, 9]);
+    list.pop();
+    bench.sessions(list);
+    assert_eq!(bench.ringing(), [8]);
+}
+
+/// El panel de la sesión 7, que es el primero a la vista.
+const SEVEN: PanelSpec = session(5, 7);
+
+/// Dos pulsos en 1,2 s, y se queda fijo. No mueve el terminal, ni lo repinta, ni le quita sitio.
+/// Al ir a la sesión se quita.
+#[gpui::test]
+fn los_dos_pulsos_del_anillo(cx: &mut TestAppContext) {
+    let mut bench = front(cx, two());
+    let idle = |raw| agent(raw, SessionState::Idle);
+    bench.sessions([idle(7), idle(8)]);
+    bench.opened(7, "siete");
+    bench.opened(8, "ocho");
+    bench.focus_on(session(5, 7));
+    bench.frames(400);
+    let theme = bench.cx.read(tg_ui::Theme::of);
+    let line = gpui::Hsla::from(theme.accent.line);
+    let ring = |bench: &mut Bench| -> Option<f32> {
+        let bounds = bench.bounds("ring".to_owned())?;
+        let quads = bench.painted(bounds).into_iter();
+        let mut lines = quads.filter_map(|quad| {
+            let color = quad.border_color;
+            let is_ours = (color.h, color.s, color.l) == (line.h, line.s, line.l);
+            is_ours.then_some(color.a)
+        });
+        lines.next()
+    };
+    let (place, before) = {
+        let panel = bench.panel(session(6, 8));
+        let place = bench.cx.read(|cx| panel.read(cx).last_seen().unwrap().1);
+        (place, bench.renders(session(6, 8)))
+    };
+    assert_eq!(ring(&mut bench), None);
+
+    bench.sent();
+    bench.sessions([idle(7), waiting(8, 1)]);
+    let curve = motion::EASING_ATTENTION.curve();
+    let mut asked = 0;
+    let mut lowest = [1_f32; 2];
+    for frame in 0..100 {
+        let time = 16. * frame as f32 / 1200.;
+        let expected = if time < 1. {
+            let pulse = (time * 2.).fract();
+            1. - curve(1. - (2. * pulse - 1.).abs())
+        } else {
+            1.
+        };
+        let now = ring(&mut bench).unwrap_or(0.);
+        assert!((now - expected).abs() < 0.01, "{frame}: {now} {expected}");
+        if time < 1. {
+            let pulse = &mut lowest[usize::from(time >= 0.5)];
+            *pulse = pulse.min(now);
+        }
+        asked += bench.frames(1);
+    }
+    // Setenta y cinco fotogramas de 16 ms son 1.200 ms, y después no pide más.
+    assert_eq!(asked, 75);
+    assert!(lowest.into_iter().all(|low| low < 0.05), "{lowest:?}");
+    assert_eq!(bench.renders(session(6, 8)), before);
+    assert_eq!(bench.sent(), []);
+
+    // Rodea el panel entero, y su línea cae en el margen del terminal.
+    let bounds = bench.bounds("ring".to_owned()).unwrap();
+    assert_eq!(bounds, place);
+    let scale = bench.cx.update(|window, _| window.scale_factor());
+    // GPUI pinta cada lado por separado.
+    let sides = bench.painted(bounds).into_iter();
+    let sides = sides.filter(|quad| quad.border_color == line).map(|quad| {
+        let size = quad.content_mask.bounds.size;
+        size.width.min(size.height)
+    });
+    let thick = tg_ui::sizes::INDICATOR.scale(scale);
+    assert_eq!(sides.collect::<Vec<_>>(), [thick; 4]);
+    assert!(tg_ui::sizes::INDICATOR < tg_ui::sizes::TERMINAL_PADDING_Y);
+
+    // Pulsar encima es pulsar en el terminal.
+    // Por la izquierda está el borde que se arrastra.
+    let edge = bounds.bottom_right() - point(px(1.), px(1.));
+    bench.click_at(edge, 1);
+    bench.assert_view_focused(session(6, 8));
+    assert_eq!(ring(&mut bench), None);
+    assert_eq!(bench.ringing(), [0; 0]);
+}
+
+/// Con el movimiento reducido no late: aparece fijo.
+#[gpui::test]
+fn el_anillo_con_el_movimiento_reducido(cx: &mut TestAppContext) {
+    let mut bench = front(cx, two());
+    bench.cx.update(|_, cx| cx.set_reduce_motion(true));
+    bench.sessions([agent(7, SessionState::Idle), agent(8, SessionState::Idle)]);
+    bench.frames(400);
+    bench.focus_on(session(5, 7));
+    bench.sessions([agent(7, SessionState::Idle), waiting(8, 1)]);
+    assert!(bench.bounds("ring".to_owned()).is_some());
+    assert_eq!(bench.frames(20), 0);
+}
+
+// Las acciones.
+
+/// Va a la siguiente que espera, y otra vez, a la de después. Detrás, las que siguen con su
+/// anillo aunque ya no esperen. Con la paleta abierta, igual.
+#[gpui::test]
+fn ir_a_la_siguiente_que_espera(cx: &mut TestAppContext) {
+    let mut bench = front(cx, two());
+    let next = keys("session.next_waiting");
+    let offers = |bench: &mut Bench| {
+        bench.open_palette();
+        let has = bench.names().contains(&"session.next_waiting");
+        bench.press("escape");
+        bench.release("escape");
+        has
+    };
+    bench.sessions(working([7, 8, 9]));
+    bench.focus_on(AGENTS);
+    bench.press(&next);
+    assert_eq!(bench.focused(), Some(AGENTS));
+    assert!(!offers(&mut bench));
+
+    // El orden es en el que se pusieron a esperar, y no el de la lista.
+    let mut list = vec![waiting(7, 9), waiting(8, 5), waiting(9, 1)];
+    let mut photo = crate::testing::photo(list.clone());
+    photo.waiting.reverse();
+    bench.event(Event::Sessions(photo.into()));
+    assert!(offers(&mut bench));
+    let mut visited = Vec::new();
+    for _ in 0..4 {
+        bench.press(&next);
+        bench.release("r");
+        let session = bench.focused().and_then(session_of);
+        visited.push(session.unwrap().get());
+    }
+    assert_eq!(visited, [9, 8, 7, 9]);
+
+    // La 8 ha seguido sola sin que nadie fuera: se pasa también por ella.
+    bench.focus_on(AGENTS);
+    list[1] = waiting(8, 30);
+    bench.sessions(list.clone());
+    list[1] = agent(8, SessionState::Working);
+    bench.sessions(list);
+    bench.go_to(9);
+    bench.open_palette();
+    bench.press(&next);
+    assert_eq!(bench.focused().and_then(session_of), Some(id(8)));
+    // De una sin panel no se ve ningún anillo: cuando deja de esperar, no hay nada que ver.
+    let mut list = vec![agent(8, SessionState::Working), waiting(70, 40)];
+    bench.sessions(list.clone());
+    assert!(offers(&mut bench));
+    list[1] = agent(70, SessionState::Working);
+    bench.sessions(list);
+    assert!(!offers(&mut bench));
+    // Vista, ya no.
+    bench.sessions([agent(8, SessionState::Working)]);
+    assert!(!offers(&mut bench));
+
+    // Con la paleta ya abierta sale en cuanto una espera, y se va cuando deja de hacerlo. No tiene
+    // panel: aquí no cambia nada más.
+    bench.open_palette();
+    for (other, is_offered) in [
+        (waiting(70, 50), true),
+        (agent(70, SessionState::Working), false),
+    ] {
+        bench.sessions([agent(8, SessionState::Working), other]);
+        let has = bench.names().contains(&"session.next_waiting");
+        assert_eq!(has, is_offered);
+    }
+}
+
+/// «Nueva sesión» llama a lo que se le ha dado, que puede usar la ventana. Sin eso, la paleta no la
+/// ofrece y su atajo no hace nada.
+#[gpui::test]
+fn la_accion_de_sesion_nueva(cx: &mut TestAppContext) {
+    let mut bench = front(cx, two());
+    let new = keys("session.new");
+    bench.press(&new);
+    bench.open_palette();
+    assert!(!bench.names().contains(&"session.new"));
+    bench.press("escape");
+    bench.release("escape");
+
+    let shell = bench.shell.clone();
+    bench.update(|this, _, _| {
+        this.set_new_session(Rc::new(move |window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to_session(id(30), window, cx));
+        }));
+    });
+    bench.hold(&new, 3);
+    let focused = bench.focused().and_then(session_of);
+    assert_eq!(focused, Some(id(30)));
+    let count = bench.panels().len();
+    bench.open_palette();
+    bench.search("nueva");
+    bench.press("enter");
+    assert_eq!(bench.panels().len(), count);
+    assert_eq!(bench.focused().and_then(session_of), Some(id(30)));
+}
+
+/// Las de una sesión salen desde su panel, y las que deja la foto. Desde la zona de los agentes o un
+/// terminal, no: ahí puede haber señalada otra.
+#[gpui::test]
+fn las_acciones_de_una_sesion(cx: &mut TestAppContext) {
+    let mut bench = front(cx, two());
+    let ended = agent(7, SessionState::Ended { exit_code: None });
+    bench.sessions([ended, agent(8, SessionState::Idle)]);
+    let offered = |bench: &mut Bench, from| {
+        bench.focus_on(from);
+        bench.open_palette();
+        let mut names = bench.names();
+        names.retain(|name| name.starts_with("session."));
+        bench.press("escape");
+        bench.release("escape");
+        names
+    };
+    assert_eq!(offered(&mut bench, AGENTS), [""; 0]);
+    let own = offered(&mut bench, session(6, 8));
+    assert_eq!(own, ["session.stop", "session.archive"]);
+    let own = offered(&mut bench, session(5, 7));
+    let expected = ["session.resume", "session.archive", "session.start_over"];
+    assert_eq!(own, expected);
+    // Y hace lo suyo. Al empezar otra se dice que la de ahora se deja.
+    bench.open_palette();
+    bench.search("empezar");
+    assert_eq!(bench.names(), ["session.start_over"]);
+    bench.press("enter");
+    let resume = SessionCommand::Resume {
+        session: id(7),
+        what: Resume::New,
+    };
+    assert_eq!(bench.asked(), [resume]);
+}
+
+/// Se puede copiar mientras su terminal esté abierto, y pegar con el agente en marcha.
+#[gpui::test]
+fn copiar_y_pegar_en_una_sesion(cx: &mut TestAppContext) {
+    let mut bench = front(cx, spec(LayoutNode::tabs(0, [session(5, 7)])));
+    let offered = |bench: &mut Bench, info: SessionInfo| {
+        bench.sessions([info]);
+        bench.open_palette();
+        let names = bench.names();
+        bench.press("escape");
+        bench.release("escape");
+        ["terminal.copy", "terminal.paste"].map(|name| names.contains(&name))
+    };
+    bench.sessions(working([7]));
+    bench.opened(7, "siete");
+    let ended = agent(7, SessionState::Ended { exit_code: None });
+    let mut closed = ended.clone();
+    closed.terminal = None;
+    let working = agent(7, SessionState::Working);
+    assert_eq!(offered(&mut bench, working.clone()), [false, true]);
+    // Tres clics seleccionan la línea.
+    let middle = bench.cx.update(|window, _| window.viewport_size() / 2.);
+    bench.click_at(point(middle.width, middle.height), 3);
+    assert_eq!(offered(&mut bench, working), [true, true]);
+    assert_eq!(offered(&mut bench, ended), [true, false]);
+    assert_eq!(offered(&mut bench, closed), [false, false]);
 }

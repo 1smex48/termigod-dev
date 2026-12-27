@@ -266,6 +266,14 @@ impl<'a> Bench<'a> {
         }
     }
 
+    /// Con el foco fuera de los paneles, si el tabulador lo mete en alguno.
+    pub(crate) fn tab_goes_in(&mut self) -> bool {
+        let stop = self.host.read_with(self.cx, |host, _| host.stop.clone());
+        self.cx.update(|window, cx| stop.focus(window, cx));
+        self.press("tab");
+        !self.cx.update(|window, _| stop.is_focused(window))
+    }
+
     pub(crate) fn layout(&mut self) -> LayoutSpec {
         self.update(|shell, _, _| shell.current().unwrap().clone())
     }
@@ -1296,7 +1304,7 @@ fn un_atajo_del_usuario_con_la_tecla_de_otro(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx, spec(tabs(0, [1])));
     let default = |name: &str| {
         let entry = ACTIONS.iter().find(|entry| entry.name == name);
-        entry.unwrap().keys()
+        entry.unwrap().keys().unwrap()
     };
     bench.settings(with_keys([
         (default("layout.editor_first"), Some("terminal.new")),
@@ -1426,7 +1434,7 @@ pub(crate) fn with_keys<const N: usize>(entries: [(&str, Option<&str>); N]) -> S
 #[gpui::test]
 fn los_atajos_cambian_con_el_archivo(cx: &mut TestAppContext) {
     let (mut bench, _) = Bench::running(cx);
-    let new = ACTIONS[0].keys();
+    let new = ACTIONS[0].keys().unwrap();
     let count = |bench: &mut Bench, press: &str| {
         let before = bench.panels().len();
         bench.press(press);

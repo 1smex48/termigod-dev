@@ -42,6 +42,16 @@ fn entry(name: &str) -> &'static crate::actions::Entry {
     ACTIONS.iter().find(|entry| entry.name == name).unwrap()
 }
 
+/// El atajo de serie de una que lo tiene.
+fn keys(entry: &crate::actions::Entry) -> &'static str {
+    entry.keys().unwrap()
+}
+
+/// Las que tienen un atajo de serie.
+fn with_keys() -> impl Iterator<Item = &'static crate::actions::Entry> {
+    ACTIONS.iter().filter(|entry| entry.keys().is_some())
+}
+
 /// La ventana con el foco en un terminal en marcha.
 const TYPING: &[&str] = &["Root", "Shell", "Terminal running"];
 
@@ -53,7 +63,7 @@ const STILL: usize = 2;
 
 /// Los que van también para la paleta, cada uno con el que tapa lo del campo.
 fn in_palette_too() -> usize {
-    2 * ACTIONS.iter().filter(|entry| !entry.by_view).count()
+    2 * with_keys().filter(|entry| !entry.by_view).count()
 }
 
 /// Todas las teclas que se pueden escribir en los ajustes las entiende GPUI, y son la
@@ -129,11 +139,11 @@ fn todas_las_teclas_se_pueden_poner(cx: &mut TestAppContext) {
 fn los_de_serie_y_los_del_usuario(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(bind(&Keybindings::default(), cx), Vec::<String>::new());
-        for entry in ACTIONS {
+        for entry in with_keys() {
             let action = (entry.action)();
-            assert_eq!(does(entry.keys(), TYPING, cx), [action.name()]);
+            assert_eq!(does(keys(entry), TYPING, cx), [action.name()]);
             // Fuera de la ventana de paneles no hacen nada.
-            assert_eq!(does(entry.keys(), &["Root"], cx), [""; 0]);
+            assert_eq!(does(keys(entry), &["Root"], cx), [""; 0]);
         }
 
         let (new, close) = (entry("terminal.new"), entry("panel.close"));
@@ -141,24 +151,24 @@ fn los_de_serie_y_los_del_usuario(cx: &mut TestAppContext) {
             // Otra tecla para una acción: las dos valen.
             ("ctrl+alt+f9", Some("terminal.new")),
             // Una de serie con otra acción.
-            (close.keys(), Some("layout.reset")),
+            (keys(close), Some("layout.reset")),
             // Una de serie, quitada.
-            (entry("tab.next").keys(), None),
+            (keys(entry("tab.next")), None),
             // Quitar una que no estaba no molesta.
             ("ctrl+shift+f12", None),
         ]);
         assert_eq!(bind(&mine, cx), Vec::<String>::new());
         assert_eq!(does("ctrl+alt+f9", TYPING, cx), ["shell::NewTerminal"]);
-        assert_eq!(does(new.keys(), TYPING, cx), ["shell::NewTerminal"]);
-        let both = does(close.keys(), TYPING, cx);
+        assert_eq!(does(keys(new), TYPING, cx), ["shell::NewTerminal"]);
+        let both = does(keys(close), TYPING, cx);
         assert_eq!(both, ["shell::ResetLayout", "shell::ClosePanel"]);
-        assert_eq!(does(entry("tab.next").keys(), TYPING, cx), [""; 0]);
+        assert_eq!(does(keys(entry("tab.next")), TYPING, cx), [""; 0]);
 
         // Al quitarlos vuelven los de serie, y no queda ni rastro.
         let count = |cx: &App| cx.key_bindings().borrow().bindings().len();
         bind(&Keybindings::default(), cx);
-        assert_eq!(count(cx), ACTIONS.len() + in_palette_too() + STILL);
-        assert_eq!(does(close.keys(), TYPING, cx), ["shell::ClosePanel"]);
+        assert_eq!(count(cx), with_keys().count() + in_palette_too() + STILL);
+        assert_eq!(does(keys(close), TYPING, cx), ["shell::ClosePanel"]);
         assert_eq!(does("ctrl+alt+f9", TYPING, cx), [""; 0]);
     });
 }
@@ -167,7 +177,7 @@ fn los_de_serie_y_los_del_usuario(cx: &mut TestAppContext) {
 fn una_accion_que_no_existe_se_dice(cx: &mut TestAppContext) {
     let new = entry("terminal.new");
     let mine = user([
-        (new.keys(), Some("terminal.nada")),
+        (keys(new), Some("terminal.nada")),
         ("ctrl+f9", Some("otra.cosa")),
         ("ctrl+f10", Some("panel.close")),
     ]);
@@ -177,14 +187,14 @@ fn una_accion_que_no_existe_se_dice(cx: &mut TestAppContext) {
         let mut expected = [
             format!(
                 "El atajo «{}» pide «terminal.nada», que no existe",
-                new.keys()
+                keys(new)
             ),
             "El atajo «ctrl+f9» pide «otra.cosa», que no existe".to_owned(),
         ];
         expected.sort();
         assert_eq!(problems, expected);
         // La de serie sigue, y lo que vale se pone.
-        assert_eq!(does(new.keys(), TYPING, cx), ["shell::NewTerminal"]);
+        assert_eq!(does(keys(new), TYPING, cx), ["shell::NewTerminal"]);
         assert_eq!(does("ctrl+f9", TYPING, cx), [""; 0]);
         assert_eq!(does("ctrl+f10", TYPING, cx), ["shell::ClosePanel"]);
     });
@@ -206,7 +216,7 @@ fn los_de_los_demas_siguen(cx: &mut TestAppContext) {
         }
         assert_eq!(
             cx.key_bindings().borrow().bindings().len(),
-            3 + ACTIONS.len() + in_palette_too() + STILL + 1 + 2
+            3 + with_keys().count() + in_palette_too() + STILL + 1 + 2
         );
         let quiet = &["Root", "Shell", "Terminal"];
         assert_eq!(does("ctrl+c", quiet, cx), ["tests::FromKit"]);
@@ -227,24 +237,24 @@ fn los_de_los_demas_siguen(cx: &mut TestAppContext) {
 fn los_de_la_ventana_ganan_al_campo_de_la_paleta(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let kit = Rc::new(KeyBindingContextPredicate::Identifier("Input".into()));
-        let all = ACTIONS.iter().map(|entry| combo(entry.keys()));
+        let all = with_keys().map(|entry| combo(keys(entry)));
         let all = all.chain([combo("ctrl+f9"), combo("ctrl+f10")]);
         let field: Vec<_> = all
             .map(|combo| load(combo, Box::new(FromKit), &kit, cx).unwrap())
             .collect();
         cx.bind_keys(field);
         bind(&Keybindings::default(), cx);
-        for entry in ACTIONS {
-            let first = |contexts, cx: &App| does(entry.keys(), contexts, cx)[0];
+        for entry in with_keys() {
+            let first = |contexts, cx: &App| does(keys(entry), contexts, cx)[0];
             let action = (entry.action)().name();
             if entry.by_view {
                 // Copiar y pegar, con el teclado en el campo, es cosa suya.
                 assert_eq!(first(SEARCHING, cx), "tests::FromKit");
             } else {
-                assert_eq!(does(entry.keys(), SEARCHING, cx), [action]);
+                assert_eq!(does(keys(entry), SEARCHING, cx), [action]);
             }
             assert_eq!(first(&["Root", "Shell", "Input"], cx), "tests::FromKit");
-            assert_eq!(does(entry.keys(), TYPING, cx), [action]);
+            assert_eq!(does(keys(entry), TYPING, cx), [action]);
         }
 
         let (left, right) = (entry("panel.focus_left"), entry("panel.focus_right"));
@@ -253,15 +263,15 @@ fn los_de_la_ventana_ganan_al_campo_de_la_paleta(cx: &mut TestAppContext) {
             ("ctrl+f9", Some("panel.focus_left")),
             // Uno que no estaba.
             ("ctrl+f10", None),
-            (left.keys(), None),
-            (right.keys(), Some("panel.close")),
-            (up.keys(), Some("terminal.copy")),
+            (keys(left), None),
+            (keys(right), Some("panel.close")),
+            (keys(up), Some("terminal.copy")),
         ]);
         bind(&mine, cx);
         assert_eq!(does("ctrl+f9", SEARCHING, cx), ["shell::FocusLeft"]);
-        assert_eq!(does(right.keys(), SEARCHING, cx), ["shell::ClosePanel"]);
+        assert_eq!(does(keys(right), SEARCHING, cx), ["shell::ClosePanel"]);
         // Los que ya no son de la ventana los tiene el campo.
-        for keys in ["ctrl+f10", left.keys(), up.keys()] {
+        for keys in ["ctrl+f10", keys(left), keys(up)] {
             assert_eq!(does(keys, SEARCHING, cx)[0], "tests::FromKit", "{keys}");
         }
         bind(&Keybindings::default(), cx);
@@ -335,8 +345,8 @@ fn con_el_teclado_de_verdad() {
         }
     }
     println!("{signs} números escriben un signo con Mayús en este teclado");
-    for entry in ACTIONS {
-        let text = keystroke(combo(entry.keys()));
+    for entry in with_keys() {
+        let text = keystroke(combo(keys(entry)));
         let typed = Keystroke::parse_with_os(&text, gpui::OperatingSystem::Windows).unwrap();
         assert_eq!(*mapped(&text).inner(), typed, "{}", entry.name);
     }

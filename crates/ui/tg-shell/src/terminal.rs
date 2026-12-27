@@ -22,6 +22,7 @@ use tg_ui::{Theme, motion, sizes};
 use tg_vt::{Frame, FrameError, TermEvent, TextSpan};
 
 use crate::folder::Folder;
+use crate::movement::Passage;
 use crate::{Panel, grid, keys, notice};
 
 mod session;
@@ -29,7 +30,7 @@ mod session;
 pub(crate) mod tests;
 
 use session::Seat;
-pub(crate) use session::Wish;
+pub(crate) use session::{Wish, clean};
 
 /// Lo que tiene que durar un programa para que su panel se cierre solo al acabar bien. Con
 /// menos, casi seguro que no ha llegado a servir para nada: un shell mal puesto. Si el
@@ -71,13 +72,32 @@ pub struct TerminalPanel {
     folder: Option<Folder>,
     /// Cómo se llama el shell que abren los ajustes.
     shell: Option<SharedString>,
-    /// Lo que pone la pestaña. Va aparte para que cambiarlo repinte la barra y no el
-    /// terminal.
-    title: Entity<SharedString>,
+    /// Lo que enseñan de él la pestaña y su marco. Va aparte para que cambiarlo repinte la
+    /// barra y no el terminal.
+    tab: Entity<Tab>,
     /// La espera entre un cambio de título y el siguiente.
     title_pause: Option<Task<()>>,
     /// Dónde se pintó la vista la última vez, en la ventana.
     place: Rc<Cell<Bounds<Pixels>>>,
+}
+
+/// Lo que se enseña de un panel fuera de él.
+#[derive(Debug, Clone, PartialEq)]
+struct Tab {
+    title: SharedString,
+    /// Si es de una sesión, lo que se dice de ella.
+    session: Option<SessionTab>,
+}
+
+/// Lo que dicen de una sesión su pestaña y su marco.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SessionTab {
+    /// Cómo se llama su agente.
+    pub(crate) agent: Option<SharedString>,
+    /// Si necesita respuesta ahora.
+    pub(crate) waits: bool,
+    /// El anillo, desde que la pidió: el usuario no ha ido todavía.
+    pub(crate) ring: Option<Passage>,
 }
 
 /// El terminal de un panel: abriéndose, en marcha o acabado.
@@ -172,7 +192,10 @@ impl TerminalPanel {
             PanelKind::Session(session) => Some(Seat::new(session)),
             PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents => None,
         };
-        let title = seat.as_ref().map_or_else(|| "Terminal".into(), Seat::title);
+        let tab = Tab {
+            title: seat.as_ref().map_or_else(|| "Terminal".into(), Seat::title),
+            session: seat.as_ref().map(Seat::tab),
+        };
         Self {
             core,
             send: Rc::new(send),
@@ -182,7 +205,7 @@ impl TerminalPanel {
             program: None,
             folder: None,
             shell: None,
-            title: cx.new(|_| title),
+            tab: cx.new(|_| tab),
             title_pause: None,
             place: Rc::default(),
         }
@@ -515,7 +538,7 @@ impl TerminalPanel {
     /// muchas veces por segundo, y la barra de pestañas daría saltos. El que se enseña es
     /// siempre el último, y uno que va y vuelve no se ve.
     fn follow_title(&mut self, cx: &mut Context<Self>) {
-        if self.title_pause.is_some() || self.wanted_title(cx) == *self.title.read(cx) {
+        if self.title_pause.is_some() || self.wanted_title(cx) == self.tab.read(cx).title {
             return;
         }
         let pause = cx.background_executor().timer(motion::DURATION_SLOW);
@@ -530,13 +553,21 @@ impl TerminalPanel {
     }
 
     fn set_title(&mut self, cx: &mut Context<Self>) {
-        let title = self.wanted_title(cx);
-        self.title.update(cx, |shown, cx| {
-            if *shown != title {
-                *shown = title;
+        let tab = Tab {
+            title: self.wanted_title(cx),
+            session: self.seat.as_ref().map(Seat::tab),
+        };
+        self.tab.update(cx, |shown, cx| {
+            if *shown != tab {
+                *shown = tab;
                 cx.notify();
             }
         });
+    }
+
+    /// Lo que se dice de su sesión en la pestaña y en el marco, si es de una.
+    pub(crate) fn session_tab(&self, cx: &App) -> Option<SessionTab> {
+        self.tab.read(cx).session.clone()
     }
 
     /// Cómo ha acabado, en una tira debajo de lo último que se veía.
@@ -591,7 +622,7 @@ fn given(title: &str) -> &str {
 
 impl Panel for TerminalPanel {
     fn title(&self, cx: &App) -> SharedString {
-        self.title.read(cx).clone()
+        self.tab.read(cx).title.clone()
     }
 }
 

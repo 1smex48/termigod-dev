@@ -14,7 +14,7 @@ use gpui::{
 use tg_ui::motion;
 
 /// Un movimiento de una vez, desde que empieza hasta que llega.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Passage {
     started: Instant,
     lasts: Duration,

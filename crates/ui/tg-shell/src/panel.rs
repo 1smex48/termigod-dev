@@ -14,7 +14,7 @@ use tg_ui::{Theme, sizes};
 
 use crate::convert;
 use crate::notice::spoken;
-use crate::terminal::TerminalPanel;
+use crate::terminal::{SessionTab, TerminalPanel};
 
 /// Lo que va dentro de un panel del dock.
 ///
@@ -170,6 +170,11 @@ impl PanelHandle {
 
     pub(crate) fn title(&self, cx: &App) -> SharedString {
         self.panel.title(cx)
+    }
+
+    /// Lo que se dice de su sesión, si es de una.
+    pub(crate) fn session_tab(&self, cx: &App) -> Option<SessionTab> {
+        self.terminal.as_ref()?.read(cx).session_tab(cx)
     }
 
     pub(crate) fn terminal(&self) -> Option<&Entity<TerminalPanel>> {

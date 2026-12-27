@@ -29,6 +29,7 @@ mod palette;
 mod panel;
 #[cfg(test)]
 mod programs;
+mod question;
 mod search;
 mod shell;
 mod skin;

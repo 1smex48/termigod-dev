@@ -409,7 +409,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
   - Un ancho mínimo para la zona de los agentes: 200 px (`docs/identidad-visual.md:450`), y no el 18 % que toque.
 - **Qué no**: el mismo terminal en dos vistas a la vez. La nota 0012 (punto 29) dice qué se rompe.
 - **Tests**: como los que hay, con `fake-agent` de verdad en los de programas; dos sesiones, cada una en su panel y con su vista; una disposición con un panel de sesión, de ida y vuelta por el dock.
-- **Hecho cuando**: `cargo nextest run -p tg-shell`.
+- **Hecho cuando**: `cargo nextest run -p tg-shell`. **Hecho en local el 2026-12-27**, por delegación del usuario (nota 0013, «Decisiones (2026-12-27), paquete P45»). Lo que se aparta de lo de arriba: hay una acción más, empezar otra conversación; quitar o archivar una sesión cierra su panel; y al cerrar la ventana cuentan también las sesiones a las que se les está haciendo la carpeta. Lo que tienen que saber P44, P46, P47, P48 y P50 está en el punto 56 de la nota. Falta el CI, y verlo en una pantalla.
 
 #### P46. `tg-agents-view`: sesión nueva
 

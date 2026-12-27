@@ -21,7 +21,7 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// Lo que se le pide a la paleta desde los tests, también desde los de otros módulos.
 impl Palette {
-    /// Las acci        assert_eq!(after[0], after[1], "{name}");s que enseña, en orden.
+    /// Las acciones que enseña, en orden.
     pub(crate) fn names(&self) -> Vec<&'static str> {
         self.rows.iter().map(|row| row.entry.name).collect()
     }
@@ -47,17 +47,17 @@ impl Palette {
 }
 
 impl Bench<'_> {
-    fn open_palette(&mut self) -> Entity<Palette> {
+    pub(crate) fn open_palette(&mut self) -> Entity<Palette> {
         self.press(&keys(PALETTE));
         self.release("p");
         self.palette().expect("no se ha abierto")
     }
 
-    fn palette(&mut self) -> Option<Entity<Palette>> {
+    pub(crate) fn palette(&mut self) -> Option<Entity<Palette>> {
         self.update(|shell, _, _| shell.open_palette())
     }
 
-    fn names(&mut self) -> Vec<&'static str> {
+    pub(crate) fn names(&mut self) -> Vec<&'static str> {
         let palette = self.palette().expect("no está abierta");
         self.cx.read(|cx| palette.read(cx).names())
     }
@@ -84,7 +84,7 @@ impl Bench<'_> {
     }
 
     /// Cambia lo escrito por `text`.
-    fn search(&mut self, text: &str) {
+    pub(crate) fn search(&mut self, text: &str) {
         let select_all = if cfg!(target_os = "macos") {
             "cmd-a"
         } else {
@@ -96,7 +96,7 @@ impl Bench<'_> {
         self.cx.run_until_parked();
     }
 
-    fn release(&mut self, key: &str) {
+    pub(crate) fn release(&mut self, key: &str) {
         let os = self.cx.read(|cx| cx.platform_info().os);
         let keystroke = Keystroke::parse_with_os(key, os).unwrap();
         self.cx.simulate_event(KeyUpEvent { keystroke });
@@ -105,7 +105,7 @@ impl Bench<'_> {
 
     /// Una tecla, la primera vez o repetida. Devuelve si alguien se la ha quedado: si no, el
     /// sistema escribe su texto.
-    fn takes(&mut self, key: &str, is_held: bool) -> bool {
+    pub(crate) fn takes(&mut self, key: &str, is_held: bool) -> bool {
         let os = self.cx.read(|cx| cx.platform_info().os);
         let event = PlatformInput::KeyDown(KeyDownEvent {
             keystroke: Keystroke::parse_with_os(key, os).unwrap(),
@@ -118,7 +118,7 @@ impl Bench<'_> {
     }
 
     /// Repite una tecla que ya estaba apretada.
-    fn hold_on(&mut self, key: &str) {
+    pub(crate) fn hold_on(&mut self, key: &str) {
         for _ in 0..3 {
             self.cx.update(|window, cx| repeat(key, window, cx));
             self.cx.run_until_parked();
@@ -592,7 +592,9 @@ fn todos_los_atajos_valen_con_ella_abierta(cx: &mut TestAppContext) {
         (surface, bench.layout(), bench.focused())
     };
     for entry in ACTIONS {
-        if entry.by_view || entry.name == PALETTE {
+        // Los de las sesiones, que aquí no hay, tienen su test (`shell::sessions`).
+        let is_session = entry.name.starts_with("session.");
+        if entry.by_view || entry.name == PALETTE || is_session {
             continue;
         }
         let name = entry.name;
@@ -638,7 +640,7 @@ fn los_atajos_del_usuario_con_ella_abierta(cx: &mut TestAppContext) {
     let typed = |combo: &str| combo.replace("super", "cmd").replace('+', "-");
     bench.settings(with_keys([
         (all, Some("panel.split_down")),
-        (entry(gone).keys(), None),
+        (entry(gone).keys().unwrap(), None),
     ]));
     // El que ha quitado: se escribe encima de lo que ha seleccionado.
     let palette = bench.open_palette();
@@ -707,7 +709,7 @@ fn cada_una_con_su_atajo(cx: &mut TestAppContext) {
     }
     let default = |name: &str| {
         let entry = ACTIONS.iter().find(|entry| entry.name == name);
-        entry.unwrap().keys()
+        entry.unwrap().keys().unwrap()
     };
     bench.settings(with_keys([
         ("ctrl+alt+f9", Some("terminal.new")),

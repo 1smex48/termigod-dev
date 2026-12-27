@@ -89,7 +89,8 @@ pub(crate) fn next_event(events: &mut Events, deadline: Instant) -> Option<Optio
 /// El atajo de serie de una acción, como lo escriben los tests de GPUI.
 pub(crate) fn keys(action: &str) -> String {
     let entry = ACTIONS.iter().find(|entry| entry.name == action).unwrap();
-    entry.keys().replace('+', "-").replace("super-", "cmd-")
+    let keys = entry.keys().expect("no tiene atajo");
+    keys.replace('+', "-").replace("super-", "cmd-")
 }
 
 /// Una tecla que ya estaba apretada, como la repite el sistema.

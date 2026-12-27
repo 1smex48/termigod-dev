@@ -20,8 +20,9 @@ use tg_types::{SessionId, SessionState, TerminalId};
 use tg_ui::{SessionStatus, Theme, motion, sizes};
 use tg_vt::Frame;
 
-use super::TerminalPanel;
+use super::{SessionTab, TerminalPanel};
 use crate::actions::OpenPalette;
+use crate::movement::Passage;
 use crate::notice::{self, capitalized};
 use crate::{keys, palette};
 
@@ -108,6 +109,10 @@ enum Says {
 pub(super) struct Known {
     /// Cómo la llamó el usuario.
     name: Option<SharedString>,
+    /// Cómo se llama su agente.
+    agent: Option<SharedString>,
+    /// Si necesita respuesta.
+    waits: bool,
     /// Dónde trabaja su agente.
     pub(super) folder: Option<PathBuf>,
     /// Su terminal, también con el agente ya acabado.
@@ -179,6 +184,8 @@ fn known(photo: Option<&Sessions>, id: SessionId, is_asked: bool) -> Known {
     let is_alive = matches!(info.phase, Phase::Agent(_)) && !is_ended && info.terminal.is_some();
     Known {
         name: Some(clean(&info.name)),
+        agent: Some(info.agent_name.clone().into()),
+        waits: photo.waiting.contains(&id),
         folder: info.folder.clone(),
         terminal: info.terminal,
         is_alive,
@@ -209,11 +216,14 @@ pub(super) struct Seat {
     /// Se acaba de pedir y no ha salido todavía en ninguna foto.
     is_asked: bool,
     pub(super) known: Known,
+    /// Si se ve, según lo que se le ha dicho al núcleo.
+    is_shown: bool,
     /// Si la vista enseña lo de ahora: desde la última vez que se tapó ha llegado su pantalla
     /// entera. De una tapada el núcleo no cuenta nada.
     is_current: bool,
     /// Cuántas veces ha cambiado lo que dice: cada una entra con su animación.
     notes: usize,
+    ring: Option<Passage>,
 }
 
 impl Seat {
@@ -222,8 +232,18 @@ impl Seat {
             id,
             is_asked: false,
             known: Known::default(),
+            is_shown: false,
             is_current: false,
             notes: 0,
+            ring: None,
+        }
+    }
+
+    pub(super) fn tab(&self) -> SessionTab {
+        SessionTab {
+            agent: self.known.agent.clone(),
+            waits: self.known.waits,
+            ring: self.ring,
         }
     }
 
@@ -264,12 +284,17 @@ impl TerminalPanel {
     /// pantalla entera, y hasta entonces la que hay es de antes de taparse. La de un terminal
     /// que ya está cerrado es la última que hubo, se tape o no.
     pub(crate) fn set_shown(&mut self, is_shown: bool) {
-        if let Some(seat) = self
-            .seat
-            .as_mut()
-            .filter(|seat| seat.known.terminal.is_some())
-        {
-            seat.is_current &= is_shown;
+        if let Some(seat) = &mut self.seat {
+            seat.is_shown = is_shown;
+            seat.is_current &= is_shown || seat.known.terminal.is_none();
+        }
+    }
+
+    /// El anillo que tiene que llevar, si lleva alguno. No repinta el terminal.
+    pub(crate) fn set_ring(&mut self, ring: Option<Passage>, cx: &mut Context<Self>) {
+        if let Some(seat) = self.seat.as_mut().filter(|seat| seat.ring != ring) {
+            seat.ring = ring;
+            self.set_title(cx);
         }
     }
 
@@ -304,8 +329,12 @@ impl TerminalPanel {
                 }
             }
             // Se ha parado mientras estaba tapada, y lo que se ve es de antes: su última
-            // pantalla ya no la tiene nadie.
-            (Some(_), None) if !is_current => self.drop_view(window, cx),
+            // pantalla ya no la tiene nadie. Si la vista tenía el foco, [`Shell`](crate::Shell)
+            // ve que se ha perdido y se lo devuelve al panel.
+            (Some(_), None) if !is_current => {
+                self.program = None;
+                cx.notify();
+            }
             _ => {}
         }
         self.stop_if_ended(cx);
@@ -321,7 +350,8 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) {
         if let Some(seat) = &mut self.seat {
-            seat.is_current = true;
+            // Una que se ha cruzado con taparla es de antes.
+            seat.is_current = seat.is_shown;
         }
         match self.program.as_ref().filter(|one| one.terminal == terminal) {
             // Viene entera, así que siempre se puede poner.
@@ -345,15 +375,6 @@ impl TerminalPanel {
             // No lleva fotograma, que es lo único que puede fallar.
             _ = (program.view).update(cx, |view, cx| view.apply(ended, cx));
         }
-    }
-
-    fn drop_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let had_focus = self.target(cx).is_focused(window);
-        self.program = None;
-        if had_focus {
-            self.focus.focus(window, cx);
-        }
-        cx.notify();
     }
 
     /// Lo que dice de su sesión, en una tira debajo de su pantalla.
