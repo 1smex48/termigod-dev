@@ -454,6 +454,8 @@ fn un_atajo_con_la_pregunta_abierta(cx: &mut TestAppContext) {
     bench.press(&keys("palette.open"));
     assert_eq!(bench.asks(), None);
     assert!(bench.palette().is_some());
+    // En Linux, sin soltarla sería la misma tecla, que se repite.
+    bench.release("p");
     bench.press(&keys("palette.open"));
     assert!(bench.palette().is_none());
     bench.assert_view_focused(ONE);
