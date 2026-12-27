@@ -35,3 +35,5 @@ Las comprobaciones son `cargo xtask check`, que necesita cargo-nextest 0.9.154, 
 Copyright (C) 2026 los autores de Termigod.
 
 Termigod es software libre: puedes redistribuirlo y modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, en su versión 3 o, si lo prefieres, en cualquier versión posterior (GPL-3.0-or-later). Se distribuye sin ninguna garantía. El texto completo está en [LICENSE](LICENSE).
+
+Las fuentes IBM Plex Sans y Lilex, en `crates/ui/tg-ui/assets/fonts/`, son de sus autores y van con la SIL Open Font License 1.1, cada una con su `OFL.txt`.

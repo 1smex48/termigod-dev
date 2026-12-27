@@ -341,6 +341,48 @@ fn contraste_de_los_pares() {
     }
 }
 
+/// Cada familia, con la versión que llevan dentro sus archivos y las letras que se reparten.
+#[test]
+fn tipografia() {
+    let header =
+        "| Papel | Familia | Versión | Archivos | Licencia | Descarga oficial | Si no está |";
+    let table = Table::find(header, 2);
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+    let folders = [
+        ("Interfaz", "ibm-plex-sans"),
+        ("Terminal y editor", "lilex"),
+    ];
+    for (row, folder) in table.named(&folders) {
+        let mut found = Vec::new();
+        for file in std::fs::read_dir(assets.join(folder)).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let Some(name) = name.strip_suffix(".ttf") else {
+                continue;
+            };
+            let bytes = std::fs::read(file.path()).unwrap();
+            // Así van los nombres dentro del archivo: en UTF-16, con el byte alto delante.
+            let has = |text: &str| {
+                let text: Vec<_> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+                bytes.windows(text.len()).any(|part| part == text)
+            };
+            assert!(has(&row[1]), "{name} no es {}", row[1]);
+            let version = format!("Version {}", row[2]);
+            assert!(has(&version), "{name} no es la {version}");
+            let (family, style) = name.split_once('-').unwrap();
+            assert_eq!(family, row[1].replace(' ', ""));
+            found.push(style.to_owned());
+        }
+        let expected = row[3]
+            .replace(" y ", ", ")
+            .replace("Bold Italic", "BoldItalic");
+        let mut expected: Vec<_> = expected.split(", ").collect();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected, "{folder}");
+    }
+}
+
 #[test]
 fn terminal() {
     let table = Table::find(

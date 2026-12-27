@@ -2,3 +2,7 @@
 # core.autocrlf activado. Así `cargo fmt --check` y los archivos de referencia
 # de los tests ven los mismos bytes en local y en CI.
 * text=auto eol=lf
+
+# Las fuentes y sus licencias son de otros, y su SHA-256 está apuntado: se guardan byte a
+# byte, también si un `OFL.txt` lleva CRLF o espacios al final de una línea.
+crates/ui/tg-ui/assets/fonts/*/* -text -whitespace

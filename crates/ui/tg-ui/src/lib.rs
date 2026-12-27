@@ -1,7 +1,8 @@
 //! Lo común de las vistas de Termigod.
 //!
 //! - **El arranque**: [`application`] da la aplicación de GPUI con los iconos del
-//!   paquete, e [`init`] prepara GPUI Kit.
+//!   paquete, e [`init_with_fonts`] prepara GPUI Kit con las letras que vienen con la app.
+//!   [`init`] hace lo mismo sin ellas, para los tests.
 //! - **El puente con el núcleo**: [`listen`] lleva los eventos de
 //!   [`CoreHandle`](tg_core::CoreHandle) al hilo de la interfaz, al ritmo al que se
 //!   pinta. Al revés no hace falta nada:
@@ -12,7 +13,8 @@
 //!   de GPUI Kit va siempre con el nuestro.
 //! - **El contraste**: [`contrast()`], y [`CellText`], que lleva el texto del terminal a
 //!   un mínimo.
-//! - **Las letras**: [`init`] pone en GPUI Kit las familias que haya, y
+//! - **Las letras**: IBM Plex Sans y Lilex, que vienen con la app en archivos aparte;
+//!   [`FontProblem`] dice por qué falta una de las dos, y
 //!   [`terminal_fallbacks`] dice de dónde salen los símbolos que no tiene la del terminal.
 //! - **Los mensajes**: [`show_message`] abre una ventana con un texto, para cuando no hay otra.
 //! - **El estado de una sesión**: [`SessionStatus`] lo enseña, con su icono y su nombre, y
@@ -23,7 +25,9 @@
 //! ```no_run
 //! # fn example(core: tg_core::CoreHandle) {
 //! tg_ui::application().run(move |cx| {
-//!     tg_ui::init(cx);
+//!     for problem in tg_ui::init_with_fonts("fonts".as_ref(), cx) {
+//!         eprintln!("{}: {}", problem.file, problem.reason);
+//!     }
 //!     tg_ui::listen(core.subscribe(), cx, |event, _cx| println!("{event:?}")).detach();
 //! });
 //! # }
@@ -46,12 +50,14 @@ pub mod sizes;
 pub mod theme;
 mod working;
 
+use std::path::Path;
+
 use gpui::{App, Application};
 
 pub use appearance::{observe_theme, set_appearance};
 pub use bridge::listen;
 pub use contrast::{CellText, contrast};
-pub use fonts::terminal_fallbacks;
+pub use fonts::{FontProblem, terminal_fallbacks};
 pub use message::show_message;
 pub use session::{SessionStatus, session_detail, session_label};
 pub use theme::{Theme, Tone};
@@ -63,10 +69,25 @@ pub fn application() -> Application {
 }
 
 /// Prepara GPUI Kit y pone las letras y el tema, que hasta [`set_appearance`] va con el
-/// sistema. Se llama una vez, al arrancar y antes de abrir ninguna ventana.
+/// sistema. Las letras son las que vienen con la app, que están en `folder`. Se llama una vez,
+/// al arrancar y antes de abrir ninguna ventana.
+///
+/// Devuelve los archivos que faltan o están mal. La app sigue igual: esa familia no se carga, y
+/// en su lugar sale una del sistema.
+pub fn init_with_fonts(folder: &Path, cx: &mut App) -> Vec<FontProblem> {
+    let (loaded, problems) = fonts::load(folder, cx);
+    prepare(&loaded, cx);
+    problems
+}
+
+/// Como [`init_with_fonts`], pero sin las letras de la app: salen las del sistema.
 pub fn init(cx: &mut App) {
+    prepare(&[], cx);
+}
+
+fn prepare(fonts: &[&'static str], cx: &mut App) {
     gpui_component::init(cx);
-    fonts::init(cx);
+    fonts::init(fonts, cx);
     appearance::init(cx);
 }
 

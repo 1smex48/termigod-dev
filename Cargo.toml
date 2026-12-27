@@ -23,8 +23,8 @@ publish = false
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Los hashes SHA-256 y SHA-512 con los que `cargo xtask fetch-native` comprueba lo
-# que descarga. Sin las features por defecto (`alloc` y `oid`): no se usan, y `oid`
-# añadiría otro paquete, `const-oid`.
+# que descarga, y `tg-ui`, las fuentes que vienen con la app. Sin las features por
+# defecto (`alloc` y `oid`): no se usan, y `oid` añadiría otro paquete, `const-oid`.
 sha2 = { version = "0.11.3", default-features = false }
 # El archivo de configuración, en `tg-settings`. Solo el lector (`parse`): cada
 # clave se convierte a mano, para poder usar lo que vale y avisar de lo demás, así

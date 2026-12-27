@@ -6737,6 +6737,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "serde_json",
+ "sha2 0.11.3",
  "tg-core",
  "tg-settings",
  "tg-types",

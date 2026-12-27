@@ -176,7 +176,7 @@ En orden de lo que más frena. **Mientras no conteste, se sigue con lo recomenda
 **No bloquea empezar.** El hito 2 empieza por crates nuevos del núcleo, que no tocan nada de lo pendiente:
 
 - La semana de uso, los dos monitores, el minuto de teclado, las medidas de P28 y reinstalar el sistema de la máquina de desarrollo (`docs/plan-hito-1.md:59`). Si cae a mitad del hito 2, se sigue al día siguiente: todo está en git.
-- Las fuentes, las licencias de terceros que faltan y el cliente de actualizaciones, que esperan respuesta o permiso (P21, P26).
+- Las licencias de terceros que faltan y el cliente de actualizaciones, que esperan respuesta o permiso (P26). Las fuentes (P21) vienen con la app desde el 2026-12-27.
 - Las nocturnas que se publican (P27).
 
 **Bloquea cerrar cosas, no escribirlas:**
