@@ -21,6 +21,7 @@ mod support;
 mod tests {
     use std::fs;
     use std::path::Path;
+    use std::sync::atomic::AtomicU32;
     use std::time::{Duration, Instant};
 
     use tg_core::{Command, CoreHandle, Event, Request};
@@ -31,6 +32,21 @@ mod tests {
     use tg_vt_ghostty::GhosttyBackend;
 
     use crate::support::*;
+
+    /// Windows repite los números de proceso, y al que matan deja su carpeta: con ella, un test
+    /// de sesiones fallaba al empezar.
+    #[test]
+    fn la_carpeta_de_un_test_no_puede_ser_la_que_dejo_otro() {
+        // Con una carpeta y una cuenta propias: `cargo test` ejecuta todos en un proceso, y en la
+        // de todos el número siguiente puede ser ya el de otro.
+        let base = Home::new();
+        let new = || Home::new_in(base.dir(), &AtomicU32::new(0));
+        let left = new();
+        fs::write(left.dir().join("resto"), "").unwrap();
+        let other = new();
+        assert_ne!(other.dir(), left.dir());
+        assert_eq!(fs::read_dir(other.dir()).unwrap().count(), 0);
+    }
 
     #[test]
     fn se_abre_se_escribe_se_redimensiona_y_se_cierra() {

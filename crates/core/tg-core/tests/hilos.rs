@@ -47,7 +47,7 @@ mod tests {
             command.args(args.split(' ')).arg(id.to_string());
             command
         };
-        let output = command.env_clear().envs(home.env()).output();
+        let output = command.env_clear().envs(home.config().env).output();
         let output = output.expect("hace falta PowerShell 7 (pwsh) en Windows, y `ps` en Unix");
         let text = String::from_utf8(output.stdout).unwrap();
         if cfg!(windows) {

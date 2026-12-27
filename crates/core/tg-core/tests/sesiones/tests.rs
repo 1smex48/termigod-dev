@@ -1,7 +1,8 @@
 use std::fs;
+use std::time::Instant;
 
 use tg_agent::{DetectError, Opening};
-use tg_core::{Command, Event, Removing, SessionCommand};
+use tg_core::{Command, Event, MAX_CLOSE, Removing, SessionCommand};
 use tg_sessions::{Removal, Resume};
 use tg_testkit::fake_agent::{self, Order, Report, Role, Script, battery};
 use tg_types::{SessionState, WaitReason};
@@ -245,8 +246,11 @@ fn al_cerrar_la_app_no_queda_ningun_agente() {
     // El primero, con su hijo y su nieto.
     assert_eq!(pids.len(), 5);
     pids.iter().copied().for_each(assert_alive);
+    let start = Instant::now();
     window.core = None;
     window.until_stopped();
+    // Es lo que espera `tg-app` antes de darse por vencida, y es diez veces lo que tarda.
+    assert!(start.elapsed() < MAX_CLOSE, "{:?}", start.elapsed());
     pids.into_iter().for_each(wait_gone);
 }
 
@@ -269,7 +273,9 @@ fn un_agente_no_sabe_desde_donde_se_abrio_la_app() {
     let then = |last| Script::from(ask.clone().chain([last]).collect::<Vec<_>>());
     // Los dos salen cuando se cierra la app: si no, no se podría borrar su programa.
     studio.install(Role::ClaudeCode, &then(Order::Prompt { deaf: false }));
-    let folder = studio.path("suelta");
+    // Otra que la de siempre, donde no puede aparecer nada.
+    let folder = studio.path("con guion");
+    fs::create_dir(&folder).unwrap();
     fs::write(folder.join("guion.txt"), then(Order::Hang).to_string()).unwrap();
     let shell = fake_agent::path().unwrap();
     studio.write_settings(&format!(

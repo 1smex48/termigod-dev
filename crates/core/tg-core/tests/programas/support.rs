@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::Command as Process;
@@ -67,10 +68,23 @@ pub struct Home(PathBuf);
 impl Home {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("tg-core-{}-{number}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir_all(&path).unwrap();
+        Self::new_in(&std::env::temp_dir(), &NEXT)
+    }
+
+    /// Una dentro de `folder`, con el primer número libre desde `next`. Puede quedar la de un
+    /// proceso con este mismo identificador al que mataron, y no vale.
+    pub fn new_in(folder: &Path, next: &AtomicU32) -> Self {
+        let path = loop {
+            let number = next.fetch_add(1, Ordering::Relaxed);
+            let path = folder.join(format!("tg-core-{}-{number}", std::process::id()));
+            match fs::create_dir(&path) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                made => {
+                    made.unwrap();
+                    break path;
+                }
+            }
+        };
         // En macOS la temporal es un enlace, y un programa dice la de verdad.
         #[cfg(unix)]
         let path = path.canonicalize().unwrap();
@@ -82,7 +96,7 @@ impl Home {
     }
 
     pub fn settings_file(&self) -> PathBuf {
-        self.0.join("settings.toml")
+        self.config().settings_file
     }
 
     /// Los ajustes en los que el shell es `program`, con esos argumentos.
@@ -92,46 +106,52 @@ impl Home {
         fs::write(self.settings_file(), text).unwrap();
     }
 
-    /// El entorno entero que se le da al núcleo: del de este proceso, solo lo que
-    /// hace falta para que arranque un programa.
-    pub fn env(&self) -> Vec<(OsString, OsString)> {
-        let mut env: Vec<(OsString, OsString)> = Vec::new();
-        for name in ["SystemRoot", "ProgramFiles"] {
-            env.extend(std::env::var_os(name).map(|value| (name.into(), value)));
-        }
-        let path = if cfg!(windows) {
-            Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32")
-        } else {
-            "/usr/bin:/bin".into()
-        };
-        env.push(("PATH".into(), path.into()));
-        for name in [
-            "HOME",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "TEMP",
-            "TMP",
-        ] {
-            env.push((name.into(), self.dir().into()));
-        }
-        env
-    }
-
     pub fn config(&self) -> CoreConfig {
-        // `crates/core/tg-core`.
-        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let root = here.ancestors().nth(3).unwrap();
-        CoreConfig {
-            conpty_dir: root.join("target/native/conpty-1.25.261109001"),
-            settings_file: self.settings_file(),
-            layouts_dir: self.dir().join("layouts"),
-            recordings_dir: self.dir().join("recordings"),
-            sessions_dir: self.dir().join("sessions"),
-            worktrees_root: WorktreesRoot::UnlessSet(self.dir().join("wt")),
-            env: self.env(),
-            theme: theme(ColorScheme::Dark, 0x10),
-        }
+        config_in(self.dir())
+    }
+}
+
+/// El entorno entero que se le da a un núcleo que lo tiene todo en `dir`: del de
+/// este proceso, solo lo que hace falta para que arranque un programa.
+fn env_in(dir: &Path) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = Vec::new();
+    for name in ["SystemRoot", "ProgramFiles"] {
+        env.extend(std::env::var_os(name).map(|value| (name.into(), value)));
+    }
+    let path = if cfg!(windows) {
+        Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32")
+    } else {
+        "/usr/bin:/bin".into()
+    };
+    env.push(("PATH".into(), path.into()));
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+    ] {
+        env.push((name.into(), dir.into()));
+    }
+    env
+}
+
+/// La configuración de un núcleo que lo tiene todo en `dir`. Dos con la misma son
+/// la misma app, aunque estén en dos procesos.
+pub fn config_in(dir: &Path) -> CoreConfig {
+    // `crates/core/tg-core`.
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = here.ancestors().nth(3).unwrap();
+    CoreConfig {
+        conpty_dir: root.join("target/native/conpty-1.25.261109001"),
+        settings_file: dir.join("settings.toml"),
+        layouts_dir: dir.join("layouts"),
+        recordings_dir: dir.join("recordings"),
+        sessions_dir: dir.join("sessions"),
+        worktrees_root: WorktreesRoot::UnlessSet(dir.join("wt")),
+        env: env_in(dir),
+        theme: theme(ColorScheme::Dark, 0x10),
     }
 }
 
@@ -232,6 +252,8 @@ pub struct Window {
     pub others: Vec<Event>,
     /// Cómo están las sesiones de agentes.
     pub sessions: Arc<Sessions>,
+    /// Cómo han ido estando: todas las fotos que han llegado, y la última es esa.
+    pub photos: Vec<Arc<Sessions>>,
     /// Las carpetas de los guiones. Se borran lo último.
     folders: Vec<ScriptFile>,
 }
@@ -247,6 +269,7 @@ impl Window {
             errors: Vec::new(),
             others: Vec::new(),
             sessions: Arc::default(),
+            photos: Vec::new(),
             folders: Vec::new(),
         }
     }
@@ -329,7 +352,10 @@ impl Window {
                     .apply(update);
             }
             Event::Error(error) => self.errors.push(error),
-            Event::Sessions(sessions) => self.sessions = sessions,
+            Event::Sessions(sessions) => {
+                self.photos.push(Arc::clone(&sessions));
+                self.sessions = sessions;
+            }
             other => self.others.push(other),
         }
     }
@@ -409,10 +435,11 @@ pub fn agent_home() -> Home {
     home
 }
 
-/// Cómo se puede llamar un `fake-agent`: con su nombre, o con el del agente del que hace.
-const NAMES: [&str; 4] = ["fake-agent", "claude", "codex", "opencode"];
+/// Cómo se puede llamar un programa de los tests: `fake-agent`, con su nombre o con el del
+/// agente del que hace, y el binario de `tests/sesiones/`, que hace de app.
+const NAMES: [&str; 5] = ["fake-agent", "claude", "codex", "opencode", "sesiones"];
 
-/// Si ese `fake-agent` sigue vivo. Mira también el nombre, porque el sistema
+/// Si ese programa sigue vivo. Mira también el nombre, porque el sistema
 /// puede haberle dado el número a otro.
 pub fn is_alive(pid: u32) -> bool {
     #[cfg(windows)]
@@ -441,16 +468,19 @@ pub fn wait_gone(pid: u32) {
 /// Mata ese programa, y solo ese.
 #[track_caller]
 pub fn kill(pid: u32) {
+    assert!(try_kill(pid), "no se puede matar {pid}");
+}
+
+/// Lo mismo, y da si ha podido.
+pub fn try_kill(pid: u32) -> bool {
     let (program, args) = if cfg!(windows) {
         ("taskkill", ["/F", "/PID"].as_slice())
     } else {
         ("kill", ["-9"].as_slice())
     };
-    let done = Process::new(program)
-        .args(args)
-        .arg(pid.to_string())
-        .output();
-    assert!(done.unwrap().status.success(), "no se puede matar {pid}");
+    let mut command = Process::new(program);
+    let done = command.args(args).arg(pid.to_string()).output();
+    done.is_ok_and(|done| done.status.success())
 }
 
 #[track_caller]

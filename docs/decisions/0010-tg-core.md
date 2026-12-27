@@ -469,3 +469,70 @@ En Windows, con otro agente compilando a la vez:
 - **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), sin bajar nada, en `tg-core`. Los crates con interfaz no se han podido mirar así. **Allí no se ha ejecutado nada**: falta el CI.
 - **Ningún agente de verdad** ha pasado por aquí, y no se ha abierto ninguna ventana.
 - Los programas de estas medidas eran de usar y tirar.
+
+## Decisiones (2026-12-27), paquete P42
+
+La batería de las sesiones, en `crates/core/tg-core/tests/sesiones/` (`docs/plan-hito-2.md`, P42): los criterios 1, 2, 4 y 8 del hito, sin interfaz y con `fake-agent` haciendo de los agentes. Lo decidió un agente por delegación del usuario.
+
+### 1. Qué prueba cada guion
+
+| Guion del plan | Prueba |
+|---|---|
+| Tres a la vez, en tres worktrees | `tres_a_la_vez_cada_una_en_su_carpeta_y_con_lo_suyo`. Se piden seguidas y con el mismo nombre, a cada una se le escribe otra cosa, y al parar una las otras siguen |
+| Matar el núcleo desde fuera y arrancar otro | `matar_la_app_y_abrir_otra_las_restaura_donde_estaban` |
+| Trabaja, pide permiso, sigue, termina, sale | `los_estados_de_un_turno_llegan_en_orden_hasta_que_sale`, con los tres agentes y todas las fotos que llegan. Con la ventana delante estaba ya en `una_tarea_entera` (P41) |
+| Sale de golpe trabajando | `una_que_se_cae_trabajando_da_su_codigo_y_se_puede_seguir` |
+| No cuenta nada | `una_que_no_cuenta_nada_sale_sin_estado_y_funciona` |
+| No hace caso de Ctrl+C | Al pararla, `a_una_que_no_hace_caso_de_ctrl_c_se_la_para_igual`. Al cerrar la app, `al_cerrar_la_app_no_queda_ningun_agente` (P41), que ahora mira también que no se pase de `MAX_CLOSE` |
+| Lanza hijos y nietos | `no_queda_nada_de_lo_que_lanzo_un_agente`: parándolo, y cuando sale él solo y los deja. Al cerrar la app, la misma de P41 |
+| Reanudar sin conversación | `si_no_hay_conversacion_que_seguir_empieza_otra_y_se_dice` y `matar_la_app_sin_haberles_escrito_nada_y_abrir_otra` (punto 3) |
+| 100 MiB de salida en una mientras otra pide permiso | `el_aviso_de_una_no_espera_a_otra_que_escribe_sin_parar`. Escribe 1.000, y no se espera a que pasen (punto 5) |
+| Archivos trampa | Todas las de `tests/sesiones/` (punto 4) |
+
+### 2. Matar la app de verdad
+
+La app es otro proceso: el mismo binario de tests, al que se le pide una sola prueba (`tests/sesiones/app.rs`). Crea tres sesiones en tres worktrees, las deja trabajando, pidiendo permiso y con el turno acabado, espera a que eso esté en `sessions.json`, y se la mata. Un estado se ve antes de guardarse, y al lanzar un agente se guarda que no ha trabajado: si la mataran en ese hueco, la siguiente empezaría otra conversación. En la app de verdad el hueco también está. Dura lo que se tarda en escribir el archivo, y para perder algo el agente tendría que haber trabajado en ese rato. Otra, con las mismas carpetas, las encuentra a las tres paradas, en su carpeta y en su rama. No relanza ninguna hasta que se le pide, y entonces cada agente recibe los argumentos de seguir y abre la conversación que tenía.
+
+| Qué queda vivo | Windows | Linux | macOS |
+|---|---|---|---|
+| El agente | Nada | Nada, haga caso o no de SIGHUP | Nada, si hace caso de SIGHUP |
+| Lo que lanzó sin soltarlo | Nada | Nada, si hace caso de SIGHUP | Lo mismo |
+| Lo que lanzó en segundo plano | Nada: no puede soltarse | Sigue vivo | Sigue vivo |
+
+Es lo que dice `KillTree` (`crates/core/tg-pty/src/spec.rs`). Lo de Windows está *[medido]*; lo de Linux y macOS lo comprueban las pruebas, y **falta el CI**. A un agente que no haga caso de SIGHUP lo miran los tests de `tg-pty`.
+
+- **No se apunta el número de proceso de los agentes**, que era lo que quedaba por decidir (nota 0016, «Límites», y el plan, «Riesgos»). En Linux el sistema mata siempre al agente, y en macOS solo se quedaría uno que no haga caso de SIGHUP, que de los de verdad no se sabe. Lo que sí queda, lo que lanzó en segundo plano, no lo diría ese número. Si P50 ve que alguno se queda, se hace, con la versión 2 del archivo.
+- **Lo que queda no impide abrir otra app**: no tiene cogidas ni las sesiones ni las carpetas. Pero sigue en la suya, y Termigod no lo sabe.
+- **En Windows salió un fallo**: a la app se la puede matar mientras nace un programa, y se quedaba parado para siempre. Está arreglado para los agentes, en `tg-pty`; para git, no (nota 0003, «Decisiones (2026-12-27), nacer dentro del job»). Por eso el proceso que hace de app va en un `tg_pty::Program`: lo que deje muere al acabar la prueba.
+
+### 3. Sin conversación que seguir
+
+| Caso | Qué hace | Qué se dice |
+|---|---|---|
+| No llegó a trabajar, y se paró o se cerró bien | Empieza otra | `Opening::New`: no se ha perdido nada |
+| Trabajó en una carpeta que eligió el usuario, y el agente solo sabe seguir la última (Codex y opencode) | Empieza otra | `Opening::NotResumed` |
+| Mataron la app antes de escribirle nada, Codex u opencode | Se le pide seguir, y empieza otra él solo | Lo dice el agente. Termigod no lo sabe: `Opening::Resumed` |
+| Lo mismo, Claude Code | Dice que no la hay y acaba con el código 1. Al reanudarla, la busca por su identificador, y tampoco. Hay que pedir una nueva | La fase, y su terminal |
+
+**La última fila no cumple lo que pide el plan**, «empieza otra, y se dice». No se ha cambiado: que `claude --continue` acabe si no hay ninguna es lo que se ha supuesto, porque su documentación no lo dice (nota 0015, «paquete P37», punto 3), y empezar otra cuando algo falla puede dejar atrás una que sí existe. Lo contesta P50. **P44 tiene que ofrecer las dos cosas**, seguir y empezar una nueva, en una sesión que ha acabado mal.
+
+### 4. Los archivos trampa
+
+La carpeta de usuario de mentira tiene lo que guardan ahí los tres agentes, y el repositorio y la carpeta sin worktree en la que trabajan las demás sesiones, lo que un proyecto puede traer para ellos (`tests/sesiones/traps.rs`). Al acabar cada prueba de `tests/sesiones/`, también las de P41 y las de matar la app, se mira la carpeta entera: que nada haya cambiado, ni de contenido ni de fecha, que no falte nada y que no haya aparecido nada. No hay una prueba aparte que lo ejecute todo otra vez. Los worktrees no se miran así, porque en ellos trabajan los agentes y las propias pruebas: un archivo de más lo notan las tres que cuentan los cambios de git, `una_tarea_entera`, `una_carpeta_sin_sesion_tambien_se_quita_preguntando` y `una_que_no_cuenta_nada_sale_sin_estado_y_funciona` *[medido]*. Que no se **leen** no lo ve ninguna.
+
+### 5. Cómo están escritas
+
+- **Ninguna compara un tiempo con un número pequeño.** La única que mira el reloj comprueba que cerrar no pasa de los 35 segundos de `MAX_CLOSE`, y tarda cuatro. Donde un agente puede no salir a tiempo con la máquina a tope no se comprueba su código.
+- **De la salida grande no se espera a que pasen los 100 MiB**: con 24 bucles de CPU tardaron más de un minuto. Se escriben 1.000 para que no acaben antes que el aviso, y se mira que después sigue escribiendo. **Lo que prueba es eso**, que el aviso llega mientras la otra escribe, con un minuto de tope, y no cuánto tarda: con el hilo del núcleo parado tres segundos por cada cosa que le llega de un terminal, también pasa *[medido]*.
+- **Cada prueba repasa todas las fotos que ha recibido**, y no solo la última: así se ve el orden de los estados.
+- **Cada prueba estrena su carpeta.** Se llamaba como su número de proceso, y si ya estaba valía. Windows los repite, y a la que matan deja la suya: una de sesiones falló así una vez, al empezar *[medido]*, y otra que lo parecía, sin el mensaje guardado. Vale para todas las de `tg-core` que usan `tests/programas/support.rs`, también con `cargo test`, que las ejecuta todas en un proceso.
+
+### 6. Medido, y sin comprobar
+
+En Windows, con otros agentes compilando a la vez:
+
+- **Son 12 pruebas nuevas**, 113 en `tg-core`. `cargo nextest run -p tg-core` tarda unos 6 s. Sola, la que más, 3,5 s: los tres segundos que tiene un agente para salir.
+- **Las de `tests/sesiones/` pasan 73 veces seguidas** sin más carga que la de los demás, y doce más tras la revisión, con `cargo test`. Con 24 bucles de CPU pasan de tardar 5 s a entre 40 y 120. Así fallan algunas veces por el plazo de un minuto o por los dos de cargo-nextest, también las que ya estaban en P41: lo que tarda es lanzar git.
+- **Con 22 cambios a propósito** en una copia, de uno en uno, se notan los 22: 20 con las pruebas de la batería; otro, relanzar las sesiones sin que nadie lo pida, después de afinar una; y que el job no mate al cerrarse solo lo nota la de `tg-pty`, porque a `fake-agent` lo mata también el cierre de su consola. Tras la revisión, dos más: que Termigod escriba en la carpeta sin worktree de una sesión lo notan siete; y con un segundo de espera delante de cada guardado, las dos de matar la app pasan, que antes fallaban.
+- **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), sin bajar nada, en `tg-core` y en `tg-pty`.
+- **Sin comprobar**: nada se ha ejecutado en Linux ni en macOS, y ningún agente de verdad ha pasado por aquí.

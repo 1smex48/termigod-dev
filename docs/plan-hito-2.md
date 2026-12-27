@@ -29,14 +29,14 @@ Los cuatro primeros son los de `docs/plan.md:309`. Los demás salen de `docs/ide
 
 | # | Criterio | Cómo se comprueba | Qué falta para poder comprobarlo |
 |---|---|---|---|
-| 1 | Tres sesiones en paralelo en tres worktrees | (a) Un test de `tg-core` abre tres con `fake-agent`, en un repositorio temporal: tres carpetas y tres ramas distintas, cada una con su estado, y lo que escribe una no aparece en las otras. En los cuatro runners. (b) En esta máquina, con la app y al menos dos agentes de verdad (P50) | Todo: P31 a P42. Para (b), el permiso del punto 2 de «Lo que es del usuario» |
-| 2 | Matar y relanzar la app las restaura | (a) Un test lanza el núcleo en otro proceso, lo mata sin avisar con tres sesiones en marcha, arranca otro sobre los mismos datos y comprueba que están las tres, en su carpeta y su rama, y que cada `fake-agent` ha recibido los argumentos de reanudar. (b) Con la app: `Stop-Process -Force` y volver a abrir (P50) | P40 a P42; para (b), P45 y P48 |
+| 1 | Tres sesiones en paralelo en tres worktrees | (a) Un test de `tg-core` abre tres con `fake-agent`, en un repositorio temporal: tres carpetas y tres ramas distintas, cada una con su estado, y lo que escribe una no aparece en las otras. En los cuatro runners. (b) En esta máquina, con la app y al menos dos agentes de verdad (P50) | (a) está escrito y pasa en Windows (P42): falta el CI. Para (b), el permiso del punto 2 de «Lo que es del usuario» |
+| 2 | Matar y relanzar la app las restaura | (a) Un test lanza el núcleo en otro proceso, lo mata sin avisar con tres sesiones en marcha, arranca otro sobre los mismos datos y comprueba que están las tres, en su carpeta y su rama, y que cada `fake-agent` ha recibido los argumentos de reanudar. (b) Con la app: `Stop-Process -Force` y volver a abrir (P50) | (a) está escrito y pasa en Windows (P42): falta el CI. Para (b), P45 y P48 |
 | 3 | Un worktree con una ruta de 300 caracteres en Windows funciona o falla con un aviso claro | Son dos casos, porque git los trata distinto (ver «Rutas largas»). Si los 300 son los de la **carpeta** del worktree, Termigod lo dice antes de tocar el disco, con el máximo y qué cambiar. Si son los de un **archivo** de dentro, el worktree se crea, el archivo está en el disco y se avisa. Tests de `tg-worktree` en los dos runners de Windows | Nada: P32 y P33, y los dos runners de Windows en verde *[ejecución 52136246653]* |
-| 4 | La batería de `fake-agent` pasa en los tres sistemas | Los guiones de P42, en `cargo nextest run -p tg-core`, en los cuatro runners | P37 y P42 |
+| 4 | La batería de `fake-agent` pasa en los tres sistemas | Los guiones de P42, en `cargo nextest run -p tg-core`, en los cuatro runners | Pasa en Windows (P42): falta el CI |
 | 5 | El estado que se ve es el que dice el agente | Una tabla de P38 con lo que contó cada agente de verdad en cada momento, al lado de lo que enseñó la barra | El permiso del punto 2 |
 | 6 | Un aviso del sistema llega cuando una sesión necesita respuesta con la app sin foco, y al pulsarlo se va a esa sesión | Un test con la plataforma de mentira de GPUI, y una vez a mano en Windows (P50) | P48 |
 | 7 | La barra no gasta en reposo | Con una sesión en «trabajando» que no escribe nada: como mucho 2 renders por segundo con la ventana activa, y 0 sin foco (`docs/identidad-visual.md:392`). Y se apunta lo que sube la CPU, que hasta ahora es una estimación (`:397`) | P44 y P50 |
-| 8 | Termigod no lee ni escribe nada de los agentes | Un test ejecuta la batería con una carpeta de usuario de mentira, con archivos trampa donde guardan lo suyo los tres agentes, y comprueba que no ha cambiado ninguno ni ha aparecido otro. Que no se **leen** no lo ve un test: lo mira la revisión de cada paquete, buscando esas rutas en el código | P42 |
+| 8 | Termigod no lee ni escribe nada de los agentes | Un test ejecuta la batería con una carpeta de usuario de mentira, con archivos trampa donde guardan lo suyo los tres agentes, y comprueba que no ha cambiado ninguno ni ha aparecido otro. Que no se **leen** no lo ve un test: lo mira la revisión de cada paquete, buscando esas rutas en el código | Pasa en Windows, en todas las pruebas de sesiones de `tg-core` (P42): falta el CI |
 | 9 | `cargo xtask check`, `vt-suite` y `bench --quick`, en verde | CI en los cuatro runners. Ninguna cuenta de instrucciones sube más de un 2 % sin decirlo | Que esté todo lo anterior |
 | 10 | El usuario ha visto lo nuevo pintado | La app, en los dos modos: los puntos 4 y 5 de `docs/identidad-visual.md:524-534`, y las propuestas de este hito, que están en el punto 5 de «Lo que es del usuario» | P44 a P48 |
 | 11 | Una semana de uso propio en Windows, con sesiones | Lo hace el usuario (`docs/plan.md:419`). Los fallos se arreglan o se apuntan con su causa antes de cerrar | Todo lo anterior |
@@ -376,7 +376,7 @@ El tamaño está en días, con la misma medida que en el hito 1, para poder comp
   | Reanudar sin conversación | Empieza otra, y se dice |
   | 100 MiB de salida en una mientras otra pide permiso | El aviso de la segunda no espera |
   | Archivos trampa donde guardan lo suyo los agentes | Criterio 8 |
-- **Hecho cuando**: `cargo nextest run -p tg-core` en local; los criterios, en los cuatro runners. Ningún guion tarda más de 5 segundos sin decir por qué.
+- **Hecho cuando**: `cargo nextest run -p tg-core` en local; los criterios, en los cuatro runners. Ningún guion tarda más de 5 segundos sin decir por qué. **Hecho en local el 2026-12-27**, por delegación del usuario (nota 0010, «Decisiones (2026-12-27), paquete P42», con la prueba de cada fila). Lo que se aparta de lo de arriba: a Claude Code, si la app muere antes de que se le escriba nada, hay que pedirle una conversación nueva; no empieza otra él solo, y P44 tiene que ofrecerlo. El número de proceso de un agente no se apunta en `sessions.json`. Salió un fallo de `tg-pty`, arreglado para los agentes y no para git (nota 0003, «Decisiones (2026-12-27), nacer dentro del job»): lo de git es un cambio aparte, antes de P50. Falta el CI.
 
 ### Fase C. La interfaz
 
@@ -444,7 +444,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
 
 #### P50. En una ventana, y las medidas
 
-- **Depende de**: P48; con agentes de verdad, del permiso. **Tamaño**: 1 a 2.
+- **Depende de**: P48, y de un cambio aparte en `tg-pty`, que `Program` cree el proceso dentro de su job (nota 0003, «Decisiones (2026-12-27), nacer dentro del job»): sin él, al matar la app puede quedar un git parado para siempre; con agentes de verdad, del permiso. **Tamaño**: 1 a 2.
 - **Qué**: guiones nuevos en `docs/decisions/0014-datos/`, como los del hito 1, con `fake-agent`: tres sesiones, matar la app y volver, el anillo, un aviso, el selector. Los renders y la CPU con una sesión trabajando (criterio 7), la memoria con tres sesiones, y el arranque con tres por reanudar. Y a mano, con permiso, lo mismo con al menos dos agentes de verdad, y los dos casos con otra cosa trabajando (P34): una orden en segundo plano cuando el agente ya ha acabado, y una petición de permiso mientras algo sigue.
 - **Hecho cuando**: las cifras están en la nota 0017, separando lo medido de lo deducido.
 
@@ -535,7 +535,7 @@ Lo que se decidió cuando era privado, y lo que queda de ello *[decidido aquí]*
 | Reanudar abre la conversación que no es | P38, o el usuario lo ve | Reanudar por identificador donde lo haya, y preguntar donde no |
 | Una sesión con algo en segundo plano no sale nunca de «trabajando» | P50, o la semana de uso | Es lo que dice el agente, y se enseña así. Si molesta, y P50 ve cómo distinguir que la raíz solo espera a sus hijos, se añade esa regla a la definición de ese agente |
 | La confianza se pide en cada worktree nuevo, y no una vez por repositorio | P38, pregunta 4; o el usuario se queja en la semana de uso | Reutilizar worktrees de tareas acabadas. No se escribe en la configuración del agente para saltársela |
-| Un agente se queda vivo en Linux o macOS al matar la app, y se reanuda otro encima | El guion de matar, en esos runners | Apuntar su número de proceso en `sessions.json` y no reanudar mientras viva |
+| Un agente se queda vivo en Linux o macOS al matar la app, y se reanuda otro encima | El guion de matar, en esos runners (P42), y P50 con los de verdad: en macOS se quedaría uno que no haga caso de SIGHUP | Apuntar su número de proceso en `sessions.json` y no reanudar mientras viva |
 | Git le rompe una escritura al agente | Un error 1224, o «Failed to write file», en Codex | No ejecutar `git status` mientras algo trabaja ya lo evita casi siempre. Si no, quitar la consulta automática y dejar solo la manual |
 | El repositorio sigue privado y el CI no llega (ya no aplica: es público desde el 2026-12-27) | — | — |
 | Los agentes no escriben la interfaz con fiabilidad | Más del 30 % de los cambios de interfaz con más de tres iteraciones. En el hito 1 van 14 cambios, ninguno con más de dos *[medido con `git log`]* | `docs/plan.md:396` |
