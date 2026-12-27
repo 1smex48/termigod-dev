@@ -550,3 +550,13 @@ Lo decidió un agente por delegación del usuario. Los tres trabajos corrieron e
 - **Ahora, si no la encuentra, coge la de las macros**, `gpui-pre-macros`, que el kit pide siempre. Cada `gpui-pre` pide las suyas en su misma versión exacta. Esa noche habría probado la 0.3.16.
 - **Y lo dice**, en su registro y en el informe: que el kit ya no usa `gpui-pre` de serie, con cuál se prueba y que, si no compila, se mire primero si hay que pedírsela en sus `features`. El canario no se la pide: cambia versiones y nada más.
 - **No se sabe todavía si la combinación encaja y compila.** Aquí no se ha bajado nada; lo dirá la próxima ejecución. Las versiones fijadas no cambian.
+
+## Decisiones (2026-12-27), los tests cortados que `check` daba por buenos
+
+Lo decidió un agente por delegación del usuario.
+
+- **Qué pasó.** En un equipo, un antivirus mató a cargo-nextest cuando llevaba 2685 tests de 3083. El proceso quedó con código 0, y `check`, que solo miraba eso, escribió «tests: correcto» y acabó bien *[medido una vez]*. Los 398 que faltaban no los pasó nadie.
+- **Ahora el paso «tests» exige también la última línea de cargo-nextest**, la que empieza por `Summary`, y que diga que los ha pasado todos: si se corta pone «2685/3083», y si lo matan no la escribe. Está en `xtask/src/nextest_run.rs`.
+- **Lo que cuesta.** Para leer esa línea, cargo-nextest escribe en una tubería y no en el terminal, así que en local ya no salen su barra de progreso ni sus colores. En el CI sale lo mismo que antes.
+- **Un programa que un test deje en marcha no hace esperar a `check`**, aunque tenga la tubería abierta: cuando cargo-nextest acaba, se lee lo que quede y se sigue.
+- **Los demás pasos siguen mirando solo el código de salida.** Con los doctests, clippy y cargo-deny podría pasar lo mismo si los matan así; no se ha visto, y no tienen una última línea que lo diga igual de claro.

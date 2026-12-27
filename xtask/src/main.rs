@@ -27,6 +27,7 @@ mod mutants;
 mod native;
 mod native_tools;
 mod nextest_config;
+mod nextest_run;
 #[cfg(test)]
 mod nightly;
 mod owners;
@@ -41,6 +42,7 @@ mod tools;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
@@ -384,7 +386,12 @@ fn check() -> Result<(), String> {
     })?;
     // Detrás de clippy, que ya ha bajado las dependencias: este va sin red.
     step("programa de los tests", || cargo(&root, &FAKE_AGENT_ARGS))?;
-    step("tests", || tool(&root, &tools::NEXTEST, &NEXTEST_ARGS))?;
+    step("tests", || {
+        let mut command = tools::NEXTEST.command(&cargo_program(), &root);
+        command.args(NEXTEST_ARGS);
+        let line = format!("cargo nextest {}", NEXTEST_ARGS.join(" "));
+        nextest_run::run(command, &line, io::stderr())
+    })?;
     step("doctests", || cargo(&root, &DOCTEST_ARGS))?;
     // Al final, porque es el único que necesita red.
     step("deny: avisos de seguridad", || {
