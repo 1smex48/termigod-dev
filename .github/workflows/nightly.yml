@@ -14,7 +14,7 @@ name: Trabajos nocturnos
 #   schedule:
 #     - cron: "23 2 * * *"
 #
-# Lo que tardarían, estimado con los tiempos del CI y sin haber lanzado ninguno: la entrada
+# Lo que tardarían, estimado con los tiempos del CI y sin que haya acabado ninguno: la entrada
 # aleatoria, 35 minutos; los mutantes, 70; y el canario, de 4 a 16, o el doble cuando falle, porque
 # lo repite con las versiones fijadas.
 #

@@ -20,8 +20,17 @@
 //! sin notar, el comando acaba bien. Solo falla si no pudo probar, y no haber probado ninguno
 //! es no haber podido: si no, saldría bien todas las noches sin mirar nada.
 //!
-//! Los tests los lanza cargo-nextest con la configuración que usa `check`, menos una
-//! cosa: para en el primero que falla, porque uno ya nota el cambio.
+//! Los tests los lanza cargo-nextest con la configuración que usa `check`, menos dos
+//! cosas: para en el primero que falla, porque uno ya nota el cambio, y cada uno tiene un
+//! tope de memoria.
+//!
+//! **El tope de memoria.** Hay cambios que hacen que un test pida memoria sin parar, y sin
+//! tope la máquina se queda sin ella antes de que al test se le acabe el tiempo. Un runner
+//! murió entero por falta de memoria, sin dejar ni el registro, y lo más probable es que
+//! fuera por eso. El tope lo pone `prlimit`, que viene con Linux y no pide ningún permiso,
+//! delante de cada test ([`memory_cap`]). Al que lo pasa no le dan más, muere y cuenta como
+//! que ha notado el cambio. A cargo-mutants y a lo que compila no les toca. Es de cada
+//! proceso: no para a un test que lance procesos sin parar.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -39,7 +48,7 @@ use crate::{metadata, tools};
 const USAGE: &str = "uso: cargo xtask mutants NÚMERO MINUTOS RESUMEN, con el número de la \
                      ejecución, los minutos que puede durar y el archivo del resumen";
 
-/// En cuántos trozos se reparten los cambios. Es una estimación, sin haber lanzado
+/// En cuántos trozos se reparten los cambios. Es una estimación, sin que haya acabado
 /// todavía ninguna pasada: unos 4.000 cambios, y 100 en una hora. La primera dice cuántos
 /// hay de verdad en su trozo.
 ///
@@ -52,6 +61,11 @@ const OUTPUT: &str = "target/mutants";
 
 /// Cuántos cambios sin notar se escriben en el resumen. Los demás, en el artefacto.
 const SHOWN: usize = 100;
+
+/// Lo más que puede pedir cada proceso de un test: 2 GiB. El que más pide sin cambiar nada
+/// se queda en 0,33 (medido en Windows), y los cuatro que van a la vez, uno por núcleo,
+/// ocupan la mitad de los 16 GB del runner.
+const MEMORY: u64 = 2 << 30;
 
 /// Los argumentos fijos de `cargo mutants`. Detrás van el trozo y, tras `--`, los de
 /// cargo-nextest.
@@ -142,8 +156,23 @@ fn command(cargo: &OsStr, root: &Path, number: u64, minutes: u64) -> Command {
         .current_dir(root)
         // Los tests no usan la red, y un cambio no tiene por qué dársela a cargo.
         .env("CARGO_NET_OFFLINE", "true");
+    let (variable, runner) = memory_cap();
+    command.env(variable, runner);
     tools::remove_variables(&mut command);
     command
+}
+
+/// La variable de entorno con la que cargo-nextest lanza cada test a través de otro
+/// programa, y ese programa: el que pone el tope de [`MEMORY`].
+///
+/// `--data` cuenta lo que un proceso puede escribir y es solo suyo, y no las direcciones que
+/// reserva sin usarlas, como hace la biblioteca de C con cada hilo.
+fn memory_cap() -> (String, String) {
+    let arch = std::env::consts::ARCH.to_ascii_uppercase();
+    (
+        format!("CARGO_TARGET_{arch}_UNKNOWN_LINUX_GNU_RUNNER"),
+        format!("prlimit --data={MEMORY} --"),
+    )
 }
 
 /// Los argumentos de `check` para cargo-nextest, menos [`NOT_FROM_CHECK`].
@@ -331,6 +360,14 @@ mod tests {
                 .get_envs()
                 .any(|(name, value)| name == "CARGO_NET_OFFLINE" && value == Some("true".as_ref()))
         );
+        // El tope va delante de cada test, y no de cargo-mutants ni de lo que compila.
+        let (variable, runner) = memory_cap();
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == variable.as_str() && value == Some(runner.as_ref()))
+        );
+        assert!(!args.contains(&"prlimit"), "{args:?}");
         // cargo-nextest pone las suyas a este mismo test: ahí hay algo que quitar.
         for (name, _) in std::env::vars_os().filter(|(name, _)| tools::is_tool_variable(name)) {
             assert!(
@@ -338,6 +375,50 @@ mod tests {
                 "{name:?}"
             );
         }
+    }
+
+    /// Lo que cargo-nextest lee: la variable, con la arquitectura de esta máquina, y una
+    /// orden que parte por los espacios.
+    #[test]
+    fn el_tope_de_memoria_va_como_lo_lee_cargo_nextest() {
+        let (variable, runner) = memory_cap();
+        if cfg!(target_arch = "x86_64") {
+            assert_eq!(variable, "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER");
+        }
+        assert_eq!(runner, "prlimit --data=2147483648 --");
+    }
+
+    /// Con el `prlimit` de verdad, y sin gastar la memoria: solo se pide.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn con_el_tope_un_test_que_pide_de_mas_falla_y_los_demas_no() {
+        const ASK: &str = "TERMIGOD_XTASK_MEMORY";
+        if let Some(bytes) = std::env::var_os(ASK) {
+            let bytes = bytes.to_str().unwrap().parse().unwrap();
+            // Como cualquier test: si no se la dan, el proceso muere.
+            std::hint::black_box(Vec::<u8>::with_capacity(bytes));
+            return;
+        }
+        let (_, runner) = memory_cap();
+        let mut runner = runner.split_whitespace();
+        let program = runner.next().unwrap();
+        let limit = usize::try_from(MEMORY).unwrap();
+        let ask = |bytes: usize| {
+            Command::new(program)
+                .args(runner.clone())
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("mutants::tests::con_el_tope_un_test_que_pide_de_mas_falla_y_los_demas_no")
+                .env(ASK, bytes.to_string())
+                .output()
+                .unwrap()
+        };
+        let small = ask(limit / 2);
+        assert!(small.status.success(), "{small:?}");
+        let big = ask(limit);
+        assert!(!big.status.success(), "{big:?}");
+        let said = String::from_utf8_lossy(&big.stderr);
+        assert!(said.contains("memory allocation of"), "{said}");
     }
 
     /// El número sube también con las ejecuciones que solo lanzan otro trabajo. Aunque se
