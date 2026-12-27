@@ -18,6 +18,7 @@ mod deny_config;
 mod dist;
 mod gpui_canary;
 mod hashes;
+mod icon;
 mod installer;
 mod layers;
 mod lints;
@@ -122,6 +123,9 @@ Comandos:
                                  --for-testing, que deja escrito dentro que no se puede
                                  repartir. En otros sistemas no hace nada. `check` no lo
                                  ejecuta.
+  icon                           Dibuja el icono de la app y lo guarda en
+                                 crates/bins/tg-app/assets/termigod.ico, que está en git. Un
+                                 test falla si el guardado no es el que se dibuja.
   installer                      Hace el instalador de Windows con lo que dejó `dist`, sin
                                  firmar, en target/dist/installer/. Baja vpk, de Velopack, a
                                  target/vpk/ (147 MB), lo comprueba y lo ejecuta. Necesita red,
@@ -209,6 +213,7 @@ fn run_in(
         Some("build-ghostty") => build_ghostty::run(rest, &workspace_root()),
         Some("third-party") => third_party::run(&cargo_program(), root, rest),
         Some("dist") => dist::run(&cargo_program(), root, rest),
+        Some("icon") => icon::run(root, rest),
         Some("installer") => installer::run(root, rest),
         Some("mutants") => mutants::run(&cargo_program(), root, rest, ci),
         Some("gpui-canary") => gpui_canary::run(&cargo_program(), root, rest, ci),

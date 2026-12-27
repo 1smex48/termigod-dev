@@ -10,7 +10,8 @@
 #   1. el instalador o el desinstalador no acaban bien, o tardan más de tres minutos;
 #   2. en la carpeta instalada falta algo de target/dist/app, sobra algo o algo es distinto;
 #   3. la app no dice la versión que se le da, o no contesta con un 0 a los avisos de Velopack;
-#   4. no queda el acceso directo del menú Inicio ni la entrada en las aplicaciones instaladas;
+#   4. no queda el acceso directo del menú Inicio, o es de otra app para Windows, ni la entrada en
+#      las aplicaciones instaladas;
 #   5. al instalar encima o al desinstalar cambian los datos del usuario;
 #   6. al desinstalar queda algo de lo instalado.
 # No abre la ventana de la app: el instalador, con --silent, tampoco la abre al acabar.
@@ -27,6 +28,8 @@ if ($env:GITHUB_ACTIONS -ne 'true') {
 $packId = 'TermigodApp'
 $title = 'Termigod'
 $authors = 'Termigod'
+# El que pone Velopack en el acceso directo, y con el que se presenta la app.
+$appId = 'velopack.TermigodApp'
 
 $dist = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../target/dist'))
 $app = Join-Path $dist 'app'
@@ -110,6 +113,10 @@ function Assert-Installed {
     }
 
     Assert (Test-Path $shortcut) 'Falta el acceso directo del menú Inicio.'
+    $programs = (New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut))
+    $link = $programs.ParseName((Split-Path $shortcut -Leaf))
+    $identity = $link.ExtendedProperty('System.AppUserModel.ID')
+    Assert ($identity -ceq $appId) "El acceso directo es de «$identity», y la app dice que es «$appId»."
     Assert (-not (Test-Path $desktop)) 'Hay un acceso directo en el escritorio.'
     $registered = Get-ItemProperty $entry
     Assert ($registered.DisplayName -ceq $title) "En las aplicaciones instaladas se llama «$($registered.DisplayName)»."

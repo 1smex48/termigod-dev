@@ -21,10 +21,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::dist;
 use crate::hashes::{Pinned, sha256_hex};
 use crate::native::{self, Archive};
 use crate::native_tools::{SystemTools, Tools};
+use crate::{dist, icon};
 
 const USAGE: &str = "uso: cargo xtask installer, sin argumentos";
 
@@ -34,6 +34,11 @@ const USAGE: &str = "uso: cargo xtask installer, sin argumentos";
 /// No puede ser `Termigod`, que es donde la app guarda las disposiciones, las grabaciones y el
 /// registro de fallos: al instalar encima y al desinstalar, Velopack borra la carpeta entera.
 /// Cambiarlo cuando ya haya alguien con la app instalada es, para Velopack, otro programa.
+///
+/// De él saca Velopack el identificador que pone en el acceso directo, `velopack.TermigodApp`
+/// (`GetAppUserModelId`, en `src/lib-csharp/Util/CoreUtil.cs`), y la app tiene que presentarse con
+/// ese mismo: es el de `crates/bins/tg-app/src/alerts.rs`. Lo mira un test, y el guion que prueba el
+/// instalador, en el acceso directo de verdad.
 const PACK_ID: &str = "TermigodApp";
 /// Cómo se llama en el menú Inicio y en la lista de aplicaciones instaladas.
 const TITLE: &str = "Termigod";
@@ -90,7 +95,8 @@ pub fn run(root: &Path, args: &[OsString]) -> Result<(), String> {
     let download = |url: &str, size| SystemTools.download(url, size);
     let vpk = install_vpk(&root.join("target").join("vpk"), &VPK, launch, download)?;
     let output = dist::directory(root).join("installer");
-    let (installer, bytes) = pack(&vpk, &app, &output, &version, launch)?;
+    let icon = root.join(icon::FILE);
+    let (installer, bytes) = pack(&vpk, &app, &icon, &output, &version, launch)?;
     println!(
         "installer: Termigod {version}, sin firmar, en {}\n  {} bytes, SHA-256 {}",
         installer.display(),
@@ -192,29 +198,32 @@ fn install_arguments(tool: &Path, sources: &Path) -> Vec<OsString> {
 fn pack(
     vpk: &Path,
     app: &Path,
+    icon: &Path,
     output: &Path,
     version: &str,
     launch: impl Fn(&Path, &[OsString]) -> Result<(), String>,
 ) -> Result<(PathBuf, Vec<u8>), String> {
     // Con lo de antes delante, `vpk` pregunta si se sigue o hace una actualización a medias.
     native::remove(output)?;
-    launch(vpk, &pack_arguments(app, output, version))?;
+    launch(vpk, &pack_arguments(app, icon, output, version))?;
     let installer = output.join(format!("{PACK_ID}-win-Setup.exe"));
     let bytes = native::read_regular(&installer)
         .map_err(|problem| format!("`vpk` no ha dejado {}: {problem}", installer.display()))?;
     Ok((installer, bytes))
 }
 
-/// Lo que se le pide a `vpk`. Lo que falta aquí es lo de serie (ver `is_vpk_variable`), y dos
-/// cosas son a propósito: no se le da un icono, porque todavía no hay, ni con qué firmar.
-fn pack_arguments(app: &Path, output: &Path, version: &str) -> Vec<OsString> {
-    let options: [(&str, &OsStr); 9] = [
+/// Lo que se le pide a `vpk`. Lo que falta aquí es lo de serie (ver `is_vpk_variable`), y una cosa
+/// es a propósito: no se le da con qué firmar. El icono es el del instalador y el de `Update.exe`,
+/// que es el que desinstala; el acceso directo usa el que lleva el programa.
+fn pack_arguments(app: &Path, icon: &Path, output: &Path, version: &str) -> Vec<OsString> {
+    let options: [(&str, &OsStr); 10] = [
         ("--packId", PACK_ID.as_ref()),
         ("--packVersion", version.as_ref()),
         ("--packDir", app.as_ref()),
         ("--mainExe", dist::PROGRAM.as_ref()),
         ("--packTitle", TITLE.as_ref()),
         ("--packAuthors", AUTHORS.as_ref()),
+        ("--icon", icon.as_ref()),
         ("--runtime", RUNTIME.as_ref()),
         ("--shortcuts", SHORTCUTS.as_ref()),
         ("--outputDir", output.as_ref()),
@@ -320,12 +329,26 @@ mod tests {
 
     #[test]
     fn a_vpk_se_le_dice_todo_y_no_se_le_pide_nada_de_mas() {
-        let arguments = pack_arguments("la app".as_ref(), "fuera".as_ref(), "0.1.0-dev.5");
+        let [app, icon, output] = ["la app", "i.ico", "fuera"].map(Path::new);
+        let arguments = pack_arguments(app, icon, output, "0.1.0-dev.5");
         let expected = "pack|--packId|TermigodApp|--packVersion|0.1.0-dev.5|--packDir|la app|\
                         --mainExe|termigod.exe|--packTitle|Termigod|--packAuthors|Termigod|\
-                        --runtime|win10.0.26100-x64|--shortcuts|StartMenuRoot|--outputDir|fuera|\
+                        --icon|i.ico|--runtime|win10.0.26100-x64|--shortcuts|StartMenuRoot|--outputDir|fuera|\
                         --noPortable|--skip-updates";
         assert_eq!(arguments.join("|".as_ref()), expected);
+    }
+
+    /// La app se presenta con el identificador y el nombre del acceso directo. Con otros, en la
+    /// barra de tareas saldrían dos iconos, y los avisos del sistema no serían suyos.
+    #[test]
+    fn la_app_dice_que_es_la_del_acceso_directo() {
+        let alerts = source("crates/bins/tg-app/src/alerts.rs");
+        let line =
+            format!("const INSTALLED: (&str, &str) = (\"velopack.{PACK_ID}\", \"{TITLE}\");");
+        assert!(alerts.lines().any(|found| found == line), "{line}");
+        // Con una versión que se niega a empaquetar, dice que es otra.
+        assert!(alerts.contains("if version == \"0.0.0\" {\n        DEVELOPMENT\n"));
+        assert!(parse_version("Termigod 0.0.0\n").is_err());
     }
 
     #[test]
@@ -458,13 +481,13 @@ mod tests {
             fs::create_dir_all(&output).unwrap();
             fs::write(&file, "de antes").unwrap();
         };
-        let make =
-            |launch: Launch<'_>| pack("vpk".as_ref(), "app".as_ref(), &output, "1.0.0", launch);
+        let [vpk, app, icon] = ["vpk", "app", "i.ico"].map(Path::new);
+        let make = |launch: Launch<'_>| pack(vpk, app, icon, &output, "1.0.0", launch);
 
         before();
         let made = make(&|program, arguments| {
             assert_eq!(program, Path::new("vpk"));
-            assert_eq!(arguments, pack_arguments("app".as_ref(), &output, "1.0.0"));
+            assert_eq!(arguments, pack_arguments(app, icon, &output, "1.0.0"));
             assert!(!output.exists());
             fs::create_dir(&output).unwrap();
             fs::write(&file, "nuevo").unwrap();
@@ -601,6 +624,7 @@ mod tests {
             format!("$packId = '{PACK_ID}'"),
             format!("$title = '{TITLE}'"),
             format!("$authors = '{AUTHORS}'"),
+            format!("$appId = 'velopack.{PACK_ID}'"),
         ] {
             assert!(script.lines().any(|found| found == line), "{line}");
         }
@@ -686,6 +710,7 @@ mod tests {
             "Assert ($said -ceq \"Termigod $Version\") ",
             "Assert ($said -eq '') ",
             "Assert (Test-Path $shortcut) ",
+            "Assert ($identity -ceq $appId) ",
             "Assert (-not (Test-Path $desktop)) ",
             "Assert ($registered.DisplayName -ceq $title) ",
             "Assert ($registered.Publisher -ceq $authors) ",
