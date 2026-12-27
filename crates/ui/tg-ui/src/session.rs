@@ -32,12 +32,14 @@ use crate::{Theme, Tone, motion, sizes};
 ///
 /// Al pasar el ratón dice [lo que se sabe de más](session_detail). A un lector de pantalla
 /// le llegan el nombre y eso mismo, y no el icono ni lo añadido: eso lo cuenta quien lo
-/// pone.
+/// pone. Dentro de una fila que ya lo cuenta todo, con [`silent`](Self::silent).
 #[derive(IntoElement)]
 pub struct SessionStatus {
     id: ElementId,
     state: SessionState,
+    label: Option<SharedString>,
     on_accent: bool,
+    silent: bool,
     children: Vec<AnyElement>,
 }
 
@@ -47,7 +49,9 @@ impl SessionStatus {
         Self {
             id: id.into(),
             state,
+            label: None,
             on_accent: false,
+            silent: false,
             children: Vec::new(),
         }
     }
@@ -56,6 +60,26 @@ impl SessionStatus {
     pub fn on_accent(mut self, on_accent: bool) -> Self {
         self.on_accent = on_accent;
         self
+    }
+
+    /// Otras palabras en lugar del nombre del estado, para cuando lo que hay que decir no es uno:
+    /// que se está creando, por ejemplo. El icono y los colores siguen siendo los del estado.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Solo se ve: ni dice nada al pasar el ratón, ni le llega a un lector de pantalla. Es para
+    /// una fila que cuenta ella todo lo suyo.
+    pub fn silent(mut self) -> Self {
+        self.silent = true;
+        self
+    }
+
+    /// De qué color va lo que se le añade, para quien lo ponga fuera: en una línea que se parte
+    /// donde no cabe, por ejemplo.
+    pub fn rest_tone(state: SessionState, on_accent: bool, cx: &App) -> Tone {
+        Colors::of(state, Theme::of(cx), on_accent).rest
     }
 }
 
@@ -80,16 +104,21 @@ impl RenderOnce for SessionStatus {
             }
             .into_any_element(),
         };
-        let label = session_label(self.state);
+        // Con otras palabras, lo que se sabe del estado no viene a cuento.
+        let detail = session_detail(self.state).filter(|_| self.label.is_none());
+        let label = self.label.unwrap_or_else(|| session_label(self.state));
         div()
             .id(self.id)
-            // El nombre de una etiqueta es su valor: `aria_label` no se leería.
-            .role(Role::Label)
-            .aria_value(label.clone())
-            .when_some(session_detail(self.state), |line, detail| {
-                line.aria_description(detail)
-                    .tooltip_show_delay(motion::DELAY_TOOLTIP)
-                    .tooltip(move |window, cx| Tooltip::new(detail).build(window, cx))
+            .when(!self.silent, |line| {
+                // El nombre de una etiqueta es su valor: `aria_label` no se leería.
+                line.role(Role::Label).aria_value(label.clone()).when_some(
+                    detail,
+                    |line, detail| {
+                        line.aria_description(detail)
+                            .tooltip_show_delay(motion::DELAY_TOOLTIP)
+                            .tooltip(move |window, cx| Tooltip::new(detail).build(window, cx))
+                    },
+                )
             })
             .flex()
             .items_center()
@@ -472,6 +501,41 @@ mod tests {
                 exit_code: Some(code),
             };
             assert_eq!(session_label(state), label);
+        }
+    }
+
+    /// Con otras palabras no se dice nada del estado, y en silencio, nada de nada.
+    #[gpui::test]
+    fn se_le_pueden_cambiar_las_palabras_y_callarlo(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let mut heard = |line: SessionStatus| {
+                let line = line.render(window, cx).into_element();
+                let mut node = Default::default();
+                line.write_a11y_info(&mut node);
+                let texts = [node.value(), node.description()];
+                (line.a11y_role(), texts.map(|text| text.map(str::to_owned)))
+            };
+            let line = || SessionStatus::new("status", SessionState::Unknown);
+            let expected = [Some("creando".to_owned()), None];
+            assert_eq!(
+                heard(line().label("creando")),
+                (Some(Role::Label), expected)
+            );
+            assert_eq!(heard(line().silent()), (None, [None, None]));
+        });
+    }
+
+    #[gpui::test]
+    fn lo_de_fuera_va_del_color_de_lo_de_detras(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let theme = cx.read(Theme::of);
+        for state in ALL {
+            for on_accent in [false, true] {
+                let tone = cx.read(|cx| SessionStatus::rest_tone(state, on_accent, cx));
+                assert_eq!(tone, Colors::of(state, theme, on_accent).rest);
+            }
         }
     }
 

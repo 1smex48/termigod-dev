@@ -66,6 +66,9 @@ futures = { version = "0.3.31", default-features = false, features = ["std"] }
 # componiendo con un método de entrada, que todavía no ha pasado por el terminal. Ya
 # estaba en `Cargo.lock`, por las dependencias de GPUI.
 unicode-width = "0.2.3"
+# Dónde acaba una letra hecha de varios caracteres, para no cortar un nombre por la mitad de
+# una en `tg-ui`. También estaba ya en `Cargo.lock`, por GPUI.
+unicode-segmentation = "1.13.3"
 # El identificador de una conversación nueva de Claude Code, que tiene que ser un UUID. Sin
 # features: los bits al azar los da quien lo pide. Ya estaba en `Cargo.lock`, por GPUI.
 uuid = { version = "1.29.3", default-features = false }

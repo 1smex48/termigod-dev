@@ -19,6 +19,7 @@ tg-core.workspace = true
 tg-settings.workspace = true
 tg-types.workspace = true
 tg-vt.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

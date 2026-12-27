@@ -6767,6 +6767,7 @@ dependencies = [
  "tg-settings",
  "tg-types",
  "tg-vt",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -18,7 +18,11 @@
 //!   [`terminal_fallbacks`] dice de dónde salen los símbolos que no tiene la del terminal.
 //! - **Los mensajes**: [`show_message`] abre una ventana con un texto, para cuando no hay otra.
 //! - **El estado de una sesión**: [`SessionStatus`] lo enseña, con su icono y su nombre, y
-//!   [`session_label`] y [`session_detail`] dan solo las palabras.
+//!   [`session_label`] y [`session_detail`] dan solo las palabras. [`stop_question`] dice qué
+//!   hay que preguntar antes de parar una.
+//! - **Lo que escribe cualquiera**: [`names`] deja en una línea el nombre de una sesión o el de
+//!   una rama.
+//! - **Lo que se mueve una vez**: [`Passage`] y [`Fade`], para lo que sigue ahí después.
 //!
 //! Las decisiones, con sus motivos, están en `docs/decisions/0011-tg-ui.md`.
 //!
@@ -45,8 +49,11 @@ mod icons;
 mod kit;
 mod message;
 pub mod motion;
+mod movement;
+pub mod names;
 mod session;
 pub mod sizes;
+mod stopping;
 pub mod theme;
 mod working;
 
@@ -59,7 +66,9 @@ pub use bridge::listen;
 pub use contrast::{CellText, contrast};
 pub use fonts::{FontProblem, terminal_fallbacks};
 pub use message::show_message;
+pub use movement::{Fade, Passage};
 pub use session::{SessionStatus, session_detail, session_label};
+pub use stopping::{Stopping, stop_question};
 pub use theme::{Theme, Tone};
 
 /// La aplicación de GPUI para este sistema, sin arrancar y con los iconos que
