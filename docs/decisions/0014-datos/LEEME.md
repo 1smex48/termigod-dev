@@ -15,6 +15,10 @@ pwsh docs/decisions/0014-datos/guion.ps1 -Steps terminales
 | `foco` | Que un programa sabe si la ventana tiene el foco | 10 s |
 | `arranque-roto` | Abrir con los ajustes, el shell y la superficie mal, y corregirlo sin cerrar | 15 s |
 | `reposo` | Ocho ventanas de 10 s sin ningún render, con el foco y sin él, como pide `docs/identidad-visual.md` | 4 min |
+| `selector` | La primera vez: elegir la pantalla principal, cerrar sin elegir y que no vuelva a salir | 25 s |
+| `sesiones` | Tres sesiones a la vez en tres ramas, matar la app y volver a abrirla, y contestar a las que esperan | 50 s |
+| `sesion-trabajando` | Los renders y la CPU con una sesión trabajando que no escribe nada, y cerrar con ella en marcha | 110 s |
+| `avisos` | El anillo del panel que espera y el aviso de Windows, preguntándole a él | 30 s |
 
 Acaba con 0 si todo sale bien, con 1 si algo falla y con 3 si no ha empezado. Lo que no se puede comprobar solo queda en las capturas, en `target/ventana/<pasos>/`, junto a `perf.log`.
 
@@ -24,7 +28,9 @@ Acaba con 0 si todo sale bien, con 1 si algo falla y con 3 si no ha empezado. Lo
 - `raton` y `paleta` usan el portapapeles. Al acabar devuelven el texto, el HTML y el RTF que hubiera; otros formatos se pierden.
 - `raton` y `foco` usan el Vim y el less de Git para Windows, sin leer ni escribir la configuración de nadie.
 - Las coordenadas de `raton` y de `paleta` son las de la ventana de serie con la escala 1,25 y la disposición de fábrica de antes del 2026-12-27, que esos dos dejan guardada antes de abrir (`Set-OldLayout`). Los demás se abren con la de fábrica.
-- Todos se abren con la pantalla principal ya elegida, para que no salga el selector. Con el selector no hay ningún guion todavía.
+- Todos se abren con la pantalla principal ya elegida, para que no salga el selector. `selector` es la excepción.
+
+Los tres últimos usan `fake-agent` en el lugar de los agentes (`reparto.ps1`), con un repositorio propio y sin ninguna cuenta. Lo tiene que haber compilado antes algún test, como los de `tg-app`. Sus programas van en `termigod-reparto-…`, en la carpeta temporal, y los quita el guion siguiente.
 
 **Lo que no prueban:** un teclado y un ratón físicos, otras escalas, dos monitores, lo que tarda una tecla en verse y la CPU en reposo. Lo último es del paquete P28.
 

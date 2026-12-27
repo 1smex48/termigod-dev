@@ -308,3 +308,47 @@ Lo decidió un agente por delegación del usuario. Es lo mismo que en «el botó
 - **Mientras se buscan se guarda el sitio de tres**, que son los que conoce Termigod. Un test con el núcleo de verdad mira que sean esos.
 - **Puede moverse todavía** si a uno le pasa algo que no cabe en una línea, o si no se puede usar ninguno, que entonces se dice debajo. Y al saberse qué hay en la carpeta aparecen la rama y lo que se va a ejecutar, y los botones bajan: hasta entonces «Crear» está apagado.
 - Es una propuesta: la otra opción es poner los agentes al final, donde no empujan nada.
+
+## Decisiones (2026-12-28), paquete P50
+
+Las sesiones, en una ventana de verdad (`docs/plan-hito-2.md`, P50). Lo hizo un agente por delegación del usuario. Todo es con `fake-agent`: con agentes de verdad falta.
+
+- **Medido con:** Windows 11 x64 (10.0.26100), pantalla de 2560×1600 a 240 Hz con escala 1,25, `cargo build -p tg-app --release` y, a la vez, otros programas compilando.
+- **Los guiones** están en `docs/decisions/0014-datos/pasos/`: `selector`, `sesiones`, `sesion-trabajando` y `avisos`. Lo que comparten, en `reparto.ps1`. Los cuatro acaban sin fallos.
+
+### 24. Lo que se ha visto
+
+| Qué | Resultado |
+|---|---|
+| Tres sesiones a la vez, creadas con el teclado | Tres carpetas y tres ramas, y la del proyecto intacta. La orden de preparación, una vez en cada una |
+| Matar la app (`Stop-Process -Force`) con las tres trabajando | No queda ningún agente. Al abrirla vuelven las tres, y a cada una se le pide seguir su conversación |
+| Las que esperan | El contador dice cuántas; Ctrl+Mayús+R va a una y, al contestar, a la siguiente |
+| El anillo | Sale en el panel de la que espera si se ve y no tiene el foco, y se queda quieto. Se quita al ir a ella |
+| El aviso de Windows | Con la ventana detrás llega uno, con el nombre de la sesión, el del agente y qué espera, y nada de lo que ha escrito. Con la ventana delante, ninguno. Al ir a la sesión se retira |
+| Cerrar con una trabajando | La primera X pregunta. La segunda, pasado segundo y medio, cierra, y no queda ningún programa |
+| El selector | Sale la primera vez, sin nada en marcha debajo. Cerrar sin elegir no apunta nada y vuelve a salir. Después de elegir, no |
+
+El aviso se ha comprobado preguntándole a Windows los que tiene de la app (`ToastNotificationHistory`), que los apunta también cuando «No molestar» no deja que se vean. Con una compilación de desarrollo hay que preguntar por `TermigodApp.Development`.
+
+### 25. Las medidas
+
+| Qué | Medido |
+|---|---|
+| Renders con una sesión trabajando que no escribe nada, ventana delante | 20 en cada ventana de 10 s, doce de doce |
+| Lo mismo, con la ventana detrás | 0, doce de doce |
+| CPU de la app, ventana delante | Entre el 1,4 y el 2,3 % de un núcleo |
+| CPU de la app, ventana detrás | Entre el 1,0 y el 1,7 % |
+| De arrancar a la ventana abierta | De 196 a 234 ms, también con tres sesiones por reanudar |
+| Memoria privada, con un terminal y tres sesiones | 76 y 77 MB. Con un terminal solo eran 61 (nota 0014) |
+| Cada render | Mediana de 0,3 a 0,7 ms; percentil 99, de 1,5 a 2,5 |
+
+- **El criterio 7 se cumple**: como mucho 2 renders por segundo con la ventana activa, y ninguno sin ella.
+- **La CPU es con el contador de ciclos**, en ventanas de 10 s y con otros programas trabajando. El tope de reposo de `docs/identidad-visual.md`, un 2,5 % a 240 Hz, es para la app quieta; con una trabajando tampoco se ha pasado. Lo que añade el indicador no se ha separado de lo que ya gasta la app quieta.
+- **Cuatro ventanas y no ocho cada vez**, porque `fake-agent` vive como mucho 120 s.
+
+### 26. Lo que falta
+
+- **Con agentes de verdad**, todo: los estados que cuentan, reanudarlos, y los dos casos con otra cosa trabajando. Pide el permiso del usuario y que tenga la sesión iniciada en ellos.
+- **Ver el aviso en la pantalla y pulsarlo.** Que Windows lo tenga no dice cómo se ve, y que al pulsarlo la ventana pase delante solo está en un test con la plataforma de mentira.
+- **El cuadro del sistema** con el que se elige la carpeta, un lector de pantalla, otras escalas y dos monitores.
+- **Un detalle feo**: en el globo de una sesión, una ruta larga de Windows se parte detrás de «C:». Falta arreglarlo.
