@@ -79,6 +79,52 @@ impl Sandbox {
         Git::find(self.env.clone()).unwrap()
     }
 
+    /// El git de siempre, pero que en Linux y en macOS se queda parado cuando le toca quitar un
+    /// worktree, o abrirlo antes. Con los demás encargos cumple.
+    ///
+    /// Ahí, a uno sin plazo le puede dar tiempo a borrarlo todo antes de que se mire cómo va. En
+    /// Windows no hace falta: solo arrancar le cuesta decenas de milisegundos, y se mira nada
+    /// más lanzarlo.
+    #[cfg(unix)]
+    pub fn git_stuck_removing(&self) -> Git {
+        let path = std::env::var_os("PATH").unwrap();
+        let mut all = std::env::split_paths(&path).map(|folder| folder.join("git"));
+        let real = all.find(|git| git.is_file()).unwrap();
+        let real = real.to_str().unwrap().replace('\'', r"'\''");
+        let text = format!(
+            "#!/bin/sh\n\
+             case \"$1 $2\" in 'worktree unlock' | 'worktree remove') exec sleep 60 ;; esac\n\
+             exec '{real}' \"$@\"\n"
+        );
+        let bin = self.folder("parado");
+        write(&bin, "guion", &text);
+        // Lo escribe otro proceso: Linux no ejecuta un archivo que este acaba de escribir si
+        // otro hilo lanza un programa a la vez.
+        let (from, to) = (bin.join("guion"), bin.join("git"));
+        let copied = Command::new("cp").args([&from, &to]).status();
+        assert!(copied.unwrap().success());
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&to, mode).unwrap();
+        let folders = [bin].into_iter().chain(std::env::split_paths(&path));
+        let mut env = self.env.clone();
+        env.push(("PATH".into(), std::env::join_paths(folders).unwrap()));
+        Git::find(env).unwrap()
+    }
+
+    #[cfg(windows)]
+    pub fn git_stuck_removing(&self) -> Git {
+        self.git()
+    }
+
+    /// El git de siempre, con una configuración del usuario.
+    pub fn git_with_config(&self, text: &str) -> Git {
+        let file = self.folder.join("global");
+        fs::write(&file, text).unwrap();
+        let mut env = self.env.clone();
+        env.push(("GIT_CONFIG_GLOBAL".into(), file.into()));
+        Git::find(env).unwrap()
+    }
+
     /// Lo que se prueba. Cada uno es como otra app.
     pub fn worktrees(&self) -> Worktrees {
         self.worktrees_in(self.root(), &[])
@@ -207,6 +253,52 @@ impl Sandbox {
         self.run(repo, &["-c", "core.longpaths=true", "add", "-A"]);
         self.run(repo, &["commit", "-q", "-m", "x"]);
         self.run(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    /// Un clon parcial de `origin`, sin sacar sus archivos: tiene los commits y las carpetas, y
+    /// le falta lo que lleva cada archivo.
+    ///
+    /// Se monta a mano, sin `git clone --filter`: en el CI de macOS, uno hecho así tenía los
+    /// archivos, y no se sabe por qué.
+    #[track_caller]
+    pub fn partial_clone(&self, origin: &Path) -> PathBuf {
+        let repo = self.empty_repo("clon");
+        // Para poder pedírselos después.
+        self.run(origin, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", origin.to_str().unwrap().replace('\\', "/"));
+        for (key, value) in [
+            ("core.repositoryFormatVersion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.url", &url),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.partialCloneFilter", "blob:none"),
+        ] {
+            self.run(&repo, &["config", key, value]);
+        }
+        let all = self.run(origin, &["rev-list", "--objects", "--all"]);
+        let ids = all.lines().map(|line| line.split(' ').next().unwrap());
+        let is_file = |id: &&str| self.run(origin, &["cat-file", "-t", id]).trim() == "blob";
+        let (files, others): (Vec<_>, Vec<_>) = ids.partition(is_file);
+        assert!(!files.is_empty());
+        let list = self.path().join("objetos");
+        fs::write(&list, others.join("\n") + "\n").unwrap();
+        let pack = repo.join(".git/objects/pack/pack");
+        let mut command = self.command(origin, &["pack-objects", "-q"]);
+        let command = command.arg(&pack).stdin(fs::File::open(&list).unwrap());
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // Es lo que dice que lo que falte lo tiene el remoto.
+        let name = String::from_utf8(output.stdout).unwrap();
+        fs::write(format!("{}-{}.promisor", pack.display(), name.trim()), "").unwrap();
+        let head = self.run(origin, &["rev-parse", "HEAD"]);
+        self.run(&repo, &["update-ref", "refs/heads/main", head.trim()]);
+        repo
+    }
+
+    /// Lo que hay guardado en un repositorio, para saber si se ha bajado algo.
+    #[track_caller]
+    pub fn objects(&self, repo: &Path) -> String {
+        self.run(repo, &["count-objects", "-v"])
     }
 }
 

@@ -201,19 +201,11 @@ fn una_rama_que_ya_esta() {
 fn si_git_falla_a_medias_solo_queda_la_rama() {
     let sandbox = Sandbox::new();
     let origin = sandbox.repo();
-    sandbox.run(&origin, &["config", "uploadpack.allowFilter", "true"]);
-    let url = format!("file://{}", origin.to_str().unwrap().replace('\\', "/"));
-    let args = [
-        "clone",
-        "-q",
-        "--no-checkout",
-        "--filter=blob:none",
-        &url,
-        "clon",
-    ];
-    sandbox.run(sandbox.path(), &args);
-    let repo = sandbox.path().join("clon");
-    let error = sandbox.try_create(&repo, "x").unwrap_err();
+    let repo = sandbox.partial_clone(&origin);
+    let before = sandbox.objects(&repo);
+    let created = sandbox.try_create(&repo, "x");
+    assert_eq!(sandbox.objects(&repo), before, "se ha bajado algo");
+    let error = created.unwrap_err();
     assert!(error.to_string().contains("es un clon parcial"), "{error}");
     let worktrees = sandbox.worktrees();
     assert_eq!(worktrees.list(&repo).unwrap(), []);
