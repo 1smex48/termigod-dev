@@ -95,7 +95,7 @@ Powerline, los sextantes y braille van con la fuente, si los tiene.
 
 ### 7. La letra
 
-`font.family` y `font.size` de los ajustes. Si la familia no está instalada se usa la de ancho fijo del tema de GPUI Kit (`mono_font_family`), que el kit busca entre las instaladas de cada sistema. Con una que no existe, GPUI pondría la primera que encontrase, que no es de ancho fijo. **Lilex, la de serie, no viene todavía con la app**, así que hoy en Windows sale Consolas. Desde el 2026-12-25, `tg-ui` pone ahí la primera que haya de Lilex, Cascadia Mono y Consolas (nota 0011, «las familias de letra»).
+`font.family` y `font.size` de los ajustes. Si la familia no está instalada se usa la de ancho fijo del tema de GPUI Kit (`mono_font_family`), que el kit busca entre las instaladas de cada sistema. Con una que no existe, GPUI pondría la primera que encontrase, que no es de ancho fijo. **Lilex, la de serie, no venía todavía con la app**, así que entonces en Windows salía Consolas; viene desde el 2026-12-27 (nota 0011, «Decisiones (2026-12-27), las fuentes»). Desde el 2026-12-25, `tg-ui` pone ahí la primera que haya de Lilex, Cascadia Mono y Consolas (nota 0011, «las familias de letra»).
 
 `docs/identidad-visual.md`, punto 3, dice otra cosa: detrás de Lilex, Cascadia Mono y después Consolas, y Segoe UI Symbol y Segoe UI Emoji para los caracteres que falten. Esa lista no está en `tg-ui`, y aquí no se escribe: punto 11. **Desde el 2026-12-25 sí está, y se usa** (`tg_ui::terminal_fallbacks`): lo que no tiene la letra de la rejilla sale en Windows de Segoe UI Symbol si la celda es de una columna, y de Segoe UI Emoji si es de dos. Un `✔` sale así del color del texto, y no de colores y encogido. Lo fija `un_simbolo_de_una_columna_no_es_un_emoji`, con las letras de Windows y sin ventana; en una pantalla no se ha visto. No cuesta tiempo que se note: con la medida del punto 9, dos pasadas con la lista y dos sin ella dan lo mismo dentro de lo que cambian entre sí (250×50 entera, mediana: código, 1,67 a 1,74 ms con ella y 1,65 a 1,67 sin ella; chino, 0,93 y 0,93 a 0,94; el primer fotograma en chino, 7,9 a 8,3 y 8,5 a 8,8), con la máquina ocupada *[medido]*.
 
@@ -160,7 +160,7 @@ Es una sola pasada, enchufada, con el código ya corregido (punto 13) y la máqu
 **En `tg-ui`** (es otro crate, y aquí no se toca):
 
 - La lista de fuentes de `docs/identidad-visual.md`, punto 3, con las que van detrás. Mientras, la del kit (punto 7). Hecho el 2026-12-25.
-- Cargar Lilex, que es el tercer cambio de P21.
+- Cargar Lilex, que es el tercer cambio de P21. Hecho el 2026-12-27.
 
 **No está en `docs/identidad-visual.md`, y hay que preguntárselo al usuario.** Mientras, se usa un token de `tg-ui` que ya existe, sin escribir nada a mano:
 

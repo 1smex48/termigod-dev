@@ -180,37 +180,40 @@ fn una_celda_puede_llevar_letras_de_dos_fuentes() {
     assert_eq!(fonts, [FALLBACK, FontId(0)]);
 }
 
-/// Con las letras de Windows de verdad: un símbolo de una columna sale del color del texto,
-/// y no el emoji de colores encogido.
+/// Con las letras de Windows de verdad y con la que viene con la app: un símbolo de una columna
+/// sale del color del texto, y no el emoji de colores encogido.
 #[cfg(windows)]
 #[test]
 fn un_simbolo_de_una_columna_no_es_un_emoji() {
-    // No abre ninguna ventana.
-    let system = gpui_platform::current_platform(false).text_system();
-    let text = WindowTextSystem::new(Arc::new(TextSystem::new(system)));
-    let metrics = Metrics::new(&text, "Consolas", "Consolas".into(), px(14.), 1.);
-    let mut letters = Letters::default();
-    let mut look = |written: &str, bold, wide| {
-        let style = Style {
-            bold,
-            wide,
-            ..PLAIN
+    let text = crate::testing::text_with_lilex();
+    for family in ["Consolas", "Lilex"] {
+        let metrics = Metrics::new(&text, family, "no existe".into(), px(14.), 1.);
+        let mut letters = Letters::default();
+        let mut look = |written: &str, bold, wide| {
+            let style = Style {
+                bold,
+                wide,
+                ..PLAIN
+            };
+            let [glyph] = *letters.get(written, style, &metrics, &text) else {
+                panic!("«{written}» no es un glifo");
+            };
+            (glyph.emoji, metrics.has_font(glyph.font, &text))
         };
-        let [glyph] = *letters.get(written, style, &metrics, &text) else {
-            panic!("«{written}» no es un glifo");
-        };
-        (glyph.emoji, metrics.has_font(glyph.font, &text))
-    };
-    for bold in [false, true] {
-        for written in ["✔", "⚠", "⏺"] {
-            assert_eq!(look(written, bold, false), (false, false), "{written}");
-        }
-        for written in ["✅", "😀"] {
-            assert_eq!(look(written, bold, true), (true, false), "{written}");
-        }
-        // Lo que tiene la letra sigue saliendo de ella.
-        for written in ["a", "ñ", "─"] {
-            assert_eq!(look(written, bold, false), (false, true), "{written}");
+        for bold in [false, true] {
+            for written in ["✔", "⚠", "⏺", "✻", "⎿", "❯", "☐"] {
+                let found = look(written, bold, false);
+                assert_eq!(found, (false, false), "{written}, {family}");
+            }
+            for written in ["✅", "😀"] {
+                let found = look(written, bold, true);
+                assert_eq!(found, (true, false), "{written}, {family}");
+            }
+            // Lo que tiene la letra sigue saliendo de ella.
+            for written in ["a", "ñ", "─", "●", "→"] {
+                let found = look(written, bold, false);
+                assert_eq!(found, (false, true), "{written}, {family}");
+            }
         }
     }
 }

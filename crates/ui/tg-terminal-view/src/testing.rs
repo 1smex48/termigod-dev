@@ -26,6 +26,23 @@ use crate::keys::tests::{down, stroke, windows};
 use crate::paint::Order;
 use crate::view::{Ime, TerminalView};
 
+/// El sistema de texto de verdad, con Lilex tal como viene con la app y sin abrir ninguna
+/// ventana. En macOS solo se puede preparar en el hilo principal, y los tests van en otros: allí
+/// lo mira `letras`, en `tg-ui`.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn text_with_lilex() -> gpui::WindowTextSystem {
+    // En Windows, con `true` da uno que no tiene letras.
+    let system = gpui_platform::current_platform(cfg!(target_os = "linux")).text_system();
+    let text = gpui::TextSystem::new(system);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tg-ui/assets/fonts/lilex");
+    let fonts = ["Regular", "Bold", "Italic", "BoldItalic"].map(|style| {
+        let file = format!("{folder}/Lilex-{style}.ttf");
+        Cow::Owned(std::fs::read(file).unwrap())
+    });
+    text.add_fonts(fonts.into()).unwrap();
+    gpui::WindowTextSystem::new(Arc::new(text))
+}
+
 /// Las dos familias que hay: la que se pide y la que queda si no.
 pub(crate) const INSTALLED: [&str; 2] = ["Rejilla", "De reserva"];
 /// La fuente de lo que no está en ellas.

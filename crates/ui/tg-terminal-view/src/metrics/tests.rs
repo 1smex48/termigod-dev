@@ -39,6 +39,59 @@ fn la_celda_mide_pixeles_enteros() {
     assert_eq!(metrics.pixels(3), px(2.));
 }
 
+/// Con la letra que viene con la app: las medidas salen de ella y no de una de antes.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn la_celda_es_la_de_lilex() {
+    let text = crate::testing::text_with_lilex();
+    // Al 125 % son 10,5 píxeles justos, y cada sistema puede redondearlos a un lado.
+    for (scale, cell) in [
+        (1., (8, 17)),
+        (1.5, (13, 25)),
+        (2., (17, 34)),
+        (3., (25, 50)),
+    ] {
+        let metrics = Metrics::new(&text, "Lilex", "no existe".into(), px(14.), scale);
+        assert_eq!(metrics.font(false, false, false).family, "Lilex");
+        let tile = metrics.tile;
+        assert_eq!((tile.width, tile.height), cell, "a {scale}");
+        // La negrita y la cursiva miden lo mismo.
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let advance = f32::from(metrics.advance(bold, italic, &text));
+            assert!((advance - 8.4).abs() < 0.001, "{advance}");
+        }
+        // Lilex es más alta que la celda, y el texto y sus líneas caben igual.
+        let size = metrics.font_size;
+        let pixels = |length: Pixels| metrics.device(length);
+        let top = metrics.baseline - pixels(text.cap_height(metrics.ids[0], size));
+        assert!(top > 0, "{metrics:?}");
+        assert!(metrics.underline >= metrics.baseline, "{metrics:?}");
+        assert!(
+            metrics.underline + tile.stroke <= tile.height,
+            "{metrics:?}"
+        );
+        assert!(0 < metrics.strike && metrics.strike < metrics.baseline);
+    }
+}
+
+/// Que Lilex venga con la app no quita la que elija el usuario.
+#[cfg(windows)]
+#[test]
+fn el_ajuste_manda_sobre_lilex() {
+    let text = crate::testing::text_with_lilex();
+    let family = |asked: &str| {
+        let metrics = Metrics::new(&text, asked, "Lilex".into(), px(14.), 1.);
+        (
+            metrics.font(false, false, false).family.clone(),
+            metrics.advance(false, false, &text),
+        )
+    };
+    let (consolas, lilex) = (family("Consolas"), family("Lilex"));
+    assert_eq!(consolas.0, "Consolas");
+    assert_ne!(consolas.1, lilex.1);
+    assert_eq!(family("Una que no existe"), lilex);
+}
+
 #[test]
 fn cuantas_celdas_caben() {
     let fits = |metrics: &Metrics, width: f32, height: f32| {
