@@ -203,6 +203,11 @@ impl Sandbox {
                 ("GIT_AUTHOR_EMAIL", "prueba@example.com"),
                 ("GIT_COMMITTER_NAME", "Prueba"),
                 ("GIT_COMMITTER_EMAIL", "prueba@example.com"),
+                // Tras un commit, git deja en marcha su mantenimiento, que escribe en el
+                // repositorio mientras el test ya está mirando otra cosa.
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "maintenance.auto"),
+                ("GIT_CONFIG_VALUE_0", "false"),
             ]);
         command
     }
