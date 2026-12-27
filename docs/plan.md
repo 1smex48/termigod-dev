@@ -182,7 +182,7 @@ Además: `crates/bins/*`, `xtask/` (comandos del proyecto), `spikes/` (prototipo
 | `tg-worktree` | Una carpeta y una rama por tarea: crearlas sin ejecutar nada del repositorio y quitarlas sin perder nada (nota 0019) | 2 |
 | `tg-agent` | Trait `AgentAdapter`, descriptores, capacidades, máquina de estados | 2 |
 | `tg-agent-pty` | Adaptadores de TUIs en PTY a partir de definiciones declarativas | 2 |
-| `tg-sessions` | `SessionManager`, persistencia, cola de atención | 2 |
+| `tg-sessions` | `SessionManager`, persistencia, cola de atención (nota 0016) | 2 |
 | `tg-doc` | Búfer de texto, deshacer, tree-sitter, diff | 3 |
 | `tg-project` | Árbol de archivos, vigilancia, búsqueda, apertura difusa | 3 |
 | `tg-review` | Conjuntos de cambios y comentarios en lote | 3 |
@@ -276,7 +276,7 @@ enum Surface { TerminalFirst, EditorFirst, AgentsFirst }
 fn preset(surface: Surface) -> LayoutSpec;
 ```
 
-- **Sesión** = worktree + sesión de agente + terminales + estado (Trabajando, Necesita respuesta, Lista para revisar, Inactiva, Terminada). `SessionManager` ofrece `create`, `restore_all`, `subscribe` y `archive`.
+- **Sesión** = worktree + sesión de agente + terminales + estado (Trabajando, Necesita respuesta, Lista para revisar, Inactiva, Terminada). `SessionManager` ofrece `create`, `restore_all`, `subscribe` y `archive`, y además `resume`, `stop`, `remove` y `shutdown`, entre otros (nota 0016).
 - **`AuthPolicy`** en el descriptor de cada agente es lo que hace que la interfaz se niegue, por ejemplo, a usar una suscripción de Claude por ACP.
 - **`LayoutSpec` propio** mantiene válidas las disposiciones guardadas aunque cambie GPUI Kit o se cambie la capa de vista.
 

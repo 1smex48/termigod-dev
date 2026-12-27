@@ -86,6 +86,7 @@ tg-types = { path = "crates/core/tg-types" }
 tg-ui = { path = "crates/ui/tg-ui" }
 tg-vt = { path = "crates/core/tg-vt" }
 tg-vt-ghostty = { path = "crates/core/tg-vt-ghostty" }
+tg-worktree = { path = "crates/core/tg-worktree" }
 
 # Reglas que el compilador y clippy aplican a todo crate con `[lints] workspace = true`.
 [workspace.lints.rust]

@@ -1,0 +1,34 @@
+[package]
+name = "tg-sessions"
+description = "Las sesiones de agentes: crearlas, guardarlas, reanudarlas, saber en qué están y cerrarlas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# De tokio, tareas y plazos: el runtime lo pone quien lo usa. De `tg-term`, solo lo que cuenta
+# un terminal: abrirlos es cosa de quien cumpla `Terminals`.
+[dependencies]
+serde.workspace = true
+tg-agent.workspace = true
+tg-agent-pty.workspace = true
+tg-git.workspace = true
+tg-settings.workspace = true
+tg-term.workspace = true
+tg-types.workspace = true
+tg-vt.workspace = true
+tg-worktree.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+# Para los tests que lanzan `fake-agent` en un terminal de verdad, y el reloj parado de tokio
+# para los que no.
+[dev-dependencies]
+serde_json.workspace = true
+tg-pty.workspace = true
+tg-testkit.workspace = true
+tg-vt-ghostty.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

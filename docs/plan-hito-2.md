@@ -347,7 +347,7 @@ El tamaño está en días, con la misma medida que en el hito 1, para poder comp
   - **El precio**: con una orden en segundo plano que no acaba, los cambios no se ponen al día. Si P50 confirma que pasa con Claude Code, se puede permitir a mano solo en él, que no trunca los archivos que edita; los programas que lanza sí pueden hacerlo.
 - **Qué no**: que el agente siga vivo con la app cerrada es del hito 4. Aquí muere y se reanuda.
 - **Tests**: con un anfitrión y un git de mentira, y con `fake-agent`: fallo en cada paso de crear; matar entre escribir y renombrar; un `sessions.json` roto, de otra versión y vacío; dos gestores a la vez; cincuenta sesiones; con la raíz bloqueada y un hijo trabajando, el git de mentira no recibe ningún `status`, y al acabar el hijo, uno.
-- **Hecho cuando**: `cargo nextest run -p tg-sessions`, y la nota 0016 cuenta lo decidido.
+- **Hecho cuando**: `cargo nextest run -p tg-sessions`, y la nota 0016 cuenta lo decidido. **Hecho en local el 2026-12-27**, por delegación del usuario, en un solo cambio y no en dos (nota 0016, punto 10). Lo que se aparta de lo de arriba: si la app muere dos veces seguidas nada más reanudarlas, a la tercera no reanuda ninguna y lo dice; deshacer una creación se niega si se perdería algo, y entonces la sesión se queda, parada y con su error; con un agente que no cuenta en qué está, los cambios sin guardar solo se miran a mano; y una sesión se puede quitar dejando su carpeta. Lo que deja para P41, P42, P43 a P46, P48 y P50 está en el punto 11 de la nota. Falta el CI.
 
 #### P41. `tg-core`: órdenes y eventos
 

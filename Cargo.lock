@@ -6644,6 +6644,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-sessions"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tg-agent",
+ "tg-agent-pty",
+ "tg-git",
+ "tg-pty",
+ "tg-settings",
+ "tg-term",
+ "tg-testkit",
+ "tg-types",
+ "tg-vt",
+ "tg-vt-ghostty",
+ "tg-worktree",
+ "tokio",
+]
+
+[[package]]
 name = "tg-settings"
 version = "0.0.0"
 dependencies = [
