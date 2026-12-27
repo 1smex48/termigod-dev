@@ -1,0 +1,30 @@
+[package]
+name = "tg-terminal-view"
+description = "La vista de un terminal: pinta su fotograma, con el cursor y el contraste mínimo, le manda lo que se escribe y lo que hace el ratón, selecciona, copia y pega, y le dice cuánto mide"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
+tg-core.workspace = true
+tg-settings.workspace = true
+tg-types.workspace = true
+tg-ui.workspace = true
+tg-vt.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# El sistema de texto de verdad, para la medida y para mirar la rejilla con las letras
+# de la máquina.
+gpui_platform.workspace = true
+# Los fotogramas del corpus, con el núcleo de verdad.
+tg-testkit.workspace = true
+tg-vt-ghostty.workspace = true
+
+[lints]
+workspace = true

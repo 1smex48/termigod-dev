@@ -1,0 +1,26 @@
+[package]
+name = "tg-core"
+description = "La fachada del núcleo: `CoreHandle`, sus órdenes y sus eventos, con el runtime de tokio dentro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# De tokio, solo un runtime de un hilo y los plazos: ni `macros` ni
+# `rt-multi-thread`, que no hacen falta. Nada de tokio sale en la API pública.
+[dependencies]
+tg-pty.workspace = true
+tg-settings.workspace = true
+tg-term.workspace = true
+tg-types.workspace = true
+tg-vt.workspace = true
+tg-vt-ghostty.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tg-testkit.workspace = true
+
+[lints]
+workspace = true

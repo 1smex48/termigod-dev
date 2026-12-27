@@ -1,0 +1,78 @@
+{
+  "case": "en-pantalla-alternativa",
+  "size": [
+    20,
+    6
+  ],
+  "steps": [
+    {
+      "step": "0: feed ESC[?1049hESC[HAAAAAAAAAABBBBBBBBBBCCCCCCCCCCDDD… (71 bytes)"
+    },
+    {
+      "step": "1: resize a 10x6"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 10,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 9,
+          "y": 2,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": true,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "wrapped": true,
+            "text": "AAAAAAAAAA"
+          },
+          {
+            "y": 1,
+            "wrapped": true,
+            "text": "CCCCCCCCCC"
+          },
+          {
+            "y": 2,
+            "text": "EEEEEEEEEE"
+          }
+        ]
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 0,
+    "last": 5
+  },
+  "text": {
+    "lines": 1,
+    "head": [
+      "AAAAAAAAAACCCCCCCCCCEEEEEEEEEE"
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "tg-worktree"
+description = "Una carpeta de trabajo y una rama por tarea: crearlas, mirarlas y quitarlas sin perder nada"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# De `tg-pty`, solo `Program`, para la orden de preparación. De `tg-settings`, dónde va cada
+# cosa en cada sistema.
+[dependencies]
+sha2.workspace = true
+tg-git.workspace = true
+tg-pty.workspace = true
+tg-settings.workspace = true
+
+# `fake-agent`, que en los tests hace de una orden que no acaba.
+[dev-dependencies]
+tg-testkit.workspace = true
+
+[lints]
+workspace = true

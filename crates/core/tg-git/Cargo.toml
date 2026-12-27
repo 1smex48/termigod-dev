@@ -1,0 +1,20 @@
+[package]
+name = "tg-git"
+description = "Preguntarle cosas al `git` del usuario, con un plazo, un tope de salida y sin ejecutar nada de lo que traiga el repositorio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# De `tg-pty`, dos cosas: matar un programa con todo lo que haya lanzado (`Program`), y
+# recorrer el `PATH`.
+[dependencies]
+tg-pty.workspace = true
+
+# `fake-agent`, que en los tests hace de un git que no contesta.
+[dev-dependencies]
+tg-testkit.workspace = true
+
+[lints]
+workspace = true

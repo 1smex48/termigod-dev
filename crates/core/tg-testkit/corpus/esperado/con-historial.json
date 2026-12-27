@@ -1,0 +1,96 @@
+{
+  "case": "con-historial",
+  "size": [
+    20,
+    5
+  ],
+  "steps": [
+    {
+      "step": "0: feed línea larga que da la vuelta al llegar al borde\\… (1000 bytes)"
+    },
+    {
+      "step": "1: resize a 30x5"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 30,
+          "rows": 5
+        },
+        "cursor": {
+          "x": 0,
+          "y": 3,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 56,
+        "lines": {
+          "first": 19,
+          "last": 60
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "l llegar al borde"
+          },
+          {
+            "y": 1,
+            "wrapped": true,
+            "text": "línea larga que da la vuelta a"
+          },
+          {
+            "y": 2,
+            "text": "l llegar al borde"
+          }
+        ]
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 19,
+    "last": 60
+  },
+  "text": {
+    "lines": 20,
+    "head": [
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde",
+      "línea larga que da la vuelta al llegar al borde"
+    ]
+  }
+}

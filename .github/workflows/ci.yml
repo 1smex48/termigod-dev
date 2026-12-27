@@ -1,0 +1,192 @@
+name: CI
+
+# El repositorio es público, y el código de un PR lo escribe cualquiera. Lo que protege a `main`:
+#
+# - `pull_request` y nunca `pull_request_target`: en un PR de otro repositorio, GitHub da un permiso
+#   de solo lectura y ningún secreto, y lo que guarde en una caché solo lo ve ese PR.
+# - Aquí no hay secretos, y el permiso es solo de lectura en todos los casos.
+# - El job no corre en un PR que venga de otro repositorio. Quien cambie este archivo en el suyo se
+#   lo salta: ahí manda el ajuste de GitHub que pide aprobar las ejecuciones de fuera.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un push nuevo a la misma rama cancela la ejecución anterior.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # De la información de depuración, solo los archivos y las líneas, que es lo que enseña un
+  # pánico. Entera, con GPUI, cada caché ocuparía cientos de MiB más, y GitHub guarda 10 GB por
+  # repositorio y tira las más viejas.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.os }}
+    # Con la caché hecha son unos 10 minutos. Sin ninguna, en Windows, 35: la primera vez de `main`,
+    # y los PR que haya hasta que acabe. Cambiar Cargo.lock no la tira: se recupera la anterior y se
+    # compila lo que cambia (nota 0001, «Decisiones (2026-12-26)»).
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2022 trae un ConPTY más antiguo que la máquina de desarrollo.
+        # macos-15 es arm64.
+        #
+        # Los cuatro, también en cada subida a un PR: en un repositorio público estos runners no
+        # gastan minutos (nota 0001, «Decisiones (2026-12-27), el repositorio público»).
+        os: [windows-2025, windows-2022, macos-15, ubuntu-24.04]
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Sin argumentos, rustup instala lo que pide rust-toolchain.toml.
+      - name: Instalar el toolchain fijado
+        run: rustup toolchain install
+
+      # La guarda solo `main`, y los PR la leen. Si cada uno guardase la suya, las cuatro de `main`
+      # acabarían fuera de los 10 GB que da GitHub por repositorio.
+      - name: Caché de compilación
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # cargo-nextest y cargo-deny, en las versiones exactas que exige `xtask check`. Se declaran
+      # en xtask/src/tools.rs, y un test de xtask falla si aquí son otras. La acción descarga los
+      # binarios publicados y comprueba su suma; con `fallback: none` falla si no conoce esa
+      # versión para el runner, en lugar de ir a buscarla a otro sitio. Va después de la caché,
+      # para que lo restaurado no pise lo instalado.
+      - name: Instalar cargo-nextest y cargo-deny
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-nextest@0.9.154,cargo-deny@0.22.3
+          fallback: none
+
+      # Se compila y se ejecuta por separado, sin `cargo run`: un `runner` de la
+      # configuración de cargo podría ejecutar otro programa en lugar de xtask.
+      - name: Compilar xtask
+        run: cargo build --locked --package xtask
+
+      # Deja en target/native/ las dos bibliotecas nativas, el par de ConPTY y libghostty-vt,
+      # descargadas de nuget.org y de release.files.ghostty.org y comprobadas con los hashes que
+      # fija xtask/src/native.rs. Son para Windows x64: en macOS y en Linux el comando no baja
+      # nada y lo dice. Va antes de `check`, que no descarga bibliotecas. La caché de compilación
+      # no conserva sus archivos (al guardarse borra los que hay bajo target/native/), así que
+      # se bajan en cada ejecución: unos 8,6 MB. Necesita red, curl y PowerShell 7.
+      - name: Bibliotecas nativas
+        run: ./target/debug/xtask fetch-native
+
+      # libghostty-vt para Linux x86_64 y macOS arm64. Para Linux, Ghostty no publica binarios;
+      # para macOS publica un XCFramework firmado, que no se ha probado, y se prefiere la misma
+      # receta en los dos sistemas. Así que se compila aquí, con Zig 0.17.0 y desde el commit de
+      # la etiqueta vt-1.0.2, con la receta y los valores que fija xtask/src/build_ghostty.rs
+      # (nota 0004, «Decisiones (2026-12-20), paquete P9, segunda parte A»). En Windows no hace
+      # falta: allí se usa la DLL oficial del paso anterior, y estos cuatro pasos no se ejecutan.
+      #
+      # Orden con la caché de compilación (Swatinem/rust-cache): estas dos cachés van después en
+      # la lista, así que se restauran después que aquella, que restaura target/ entero, y lo
+      # suyo queda encima. Los pasos que guardan, al final del job, corren en orden inverso:
+      # estas guardan antes de que aquella, al guardar, borre los archivos que hay bajo
+      # target/native/. Las claves cambian con el sistema y con los dos archivos que fijan la
+      # receta.
+      #
+      # La primera guarda la biblioteca instalada. Con otra clave se recupera la anterior, y el
+      # comando vuelve a mirar lo recuperado entero: si no es lo fijado, compila otra vez.
+      - name: Caché de libghostty-vt compilada
+        id: libghostty-vt
+        if: runner.os != 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native/ghostty-vt-1.0.2
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/src/native.rs', 'xtask/src/build_ghostty.rs') }}
+          restore-keys: |
+            ghostty-vt-${{ runner.os }}-${{ runner.arch }}-
+
+      # La segunda guarda la caché global de Zig, con lo que Zig bajó de las dependencias de
+      # Ghostty. Solo sirve para compilar, así que ni se baja ni se guarda cuando la biblioteca
+      # llegó con su clave exacta. Con otra clave recupera la anterior: Zig guarda cada cosa
+      # por su hash, así que crece sobre todo al compilar con otro Zig o con otro commit.
+      - name: Caché de Zig
+        if: runner.os != 'Windows' && steps.libghostty-vt.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native/zig-cache
+          key: zig-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/src/native.rs', 'xtask/src/build_ghostty.rs') }}
+          restore-keys: |
+            zig-cache-${{ runner.os }}-${{ runner.arch }}-
+
+      # Baja Zig de ziglang.org y el código de Ghostty de github.com, compila y deja la
+      # biblioteca estática en target/native/. Lo que la caché trajo bien no se vuelve a
+      # compilar. Ejecuta lo que baja: Zig, el build.zig de Ghostty y las dependencias de su
+      # build.zig.zon, que Zig baja y comprueba con los hashes de ese archivo.
+      - name: Compilar libghostty-vt
+        if: runner.os != 'Windows'
+        run: ./target/debug/xtask build-ghostty
+
+      # Comprueba, sin red, lo que quedó instalado.
+      - name: Comprobar libghostty-vt
+        if: runner.os != 'Windows'
+        run: ./target/debug/xtask build-ghostty --check
+
+      # Lo que enlaza GPUI en Linux: los tipos de letra (fontconfig y freetype), Wayland, y el
+      # teclado, con su parte de X11. Los nombres salen de `script/linux` de Zed, en el commit de
+      # docs/reference-pins.md; de su lista, lo demás lo usa Zed y no GPUI. Son paquetes de Ubuntu,
+      # sin fijar la versión.
+      - name: Instalar lo que enlaza GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev
+
+      # El último paso de `check` descarga con git la base de avisos de RustSec: necesita red.
+      - name: xtask check
+        run: ./target/debug/xtask check
+
+      # El corpus del terminal con sus archivos esperados y las tablas de teclas y ratón, por cada
+      # backend del sistema. Los tests de `check` ya pasan el mismo binario: esto comprueba que el
+      # comando pasa en cada sistema y deja su informe a la vista. Las capturas de S4 no están en
+      # git, así que aquí salen como «no ejecutado».
+      - name: xtask vt-suite
+        run: ./target/debug/xtask vt-suite
+
+      # cachegrind, que viene con valgrind, cuenta las instrucciones en el paso siguiente. No existe
+      # para Windows ni para macOS en arm64. Es el paquete de Ubuntu, sin fijar la versión: `bench
+      # --quick` la enseña y dice si no es la de la base.
+      - name: Instalar valgrind
+        if: runner.os == 'Linux'
+        run: command -v valgrind || { sudo apt-get update && sudo apt-get install --yes --no-install-recommends valgrind; }
+
+      # Compila tg-bench optimizado y ejecuta cada benchmark una vez, con una entrada pequeña. En
+      # Linux cuenta sus instrucciones y falla si una sube más de un 2 % sobre
+      # bench/base-quick.json; si algo ha cambiado, escribe en el registro cómo quedaría ese
+      # archivo, listo para copiarlo. En Windows y macOS solo comprueba que funcionan.
+      - name: xtask bench --quick
+        run: ./target/debug/xtask bench --quick
+
+      # La app tal como se va a repartir: `check` solo la compila para desarrollo. En Windows deja
+      # las bibliotecas nativas junto al ejecutable. Casi todo se compila aquí por primera vez,
+      # porque GPUI no está en lo que compila `bench --quick` (nota 0014, punto 16): son 13 minutos
+      # en Windows sin caché, y por no esperarlos en cada subida a un PR, ahí no va. El ejecutable
+      # se queda en el runner: no se sube a ningún sitio (nota 0014, puntos 20 a 30).
+      - name: Compilar la app
+        if: github.event_name != 'pull_request'
+        run: cargo build --locked --package tg-app --release
+
+      # Falla si uno de los anteriores reescribió algún archivo versionado, como un test que
+      # regenere un fixture. Un Cargo.lock desfasado ya lo para `--locked` al compilar xtask.
+      - name: Sin archivos modificados
+        run: git diff --exit-code

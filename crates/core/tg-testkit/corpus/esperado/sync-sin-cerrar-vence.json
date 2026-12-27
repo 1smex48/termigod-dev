@@ -1,0 +1,256 @@
+{
+  "case": "sync-sin-cerrar-vence",
+  "size": [
+    40,
+    6
+  ],
+  "steps": [
+    {
+      "step": "0: tick a t0 + 0ms"
+    },
+    {
+      "step": "1: feed antes"
+    },
+    {
+      "step": "2: fotograma",
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 5,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "antes"
+          }
+        ]
+      }
+    },
+    {
+      "step": "3: feed ESC[?2026hDENTRO",
+      "deadline_ms": 150
+    },
+    {
+      "step": "4: fotograma",
+      "deadline_ms": 150,
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 5,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": true,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": true,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "antes"
+          }
+        ]
+      }
+    },
+    {
+      "step": "5: tick a t0 + 149ms",
+      "deadline_ms": 150
+    },
+    {
+      "step": "6: fotograma",
+      "deadline_ms": 150,
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 5,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": true,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": true,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "antes"
+          }
+        ]
+      }
+    },
+    {
+      "step": "7: tick a t0 + 150ms"
+    },
+    {
+      "step": "8: fotograma",
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 11,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": true,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "antesDENTRO"
+          }
+        ]
+      }
+    },
+    {
+      "step": "9: feed X"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 12,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": true,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "antesDENTROX"
+          }
+        ]
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 0,
+    "last": 5
+  },
+  "text": {
+    "lines": 1,
+    "head": [
+      "antesDENTROX"
+    ]
+  }
+}

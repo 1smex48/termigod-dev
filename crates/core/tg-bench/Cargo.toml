@@ -1,0 +1,27 @@
+[package]
+name = "tg-bench"
+description = "Arnés de rendimiento del núcleo de terminal: la lista de benchmarks y el binario que los mide o los ejecuta una vez con una entrada pequeña"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Ningún otro crate depende de este: `cargo xtask bench` (P20) lanzará su
+# binario.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# De bytes del pseudoterminal a fotograma: el actor de verdad, y los traits que
+# cumple el pseudoterminal de mentira.
+tg-pty.workspace = true
+tg-term.workspace = true
+tg-vt.workspace = true
+tg-vt-ghostty.workspace = true
+
+# El hash con el que un test fija los bytes de las cargas.
+[dev-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

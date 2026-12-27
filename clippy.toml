@@ -1,0 +1,3 @@
+# En los tests sí se permiten `unwrap` y `expect`: un fallo ahí es justo lo que queremos ver.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

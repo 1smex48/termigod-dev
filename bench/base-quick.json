@@ -1,0 +1,28 @@
+{
+  "environment": {
+    "cpu": "pni ssse3 cx16 rdtscp avx avx2 f16c rdrand rdseed",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.14) 2.39",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "threads": "2",
+    "valgrind": "valgrind-3.22.0"
+  },
+  "instructions": {
+    "feed-ascii": 48811542,
+    "feed-backspace": 616167722,
+    "feed-clear": 300604693,
+    "feed-mixed": 85274183,
+    "feed-repeat": 999376620,
+    "feed-tui": 66122851,
+    "memory-100k-ascii": 14557917,
+    "memory-100k-mixed": 25468349,
+    "memory-10k-ascii": 8948437,
+    "memory-10k-mixed": 15610063,
+    "memory-empty": 2879529,
+    "snapshot-fresh-120x40": 269656080,
+    "snapshot-fresh-200x60": 649457960,
+    "snapshot-full-120x40": 273596960,
+    "snapshot-full-200x60": 654297799,
+    "snapshot-partial-120x40": 280691554,
+    "snapshot-partial-200x60": 443242913
+  }
+}

@@ -1,0 +1,97 @@
+[package]
+name = "tg-testkit"
+description = "Pruebas comunes de los núcleos de terminal: el corpus de casos con su arnés, los archivos esperados, la entrada aleatoria con semilla, `vt-suite` y `vt-fuzz`, que los pasan por cada backend, `fake-agent`, un programa de terminal de mentira, y `agent-smoke`, que lanza un agente de verdad dentro del terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Es código de pruebas: lo piden los tests de cada backend, en sus
+# `[dev-dependencies]`, y la app no lo compila. Por eso pide `tg-vt` con la
+# feature `contract`, cuyas funciones usan la entrada aleatoria y las capturas.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tg-vt = { workspace = true, features = ["contract"] }
+# Ctrl+C en los binarios `fake-agent` y `agent-smoke`, en los tres sistemas.
+signal-hook.workspace = true
+# Lo que necesitan `vt-suite`, `vt-fuzz` y `agent-smoke`, y solo lo traen sus features.
+# `vt-fuzz`: los backends. `vt-suite`: ellos, con lo que se reproduce una sesión grabada (`tg-term`) y dónde se
+# guardan (`tg-settings`). `agent-smoke`: un terminal entero, y cómo se lanza cada agente
+# (`tg-agent-pty`).
+tg-agent = { workspace = true, optional = true }
+tg-agent-pty = { workspace = true, optional = true }
+tg-pty = { workspace = true, optional = true }
+tg-settings = { workspace = true, optional = true }
+tg-term = { workspace = true, optional = true }
+tg-types = { workspace = true, optional = true }
+tg-vt-ghostty = { workspace = true, optional = true }
+
+# El terminal en `fake-agent`: modo crudo, tamaño y, en Windows, leer y escribir
+# en la consola. Este crate no puede llevar código inseguro, así que lo ponen
+# estos dos.
+[target.'cfg(windows)'.dependencies]
+crossterm_winapi.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+# Los tests graban sus sesiones con un pseudoterminal de mentira.
+[dev-dependencies]
+tg-pty.workspace = true
+
+# Sin features, ni `fake-agent`, que `tg_testkit::fake_agent::path()` compila
+# desde los tests de otros crates, ni la biblioteca, que enlazan esos tests,
+# compilan ni enlazan libghostty, ni compilan `tg-term` y su tokio. La biblioteca
+# no usa ninguno de ellos nunca, tampoco con las features: solo los binarios. Si los
+# nombrara, los tests de esos crates tendrían dos copias de sus tipos.
+[features]
+agent-smoke = [
+    "dep:tg-agent",
+    "dep:tg-agent-pty",
+    "dep:tg-pty",
+    "dep:tg-term",
+    "dep:tg-types",
+    "dep:tg-vt-ghostty",
+]
+vt-fuzz = ["dep:tg-vt-ghostty"]
+vt-suite = ["dep:tg-settings", "dep:tg-term", "dep:tg-vt-ghostty"]
+
+[[bin]]
+name = "vt-suite"
+path = "src/bin/vt-suite.rs"
+required-features = ["vt-suite"]
+
+[[bin]]
+name = "vt-fuzz"
+path = "src/bin/vt-fuzz.rs"
+required-features = ["vt-fuzz"]
+
+[[bin]]
+name = "agent-smoke"
+path = "src/bin/agent-smoke/main.rs"
+required-features = ["agent-smoke"]
+
+[[test]]
+name = "vt_suite"
+path = "tests/vt_suite.rs"
+required-features = ["vt-suite"]
+
+[[test]]
+name = "vt_fuzz"
+path = "tests/vt_fuzz.rs"
+required-features = ["vt-fuzz"]
+
+[[test]]
+name = "sessions"
+path = "tests/sessions/main.rs"
+required-features = ["vt-suite"]
+
+[[test]]
+name = "agent_smoke"
+path = "tests/agent_smoke/main.rs"
+required-features = ["agent-smoke"]
+
+[lints]
+workspace = true

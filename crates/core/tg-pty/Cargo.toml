@@ -1,0 +1,45 @@
+[package]
+name = "tg-pty"
+description = "Pseudoterminales: el trait `Pty` y sus tipos, su implementación en Windows, sobre el par ConPTY empaquetado, y la de Linux y macOS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tg-types.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+]
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+rustix = { workspace = true, features = ["event", "fs", "process", "pty"] }
+
+# `fake-agent`, el programa que los tests lanzan dentro del pseudoterminal.
+[dev-dependencies]
+tg-testkit.workspace = true
+
+# Lo que usan los tests: la línea con la que nació uno, y parar otro a medio
+# arrancar.
+[target.'cfg(windows)'.dev-dependencies.windows-sys]
+workspace = true
+features = ["Win32_System_Diagnostics_Debug", "Win32_System_Environment"]
+
+[lints]
+workspace = true

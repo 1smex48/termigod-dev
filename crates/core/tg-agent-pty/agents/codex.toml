@@ -1,0 +1,55 @@
+# Codex.
+#
+# Sale de su código (`openai/codex`, etiqueta rust-v0.180.0), leído el 2026-12-26. Las rutas
+# son de ahí. Nada de ello se ha probado: es de P38.
+id = "codex"
+name = "Codex"
+program = "codex"
+verified = false
+
+# La primera con OSC 7501 (`codex-rs/tui/src/terminal_program_status.rs`), que entiende ya
+# `--no-daemon`.
+minimum_version = "0.163.0"
+# Deducido: clap escribe el nombre del paquete, que es `codex-cli` (`codex-rs/cli/Cargo.toml`).
+version_answer = "codex-cli {version}"
+
+# Las que pone él en los programas que lanza (`codex-rs/core/src/exec_env.rs`,
+# `codex-rs/protocol/src/shell_environment.rs` y `unified_exec/process_manager.rs`). Las tres
+# últimas las quita Paneflow (`runtimes/codex/runtime.toml`), y no se han encontrado en ese
+# código: son de otras versiones, o de la app de escritorio.
+#
+# `CODEX_SANDBOX` y `CODEX_SANDBOX_NETWORK_DISABLED` se quedan: dicen que lo que lanza está
+# aislado, y lo que se lance desde ahí lo sigue estando.
+unset_env = [
+    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+    "CODEX_CI",
+    "CODEX_PERMISSION_PROFILE",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_TOOL_CALL_ID",
+    "CODEX_VERSION",
+    "CODEX_SHELL",
+    "CODEX_TUI_RECORD_SESSION",
+    "CODEX_TUI_SESSION_LOG_PATH",
+]
+
+# Sin `--no-daemon`, todas las sesiones comparten un servidor, y cerrar la que lo lanzó
+# cortaría las demás. Vale delante y detrás de `resume`: lo mira un test suyo
+# (`resume_and_fork_preserve_no_daemon`, en `codex-rs/cli/src/main.rs`).
+[args]
+new = ["--no-daemon"]
+# La última de la carpeta en la que está. Si no hay ninguna, empieza otra
+# (`codex-rs/tui/src/lib.rs:1070-1085` y `:1830-1862`).
+resume_latest = ["resume", "--no-daemon", "--last"]
+# Sabe reanudar una por su identificador, pero no deja elegirlo ni lo dice: no hay ninguno
+# que darle.
+
+# Antes no la entiende y acaba con el código 2 (nota 0015, «paquete P38»). La 0.155.0 no la lleva
+# en `codex-rs/cli/src/main.rs`, y no lanza ningún servidor; la 0.156.0, las dos cosas.
+[args.since]
+--no-daemon = "0.156.0"
+
+# Provisional.
+[exit]
+steps = [{ press = "ctrl-c" }, { wait_ms = 400 }, { press = "ctrl-c" }]
+deadline_ms = 3000

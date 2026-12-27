@@ -1,0 +1,40 @@
+# opencode.
+#
+# Sale de su código (`anomalyco/opencode`, etiqueta v2.6.7), leído el 2026-12-26. Las rutas
+# son de ahí. Nada de ello se ha probado: es de P38.
+id = "opencode"
+name = "opencode"
+program = "opencode"
+verified = false
+
+# La primera con OSC 7501 (`packages/tui/src/context/program-status.ts`; la 2.0.32 no lo
+# tiene), que entiende ya `--standalone` y `--continue`.
+minimum_version = "2.1.0"
+# Deducido: es lo que escribe la biblioteca con la que lee sus argumentos (`formatVersion`, en
+# `packages/effect/src/cli/CliOutput.ts` de `Effect-TS/effect`). Fuera de un terminal no pone
+# colores.
+version_answer = "opencode v{version}"
+
+# Las que pone él en los programas que lanza (`tool/plugin/shell.ts`, `shell.ts` y `pty.ts`,
+# en `packages/core/src/`). Pone también `AGENT`, que se queda: con ese nombre puede ser de
+# cualquiera.
+unset_env = ["AI_AGENT", "OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_TERMINAL"]
+
+# Sin `--standalone`, todas las sesiones comparten un servidor, y cerrar la que lo lanzó
+# cortaría las demás.
+[args]
+new = ["--standalone"]
+# La última de la carpeta en la que está. Si no hay ninguna, empieza otra
+# (`packages/tui/src/app.tsx:731-770`).
+resume_latest = ["--standalone", "--continue"]
+# Sabe reanudar una por su identificador (`--session`), y crearla con él si no existe. Falta
+# ver qué forma tiene que tener.
+
+# La lleva ya la 2.0.0 (`packages/cli/src/commands/commands.ts`), y la 1.18.25 no.
+[args.since]
+--standalone = "2.0.0"
+
+# Provisional.
+[exit]
+steps = [{ press = "ctrl-c" }, { wait_ms = 400 }, { press = "ctrl-c" }]
+deadline_ms = 3000

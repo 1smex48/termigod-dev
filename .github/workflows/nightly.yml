@@ -1,0 +1,213 @@
+name: Trabajos nocturnos
+
+# Tres trabajos que no bloquean nada y no publican nada (P27 de docs/plan-hito-1.md): la entrada
+# aleatoria larga del terminal, los mutantes del núcleo y el canario de GPUI. Ninguno espera a
+# otro, y que falle uno no para los demás. Lo que dice cada uno sale en el resumen de la
+# ejecución. Qué hacen y por qué está en la nota 0001, «Decisiones (2026-12-26)».
+#
+# Todavía no son nocturnos: se lanzan a mano, todos o uno, con «Run workflow» en la pestaña Actions
+# o con `gh workflow run nightly.yml --ref RAMA -f trabajo=mutantes`. GitHub lo ofrece cuando este
+# archivo está en `main`. Desde que el repositorio es público no gastan minutos, y falta decidir que
+# vayan solos. Entonces se añade esto a `on`, a una hora que no sea en punto, que es cuando GitHub
+# va más cargado:
+#
+#   schedule:
+#     - cron: "23 2 * * *"
+#
+# Lo que tardarían, estimado con los tiempos del CI y sin haber lanzado ninguno: la entrada
+# aleatoria, 35 minutos; los mutantes, 70; y el canario, de 4 a 16, o el doble cuando falle, porque
+# lo repite con las versiones fijadas.
+#
+# Lo que deja una ejecución lo puede ver y bajar cualquiera: aquí, el resumen y la lista de
+# mutantes. Ningún trabajo sube la app ni nada que la lleve dentro.
+on:
+  workflow_dispatch:
+    inputs:
+      trabajo:
+        description: Qué se lanza
+        type: choice
+        default: todos
+        options: [todos, entrada-aleatoria, mutantes, canario-gpui]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+# Sin caché de compilación, como installer.yml: le quitaría sitio a las de ci.yml. Las acciones y la
+# caché de libghostty-vt son las de allí, con sus motivos.
+jobs:
+  # Guiones al azar para el terminal, con semillas que salen de la hora. Si falla, dice la semilla y
+  # la orden que lo repite, que vale también en otro sistema.
+  entrada-aleatoria:
+    name: entrada aleatoria
+    # Con `schedule` no hay entradas, y van todos.
+    if: contains(fromJSON('["todos", "entrada-aleatoria"]'), inputs.trabajo || 'todos')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar el toolchain fijado
+        run: rustup toolchain install
+
+      - name: Compilar xtask
+        run: cargo build --locked --package xtask
+
+      - name: Caché de libghostty-vt compilada
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native/ghostty-vt-1.0.2
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/src/native.rs', 'xtask/src/build_ghostty.rs') }}
+          restore-keys: |
+            ghostty-vt-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Compilar libghostty-vt
+        run: ./target/debug/xtask build-ghostty
+
+      # Con `shell: bash`, el paso falla si falla el comando y no solo si falla `tee`.
+      - name: Dar vueltas
+        shell: bash
+        run: |
+          printf '## Entrada aleatoria larga\n\n~~~~~~text\n' >> "$GITHUB_STEP_SUMMARY"
+          ./target/debug/xtask vt-fuzz --minutes 30 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Cambia el código del núcleo de una forma cada vez y cuenta los cambios que ningún test nota. Cada
+  # ejecución prueba un trozo distinto (xtask/src/mutants.rs). No falla porque los haya.
+  mutantes:
+    name: mutantes del núcleo
+    if: contains(fromJSON('["todos", "mutantes"]'), inputs.trabajo || 'todos')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar el toolchain fijado
+        run: rustup toolchain install
+
+      # En las versiones de xtask/src/tools.rs; un test de xtask falla si aquí son otras.
+      - name: Instalar cargo-mutants y cargo-nextest
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.154
+          fallback: none
+
+      - name: Compilar xtask
+        run: cargo build --locked --package xtask
+
+      - name: Caché de libghostty-vt compilada
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native/ghostty-vt-1.0.2
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/src/native.rs', 'xtask/src/build_ghostty.rs') }}
+          restore-keys: |
+            ghostty-vt-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Compilar libghostty-vt
+        run: ./target/debug/xtask build-ghostty
+
+      # Todas ahora: después, cargo va sin red.
+      - name: Bajar las dependencias
+        run: cargo fetch --locked
+
+      - name: Probar los cambios
+        run: ./target/debug/xtask mutants ${{ github.run_number }} 60 target/mutantes.md
+
+      - name: Enseñar el resumen
+        if: always()
+        shell: bash
+        run: if [ -f target/mutantes.md ]; then cat target/mutantes.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Guardar la lista
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutantes-${{ github.run_number }}
+          path: |
+            target/mutantes.md
+            target/mutants/mutants.out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Las versiones más nuevas de GPUI, compiladas y con los tests de la interfaz. En Windows, que es
+  # donde se usa la app en este hito. Ejecuta lo que traigan esas versiones, así que este trabajo no
+  # puede escribir en el repositorio, y el aviso lo da el siguiente.
+  canario-gpui:
+    name: canario de GPUI
+    if: contains(fromJSON('["todos", "canario-gpui"]'), inputs.trabajo || 'todos')
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      informe: ${{ steps.informe.outputs.informe }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar el toolchain fijado
+        run: rustup toolchain install
+
+      - name: Instalar cargo-nextest
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-nextest@0.9.154
+          fallback: none
+
+      - name: Compilar xtask
+        run: cargo build --locked --package xtask
+
+      - name: Bibliotecas nativas
+        run: ./target/debug/xtask fetch-native
+
+      - name: Probar las versiones más nuevas
+        run: ./target/debug/xtask gpui-canary target/canario-gpui.md
+
+      # Solo hay informe si falló el canario, y no lo de antes ni lo que falla también con las
+      # versiones fijadas.
+      - name: Dar el informe al trabajo siguiente
+        id: informe
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path target/canario-gpui.md) {
+            $report = Get-Content -Raw target/canario-gpui.md
+            $end = [guid]::NewGuid()
+            "informe<<$end`n$report`n$end" >> $env:GITHUB_OUTPUT
+          }
+
+  # Lo que ha fallado con las versiones nuevas, en el resumen de la ejecución, y un trabajo en rojo
+  # que solo sale por eso: el de antes falla también por algo nuestro o por la red. Las incidencias
+  # del repositorio están apagadas; si se encienden, aquí es donde se abriría una. No descarga el
+  # código, no usa ninguna acción y no tiene ningún permiso.
+  #
+  # Ni este trabajo ni el workflow llevan `concurrency`: lanzar tres trabajos sueltos seguidos
+  # cancelaría el segundo.
+  canario-aviso:
+    name: aviso del canario
+    needs: canario-gpui
+    if: always() && needs.canario-gpui.outputs.informe != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Decirlo en el resumen y fallar
+        shell: pwsh
+        env:
+          REPORT: ${{ needs.canario-gpui.outputs.informe }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $title = 'Canario de GPUI: fallan las versiones más nuevas'
+          "## $title`n`n$env:REPORT`nProbado en el commit $env:SOURCE." >> $env:GITHUB_STEP_SUMMARY
+          "::error::$title. Está en el resumen de la ejecución."
+          exit 1

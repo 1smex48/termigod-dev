@@ -1,0 +1,6 @@
+# DLL, librería de importación y cabeceras de libghostty-vt, descargadas con
+# obtener-ghostty.ps1.
+/vendor/
+# Informe de una ejecución filtrada o a medias; el completo sí se guarda.
+/resultados/parcial.md
+/resultados/datos-parcial/

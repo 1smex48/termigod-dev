@@ -1,0 +1,7 @@
+# Versión de Rust del proyecto, la misma en local y en CI. S1b, S3, S3b y S3c
+# se quedan en 1.98.0 con un rust-toolchain.toml propio en su carpeta (ver AGENTS.md).
+# rustup la lee al ejecutar cargo en esta carpeta y la instala si falta.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

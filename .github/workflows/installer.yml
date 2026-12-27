@@ -1,0 +1,81 @@
+name: Instalador
+
+# Hace el instalador de Windows, sin firmar, y lo prueba en el runner: lo pone, lo pone otra vez
+# encima y lo quita. No lo publica ni lo guarda: se pierde con el runner. Lo que deja una ejecución
+# de un repositorio público lo puede bajar cualquiera con cuenta en GitHub, que es repartirlo, y
+# todavía no se puede: faltan licencias de terceros.
+#
+# Solo se lanza a mano: con «Run workflow» en la pestaña Actions o con `gh workflow run
+# installer.yml --ref RAMA`. GitHub lo ofrece cuando este archivo está en `main`. Las compilaciones
+# programadas y las que se publican son otro paquete (P27 de docs/plan-hito-1.md).
+#
+# Lo que hace cada comando y por qué está en la nota 0014, puntos 20 a 30.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Lanzarlo otra vez en la misma rama cancela la ejecución anterior.
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # La versión de estas compilaciones: la siguiente que se va a publicar, `dev` y el número de la
+  # ejecución. En semver, `0.1.0-dev.9` va antes que `0.1.0-dev.10`, y las dos antes que las
+  # nocturnas (`0.1.0-nightly.FECHA`) y que la 0.1.0. La lee `build.rs` de tg-app.
+  TERMIGOD_VERSION: 0.1.0-dev.${{ github.run_number }}
+
+jobs:
+  installer:
+    name: instalador
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Sin argumentos, rustup instala lo que pide rust-toolchain.toml.
+      - name: Instalar el toolchain fijado
+        run: rustup toolchain install
+
+      # Sin caché de compilación, al revés que ci.yml: se lanza pocas veces, y la suya, con la
+      # versión final de GPUI, le quitaría sitio a las de allí en los 10 GB que da GitHub.
+
+      # Como en ci.yml: se compila y se ejecuta por separado, sin `cargo run`.
+      - name: Compilar xtask
+        run: cargo build --locked --package xtask
+
+      - name: Bibliotecas nativas
+        run: ./target/debug/xtask fetch-native
+
+      - name: Compilar la app
+        run: cargo build --locked --package tg-app --release
+
+      # Lo que se instala, en target/dist/app/. Mientras falten licencias no se puede repartir, y
+      # `--for-testing` lo deja escrito dentro. Cuando estén todas, se quita de aquí.
+      - name: Juntar lo que se instala
+        run: ./target/debug/xtask dist --for-testing
+
+      # `vpk`, la herramienta de Velopack: 147 MB. La versión, el tamaño y el hash los fija
+      # xtask/src/installer.rs, que mira también lo que sale de aquí.
+      - name: Caché de vpk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/vpk/download
+          key: vpk-1.2.161
+
+      # Baja `vpk` de nuget.org si no estaba, lo comprueba, lo instala de esa copia con el .NET
+      # del runner y hace con él target/dist/installer/.
+      - name: Hacer el instalador
+        run: ./target/debug/xtask installer
+
+      # No abre la app: en un runner no se sabe si hay con qué pintar la ventana.
+      - name: Probar el instalador
+        timeout-minutes: 15
+        run: ./.github/scripts/probar-instalador.ps1 -Version $env:TERMIGOD_VERSION

@@ -1,0 +1,18 @@
+[package]
+name = "tg-settings"
+description = "Configuración y atajos de Termigod: carga el archivo TOML del usuario, lo fusiona sobre los valores de serie y lo vigila; y guarda en el disco lo que escribe la app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `serde` y `serde_json` son para lo que guarda la app (`store`). El archivo de configuración se
+# lee sin ellos: con `serde`, un valor que no vale tiraría todos los demás.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,115 @@
+{
+  "case": "kitty-flags-5",
+  "size": [
+    40,
+    6
+  ],
+  "steps": [
+    {
+      "step": "0: feed ESC[>5uESC[?u",
+      "replies": "\u001b[?5u"
+    },
+    {
+      "step": "1: entrada «Shift+Intro»",
+      "input": "\u001b[13;2u"
+    },
+    {
+      "step": "2: entrada «Intro»",
+      "input": "\r"
+    },
+    {
+      "step": "3: entrada «Esc»",
+      "input": "\u001b[27u"
+    },
+    {
+      "step": "4: entrada «Ctrl+C»",
+      "input": "\u001b[99;5u"
+    },
+    {
+      "step": "5: entrada «a»",
+      "input": "a"
+    },
+    {
+      "step": "6: entrada «Shift+a»",
+      "input": "A"
+    },
+    {
+      "step": "7: entrada «Tab»",
+      "input": "\t"
+    },
+    {
+      "step": "8: entrada «Shift+Tab»",
+      "input": "\u001b[9;2u"
+    },
+    {
+      "step": "9: entrada «Retroceso»",
+      "input": ""
+    },
+    {
+      "step": "10: entrada «Arriba»",
+      "input": "\u001b[A"
+    },
+    {
+      "step": "11: entrada «Ctrl+Arriba»",
+      "input": "\u001b[1;5A"
+    },
+    {
+      "step": "12: entrada «Alt+a»",
+      "input": "\u001b[97;3u"
+    },
+    {
+      "step": "13: entrada «Ctrl+Shift+a»",
+      "input": "\u001b[97:65;6u"
+    },
+    {
+      "step": "14: entrada «Supr»",
+      "input": "\u001b[3~"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 0,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 5
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": []
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 0,
+    "last": 5
+  },
+  "text": {
+    "lines": 0,
+    "head": []
+  }
+}

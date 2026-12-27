@@ -1,0 +1,31 @@
+[package]
+name = "tg-term"
+description = "El actor de terminal: un hilo que une un pseudoterminal con su núcleo, el trait `TerminalHost` y su anfitrión en proceso"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Solo los traits: qué pseudoterminal y qué núcleo se usan lo decide quien
+# construye el anfitrión.
+[dependencies]
+serde.workspace = true
+# Lo que va dentro de una grabación, menos los bytes.
+serde_json.workspace = true
+tg-pty.workspace = true
+tg-types.workspace = true
+tg-vt.workspace = true
+tokio.workspace = true
+
+# Los tests usan los de verdad, con `fake-agent` dentro. El runtime de tokio lo
+# pone quien usa el crate, así que aquí solo lo necesitan ellos. De `tg-agent`, solo
+# `StatusTracker`: que quien llega tarde sepa lo mismo se comprueba con él.
+[dev-dependencies]
+tg-agent.workspace = true
+tg-testkit.workspace = true
+tg-vt-ghostty.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[lints]
+workspace = true

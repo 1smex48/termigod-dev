@@ -1,0 +1,89 @@
+{
+  "case": "menos-filas",
+  "size": [
+    20,
+    10
+  ],
+  "steps": [
+    {
+      "step": "0: feed L1\\r\\nL2\\r\\nL3\\r\\nL4\\r\\nL5\\r\\nL6\\r\\nL7\\r\\nL8\\r\\n… (39 bytes)"
+    },
+    {
+      "step": "1: resize a 20x4"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 20,
+          "rows": 4
+        },
+        "cursor": {
+          "x": 3,
+          "y": 3,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 6,
+        "lines": {
+          "first": 0,
+          "last": 9
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "L7"
+          },
+          {
+            "y": 1,
+            "text": "L8"
+          },
+          {
+            "y": 2,
+            "text": "L9"
+          },
+          {
+            "y": 3,
+            "text": "L10"
+          }
+        ]
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 0,
+    "last": 9
+  },
+  "text": {
+    "lines": 10,
+    "head": [
+      "L1",
+      "L2",
+      "L3",
+      "L4",
+      "L5",
+      "L6",
+      "L7",
+      "L8",
+      "L9",
+      "L10"
+    ]
+  }
+}

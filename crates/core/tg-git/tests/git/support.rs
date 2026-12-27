@@ -1,0 +1,201 @@
+//! Una carpeta temporal con repositorios, y el entorno con el que se usan.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use tg_git::Git;
+
+/// De sobra para que pase algo, también en una máquina cargada.
+pub const LIMIT: Duration = Duration::from_secs(60);
+
+/// Una carpeta temporal que se borra al soltarla, con espacios y tildes en el nombre.
+pub struct Sandbox {
+    folder: PathBuf,
+    env: Vec<(OsString, OsString)>,
+}
+
+impl Sandbox {
+    pub fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        // Sin enlaces ni nombres cortos por el camino: git dice las rutas así.
+        let temp = plain(fs::canonicalize(std::env::temp_dir()).unwrap());
+        let process = std::process::id();
+        let folder = loop {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let folder = temp.join(format!("tg-git ñ-{process}-{number}"));
+            match fs::create_dir(&folder) {
+                Ok(()) => break folder,
+                // La dejó otro proceso con el mismo identificador.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
+        let (home, empty) = (folder.join("casa"), folder.join("vacío"));
+        fs::create_dir(&home).unwrap();
+        fs::write(&empty, "").unwrap();
+        // El de quien lanza el test, sin nada de git y con otra carpeta de usuario.
+        let is_kept = |name: &OsStr| {
+            let name = name.to_string_lossy().to_uppercase();
+            !name.starts_with("GIT_") && !name.starts_with("TG_") && name != "XDG_CONFIG_HOME"
+        };
+        let mut env: Vec<_> = std::env::vars_os()
+            .filter(|(name, _)| is_kept(name))
+            .collect();
+        for (name, value) in [
+            ("HOME", home.as_os_str()),
+            ("USERPROFILE", home.as_os_str()),
+            ("GIT_CONFIG_GLOBAL", empty.as_os_str()),
+            ("GIT_CONFIG_SYSTEM", empty.as_os_str()),
+            ("GIT_CONFIG_NOSYSTEM", OsStr::new("1")),
+            // Por si la carpeta temporal estuviera dentro de un repositorio.
+            ("GIT_CEILING_DIRECTORIES", folder.as_os_str()),
+        ] {
+            env.push((name.into(), value.to_owned()));
+        }
+        Self { folder, env }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.folder
+    }
+
+    /// El entorno, con algo más puesto.
+    pub fn env(&self, more: &[(&str, &OsStr)]) -> Vec<(OsString, OsString)> {
+        let more = more
+            .iter()
+            .map(|&(name, value)| (name.into(), value.to_owned()));
+        self.env.iter().cloned().chain(more).collect()
+    }
+
+    /// Lo que se prueba.
+    pub fn git(&self) -> Git {
+        Git::find(self.env(&[])).unwrap()
+    }
+
+    /// Ejecuta git tal cual, para preparar un repositorio, y da lo que dice.
+    #[track_caller]
+    pub fn run(&self, dir: &Path, args: &[&str]) -> String {
+        let output = self.command(dir, args).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "git {args:?}: {errors}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    pub fn command(&self, dir: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new("git");
+        command
+            .args(args)
+            .current_dir(dir)
+            .env_clear()
+            .envs(self.env.iter().cloned())
+            .envs([
+                ("GIT_AUTHOR_NAME", "Prueba"),
+                ("GIT_AUTHOR_EMAIL", "prueba@example.com"),
+                ("GIT_COMMITTER_NAME", "Prueba"),
+                ("GIT_COMMITTER_EMAIL", "prueba@example.com"),
+            ]);
+        command
+    }
+
+    /// Una carpeta nueva.
+    pub fn folder(&self, name: &str) -> PathBuf {
+        let folder = self.folder.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// Un repositorio sin commits, en la rama `main`.
+    pub fn empty_repo(&self, name: &str) -> PathBuf {
+        let repo = self.folder(name);
+        self.run(&repo, &["init", "-q", "-b", "main"]);
+        repo
+    }
+
+    /// Un repositorio con un commit, que tiene el archivo `a.txt`.
+    pub fn repo(&self, name: &str) -> PathBuf {
+        let repo = self.empty_repo(name);
+        self.commit(&repo, "a.txt", "uno\n");
+        repo
+    }
+
+    /// Escribe un archivo y hace un commit con todo. Da su identificador.
+    #[track_caller]
+    pub fn commit(&self, repo: &Path, file: &str, text: &str) -> String {
+        write(repo, file, text);
+        self.run(repo, &["add", "-A"]);
+        self.run(repo, &["commit", "-q", "-m", file]);
+        self.run(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    /// Mete `module` en `repo` como submódulo, en `sub`, y hace un commit.
+    #[track_caller]
+    pub fn add_submodule(&self, repo: &Path, module: &Path) {
+        let from = module.to_str().unwrap();
+        let add = ["submodule", "--quiet", "add", from, "sub"];
+        let add = [&["-c", "protocol.file.allow=always"][..], &add].concat();
+        self.run(repo, &add);
+        self.run(repo, &["commit", "-q", "-m", "sub"]);
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // Un programa recién muerto puede tener todavía aquí su carpeta actual.
+        for _ in 0..50 {
+            if fs::remove_dir_all(&self.folder).is_ok() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+#[track_caller]
+pub fn write(folder: &Path, file: &str, text: &str) {
+    let path = folder.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// La ruta sin el prefijo que le pone Windows al quitarle los enlaces.
+fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|path| path.strip_prefix(r"\\?\")) {
+        Some(short) => short.into(),
+        None => path,
+    }
+}
+
+/// Un guion de shell que se puede ejecutar.
+#[track_caller]
+pub fn write_script(folder: &Path, file: &str, orders: &str) {
+    write(folder, file, &format!("#!/bin/sh\n{orders}\n"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder.join(file), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// Una carpeta que lleva a otra. En Windows es una unión, que no pide permisos.
+#[track_caller]
+pub fn link_folder(link: &Path, to: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "mklink", "/J"]).arg(link).arg(to);
+        assert!(command.output().unwrap().status.success(), "mklink /J");
+    }
+}
+
+/// Escrita como la quiere un shell de Unix, también el de Git para Windows.
+pub fn for_shell(path: &Path) -> String {
+    path.to_str().unwrap().replace('\\', "/")
+}

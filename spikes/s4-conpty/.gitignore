@@ -1,0 +1,6 @@
+# Binarios de Microsoft descargados con obtener-conpty.ps1.
+/vendor/
+# Bytes crudos de `claude`: pueden llevar datos de la cuenta en pantalla.
+/capturas/
+# Informe de la última ejecución filtrada; el completo sí se guarda.
+/resultados/parcial.md

@@ -1,0 +1,25 @@
+[package]
+name = "tg-vt"
+description = "Frontera con el núcleo de terminal: el trait `TerminalBackend`, el fotograma `Frame`, los eventos de entrada y de salida, y el contrato común de los backends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# El contrato común de los backends, como funciones que cada backend llama
+# desde sus tests (módulo `contract`). Es código de pruebas: la app no lo
+# compila. Quien lo usa lo pide en sus `[dev-dependencies]`, con
+# `tg-vt = { workspace = true, features = ["contract"] }`.
+contract = []
+
+[dependencies]
+serde.workspace = true
+tg-types.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

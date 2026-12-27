@@ -1,0 +1,19 @@
+[package]
+name = "tg-agent"
+description = "Qué es un agente para Termigod: el trait `AgentAdapter`, su descriptor, qué hay que lanzar y en qué estado está una sesión"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+tg-types.workspace = true
+tg-vt.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,59 @@
+{
+  "case": "pegado-sin-modo",
+  "size": [
+    40,
+    6
+  ],
+  "steps": [
+    {
+      "step": "0: entrada «a\\nb»",
+      "input": "a\rb"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 0,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": []
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 0,
+    "last": 5
+  },
+  "text": {
+    "lines": 0,
+    "head": []
+  }
+}

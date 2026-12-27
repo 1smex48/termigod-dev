@@ -1,0 +1,4 @@
+# Finales de línea LF en todos los sistemas, también en Windows con
+# core.autocrlf activado. Así `cargo fmt --check` y los archivos de referencia
+# de los tests ven los mismos bytes en local y en CI.
+* text=auto eol=lf

@@ -1,0 +1,66 @@
+# Configuración de cargo-deny, que revisa las dependencias en
+# `cargo xtask check`.
+#
+# Este archivo tiene una única forma admitida. `cargo xtask check` falla si le
+# falta una de estas líneas o si lleva cualquier otra, porque casi todas las
+# opciones de cargo-deny sirven para aflojar la revisión. La lista está en
+# xtask/src/deny_config.rs. Si hace falta otra licencia u otra opción,
+# pregunta antes de tocarla.
+
+[graph]
+# Se revisan también las dependencias que solo entran con una feature.
+all-features = true
+
+[advisories]
+# Avisos de seguridad de RustSec. Una vulnerabilidad es siempre un error, y
+# una versión retirada de crates.io, también.
+yanked = "deny"
+# Un crate sin mantenimiento es un error cuando lo pide directamente un crate
+# del workspace; en las dependencias indirectas no se mira. Es lo que
+# cargo-deny hace por defecto, escrito para que no pueda rebajarse.
+unmaintained = "workspace"
+# Un fallo de solidez es un error en cualquier dependencia, también en las
+# indirectas.
+unsound = "all"
+# Un solo aviso se deja pasar, con permiso del usuario del 2026-12-27: hoy no
+# hay versión con la que quitarlo, y en Windows y en macOS ese crate no entra.
+# Mientras siga aquí no se reparte la app para Linux. El porqué está en
+# xtask/src/deny_config.rs (`IGNORED`) y en la nota 0001.
+ignore = [{ id = "RUSTSEC-2026-0724", reason = "zbus 5, solo en Linux; sin arreglo hasta que accesskit_unix y atspi pasen a zbus 6" }]
+# Cuando el aviso ya no salga, esto falla: se quitan las dos líneas.
+unused-ignored-advisory = "deny"
+
+[licenses]
+# Las licencias que hacen falta hoy para que pasen las dependencias, todas
+# compatibles con GPL-3.0-or-later: sin cualquiera de ellas, esta revisión
+# falla. Nueve entraron con GPUI, autorizadas por el usuario el 2026-12-25;
+# las de antes son GPL-3.0-or-later, MIT y Unicode-3.0. Otras, como Unlicense,
+# no están: las dependencias las ofrecen solo como alternativa a una de estas.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# Una licencia de `allow` que ya no nombre ninguna dependencia es un error: se
+# quita de aquí.
+unused-allowed-license = "deny"
+# También se mira la licencia de las dependencias que solo usan los tests.
+include-dev = true
+
+[bans]
+# Dos versiones del mismo crate: solo aviso.
+multiple-versions = "warn"
+
+[sources]
+# Todo viene de crates.io: ni git ni otros registros.
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,33 @@
+[package]
+name = "tg-app"
+description = "Termigod: el programa que abre la ventana. Solo une las piezas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# El ejecutable se llama como el programa, no como el crate: es lo que se ve en el
+# administrador de tareas y lo que se escribe en un terminal.
+[[bin]]
+name = "termigod"
+path = "src/main.rs"
+# Los tests están en la biblioteca: `src/lib.rs` dice por qué.
+test = false
+
+[dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
+tg-core.workspace = true
+tg-shell.workspace = true
+tg-types.workspace = true
+tg-ui.workspace = true
+tg-vt.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tg-settings.workspace = true
+tg-testkit.workspace = true
+
+[lints]
+workspace = true

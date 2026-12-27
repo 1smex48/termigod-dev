@@ -1,0 +1,50 @@
+# Claude Code.
+#
+# Su código no es público: esto sale de su documentación, leída el 2026-12-26
+# (https://code.claude.com/docs/en/cli-reference.md, sessions.md y env-vars.md), y de su
+# CHANGELOG.md en la etiqueta v2.1.358. Nada de ello se ha probado: es de P38.
+id = "claude-code"
+name = "Claude Code"
+program = "claude"
+verified = false
+
+# La primera que cuenta su estado con OSC 7501, según su CHANGELOG.md.
+minimum_version = "2.1.295"
+version_answer = "{version} (Claude Code)"
+
+# Las que pone él en los programas que lanza, según env-vars.md, y dos que esa página no
+# nombra: `AI_AGENT`, que quita también `agent-smoke`, y `CLAUDE_CODE_ENTRYPOINT`, que quita
+# Paneflow (`runtimes/claude-code/runtime.toml`).
+#
+# Con `CLAUDE_CODE_CHILD_SESSION` heredada, `--continue` se salta después la conversación
+# (sessions.md); y antes de la 2.1.337, o si la sesión de fuera no guarda las suyas, ni
+# siquiera se guarda (errors.md). En la carpeta de `CLAUDE_JOB_DIR` escribe sin pedir
+# permiso, y es de otra sesión.
+#
+# Las demás `CLAUDE_CODE_…` de esa página son ajustes del usuario, o de sus sesiones en la
+# nube, y se quedan.
+unset_env = [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_JOB_DIR",
+    "CLAUDE_PID",
+]
+
+[args]
+new = ["--session-id", "{conversation}"]
+# «The most recent conversation in the current directory».
+resume_latest = ["--continue"]
+# Vale desde cualquier carpeta. Si no la encuentra lo dice, y acaba.
+resume_by_id = ["--resume", "{conversation}"]
+
+# Medido con la 2.1.346 (nota 0003, «Cierre de una sesión de agente»).
+[exit]
+steps = [{ press = "ctrl-c" }, { wait_ms = 400 }, { press = "ctrl-c" }]
+deadline_ms = 3000

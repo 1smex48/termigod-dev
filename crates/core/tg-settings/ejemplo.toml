@@ -1,0 +1,78 @@
+# Configuración de Termigod.
+#
+# Todo es opcional: lo que falte vale lo que se ve aquí. La app lee los cambios
+# al guardar, sin reiniciarla. Un valor que no vale se dice y se cambia por el
+# de serie; si el archivo entero no se entiende, sigue la configuración de antes.
+
+[appearance]
+# "system" (lo que diga el sistema), "light" o "dark".
+theme = "system"
+# "system", "reduced" (nada se anima) o "full".
+motion = "system"
+# Con false, el cursor se queda fijo.
+cursor_blink = true
+
+[font]
+# La fuente del terminal, que tiene que ser de ancho fijo.
+family = "Lilex"
+# En píxeles, de 6 a 72; admite decimales, como 13.5.
+size = 14
+
+[terminal]
+# Contraste mínimo del texto con su fondo, de 1 (apagado) a 21.
+min_contrast = 4.5
+# Líneas de historial de cada terminal, de 0 a 100000.
+scrollback_lines = 10000
+
+# El shell de un terminal nuevo. Sin esta sección lo elige Termigod. El programa
+# es un nombre o una ruta absoluta; en Windows, la ruta va entre comillas simples.
+[shell]
+# program = "pwsh"
+# args = ["-NoLogo"]
+
+# Qué formatos de teclado se usan si el programa los pide. Solo hace falta
+# tocarlos si las teclas llegan mal a un programa.
+[input]
+kitty_keyboard = true
+win32_input = true
+
+# Grabar lo que sale de cada terminal, para depurar. Puede llevar datos privados.
+[recording]
+enabled = false
+# Una ruta absoluta. Sin ella, la carpeta de datos de Termigod.
+# directory = 'D:\sesiones'
+
+# Las sesiones de agentes.
+[sessions]
+# Al abrir la app, reanudar las que estaban en marcha.
+resume_on_start = true
+# De qué avisa el sistema si la ventana no está delante: "all" (una sesión necesita
+# respuesta o está lista para revisar), "waiting" (solo si necesita respuesta) u "off".
+notifications = "all"
+
+# Las carpetas de trabajo de las tareas. Los cambios valen para las que se creen después.
+[worktrees]
+# Una ruta absoluta y corta. Sin ella, la carpeta de datos de Termigod.
+# root = 'D:\wt'
+
+# La orden que prepara la carpeta de una tarea nueva, por repositorio: la ruta de su
+# carpeta principal y, en una línea, lo que hay que ejecutar.
+[worktrees.prepare]
+# 'D:\proyectos\web' = "npm install"
+
+# Cada agente. Vale desde la próxima vez que se lance. El programa es un nombre o una ruta
+# absoluta; sin él, Termigod busca el agente. Los argumentos se añaden tal cual a los que
+# pone Termigod, y pueden cambiar los permisos del agente.
+[agents.claude-code]
+# program = 'D:\bin\claude.exe'
+# args = ["--model", "opus"]
+
+[agents.codex]
+
+[agents.opencode]
+
+# Atajos, por encima de los de serie: "combinación" = "grupo.accion", o false
+# para quitar uno. Modificadores: ctrl, alt, shift y super (win, cmd).
+[keybindings]
+# "ctrl+alt+n" = "grupo.accion"
+# "ctrl+alt+m" = false

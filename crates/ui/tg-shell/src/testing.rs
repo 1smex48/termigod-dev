@@ -1,0 +1,206 @@
+//! Lo que comparten los tests: disposiciones escritas en corto y disposiciones al azar.
+
+use std::path::Path;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
+
+use gpui::{App, KeyDownEvent, Keystroke, PlatformInput, Window};
+use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme};
+use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId};
+use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
+
+use crate::actions::ACTIONS;
+
+/// Un núcleo con todas sus carpetas dentro de `home`, que no hace falta que exista.
+pub(crate) fn core_config(home: &Path) -> CoreConfig {
+    let gray = Rgb::new(0x10, 0x10, 0x10);
+    CoreConfig {
+        conpty_dir: home.join("conpty"),
+        settings_file: home.join("settings.toml"),
+        layouts_dir: home.join("layouts"),
+        recordings_dir: home.join("recordings"),
+        env: Vec::new(),
+        theme: Theme {
+            scheme: ColorScheme::Dark,
+            colors: TerminalColors {
+                foreground: gray,
+                background: gray,
+                cursor: gray,
+                palette: Palette::xterm([gray; 16]),
+            },
+        },
+    }
+}
+
+/// Uno parado, para lo que solo admite uno de verdad y no le va a pedir nada. No escribe en
+/// ninguna carpeta. Da números de terminal, y a quien se suscriba le dice que se ha parado:
+/// lo hace en el hilo que pregunta, y eso los tests de GPUI sí lo admiten.
+pub(crate) fn stopped_core() -> Arc<CoreHandle> {
+    let nowhere = std::env::temp_dir().join("tg-shell-no-existe");
+    let core = CoreHandle::start(core_config(&nowhere)).unwrap();
+    core.send(Command::Quit);
+    // El que se suscribe después de `Quit` se entera cuando ya no hay nadie escuchando.
+    let mut events = core.subscribe();
+    let deadline = Instant::now() + LIMIT;
+    while next_event(&mut events, deadline)
+        .expect("no se para")
+        .is_some()
+    {}
+    Arc::new(core)
+}
+
+/// Lo que se espera a algo que tiene que pasar en otro hilo o en otro proceso: largo, para
+/// que una máquina cargada no haga fallar el test.
+pub(crate) const LIMIT: Duration = Duration::from_secs(60);
+
+/// Despierta al hilo que mira los eventos.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Lo siguiente que cuente el núcleo, bloqueando este hilo, o `None` si a esa hora no ha
+/// llegado nada. El planificador de los tests de GPUI no admite que lo despierte otro hilo,
+/// así que a una ventana los eventos hay que dárselos a mano.
+pub(crate) fn next_event(events: &mut Events, deadline: Instant) -> Option<Option<Event>> {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut next = pin!(events.next());
+    loop {
+        if let Poll::Ready(event) = next.as_mut().poll(&mut context) {
+            return Some(event);
+        }
+        thread::park_timeout(deadline.checked_duration_since(Instant::now())?);
+    }
+}
+
+/// El atajo de serie de una acción, como lo escriben los tests de GPUI.
+pub(crate) fn keys(action: &str) -> String {
+    let entry = ACTIONS.iter().find(|entry| entry.name == action).unwrap();
+    entry.keys().replace('+', "-").replace("super-", "cmd-")
+}
+
+/// Una tecla que ya estaba apretada, como la repite el sistema.
+pub(crate) fn repeat(keys: &str, window: &mut Window, cx: &mut App) {
+    let os = cx.platform_info().os;
+    let event = PlatformInput::KeyDown(KeyDownEvent {
+        keystroke: Keystroke::parse_with_os(keys, os).unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    window.dispatch_event(event, cx);
+}
+
+/// Una disposición que tiene que valer.
+pub(crate) fn spec(root: LayoutNode) -> LayoutSpec {
+    LayoutSpec::new(root).unwrap()
+}
+
+pub(crate) fn terminal(id: u64) -> PanelSpec {
+    PanelSpec::new(PanelId::new(id), PanelKind::Terminal)
+}
+
+/// El panel `id`, de la sesión `session`.
+pub(crate) fn session(id: u64, session: u64) -> PanelSpec {
+    let kind = PanelKind::Session(SessionId::new(session));
+    PanelSpec::new(PanelId::new(id), kind)
+}
+
+/// Un grupo de terminales.
+pub(crate) fn tabs<const N: usize>(active: usize, ids: [u64; N]) -> LayoutNode {
+    LayoutNode::tabs(active, ids.map(terminal))
+}
+
+pub(crate) fn row<const N: usize>(children: [(u16, LayoutNode); N]) -> LayoutNode {
+    LayoutNode::split(Axis::Horizontal, children)
+}
+
+pub(crate) fn column<const N: usize>(children: [(u16, LayoutNode); N]) -> LayoutNode {
+    LayoutNode::split(Axis::Vertical, children)
+}
+
+fn across(axis: Axis) -> Axis {
+    match axis {
+        Axis::Horizontal => Axis::Vertical,
+        Axis::Vertical => Axis::Horizontal,
+    }
+}
+
+/// La que más niveles tiene de las que caben: una división dentro de otra. El último
+/// panel, el que está más abajo, es el 1.
+pub(crate) fn deepest() -> LayoutNode {
+    let mut axis = Axis::Horizontal;
+    let mut node = tabs(0, [1]);
+    for id in 2..=LayoutSpec::MAX_DEPTH as u64 {
+        node = LayoutNode::split(axis, [(1, node), (2, tabs(0, [id]))]);
+        axis = across(axis);
+    }
+    node
+}
+
+/// La que más paneles tiene de las que caben, unos en pestañas y otros en divisiones.
+pub(crate) fn widest() -> LayoutNode {
+    let ids = 1..=LayoutSpec::MAX_PANELS as u64;
+    let ids: Vec<_> = ids.map(terminal).collect();
+    let groups = ids
+        .chunks(64)
+        .map(|panels| LayoutNode::tabs(63, panels.to_vec()));
+    LayoutNode::split(Axis::Vertical, groups.map(|group| (1, group)))
+}
+
+/// Números al azar que se repiten con la misma semilla (SplitMix64).
+pub(crate) struct Random(u64);
+
+impl Random {
+    pub(crate) fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    /// Uno de 0 a `limit`, sin llegar.
+    pub(crate) fn below(&mut self, limit: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % limit as u64) as usize
+    }
+
+    /// Una disposición de como mucho `panels` paneles, con los identificadores
+    /// salteados y de los tres tipos.
+    pub(crate) fn layout(&mut self, panels: usize) -> LayoutSpec {
+        let count = 1 + self.below(panels);
+        let mut ids = 0;
+        let panels: Vec<_> = (0..count)
+            .map(|_| {
+                ids += 1 + self.below(5) as u64;
+                let kinds = [PanelKind::Terminal, PanelKind::Editor, PanelKind::Agents];
+                PanelSpec::new(PanelId::new(ids), kinds[self.below(3)])
+            })
+            .collect();
+        let axis = [Axis::Horizontal, Axis::Vertical][self.below(2)];
+        spec(self.node(&panels, axis, 1))
+    }
+
+    fn node(&mut self, panels: &[PanelSpec], axis: Axis, depth: usize) -> LayoutNode {
+        if panels.len() == 1 || depth == LayoutSpec::MAX_DEPTH || self.below(4) == 0 {
+            return LayoutNode::tabs(self.below(panels.len()), panels.to_vec());
+        }
+        let mut children = Vec::new();
+        let mut rest = panels;
+        while !rest.is_empty() {
+            // El primero no se los lleva todos: una división tiene al menos dos hijos.
+            let most = rest.len() - usize::from(children.is_empty());
+            let (some, others) = rest.split_at(1 + self.below(most));
+            let weight = 1 + self.below(u16::MAX.into()) as u16;
+            children.push((weight, self.node(some, across(axis), depth + 1)));
+            rest = others;
+        }
+        LayoutNode::split(axis, children)
+    }
+}

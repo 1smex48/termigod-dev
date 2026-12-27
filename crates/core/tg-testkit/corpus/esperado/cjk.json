@@ -1,0 +1,147 @@
+{
+  "case": "cjk",
+  "size": [
+    40,
+    6
+  ],
+  "steps": [
+    {
+      "step": "0: feed 漢字かなカナ한글"
+    },
+    {
+      "step": "final",
+      "frame": {
+        "size": {
+          "cols": 40,
+          "rows": 6
+        },
+        "cursor": {
+          "x": 16,
+          "y": 0,
+          "visible": true,
+          "shape": "Block",
+          "blinking": true
+        },
+        "modes": {
+          "alt_screen": false,
+          "app_cursor": false,
+          "bracketed_paste": false,
+          "focus_events": false,
+          "mouse_tracking": "Off",
+          "alternate_scroll": true,
+          "sync_output": false,
+          "grapheme_cluster": true,
+          "color_scheme_reports": false,
+          "in_band_size_reports": false,
+          "win32_input": false,
+          "kitty_keyboard": 0
+        },
+        "sync_held": false,
+        "title": "",
+        "top_line": 0,
+        "lines": {
+          "first": 0,
+          "last": 5
+        },
+        "rows": [
+          {
+            "y": 0,
+            "text": "漢字かなカナ한글",
+            "cells": [
+              {
+                "x": 0,
+                "ch": "漢",
+                "width": "Wide"
+              },
+              {
+                "x": 1,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 2,
+                "ch": "字",
+                "width": "Wide"
+              },
+              {
+                "x": 3,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 4,
+                "ch": "か",
+                "width": "Wide"
+              },
+              {
+                "x": 5,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 6,
+                "ch": "な",
+                "width": "Wide"
+              },
+              {
+                "x": 7,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 8,
+                "ch": "カ",
+                "width": "Wide"
+              },
+              {
+                "x": 9,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 10,
+                "ch": "ナ",
+                "width": "Wide"
+              },
+              {
+                "x": 11,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 12,
+                "ch": "한",
+                "width": "Wide"
+              },
+              {
+                "x": 13,
+                "ch": " ",
+                "width": "SpacerTail"
+              },
+              {
+                "x": 14,
+                "ch": "글",
+                "width": "Wide"
+              },
+              {
+                "x": 15,
+                "ch": " ",
+                "width": "SpacerTail"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "line_bounds": {
+    "first": 0,
+    "last": 5
+  },
+  "text": {
+    "lines": 1,
+    "head": [
+      "漢字かなカナ한글"
+    ]
+  }
+}

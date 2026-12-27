@@ -1,0 +1,25 @@
+[package]
+name = "tg-agent-pty"
+description = "Los agentes que corren en un terminal: Claude Code, Codex y opencode, con una definición en TOML cada uno, y cómo se busca un agente en la máquina"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# De `tg-pty`, dos cosas: recorrer el `PATH`, y preguntarle algo a un programa sin dejar
+# nada vivo (`Program`). Aquí no se abre ningún terminal.
+[dependencies]
+serde.workspace = true
+tg-agent.workspace = true
+tg-pty.workspace = true
+tg-vt.workspace = true
+toml = { workspace = true, features = ["serde"] }
+uuid.workspace = true
+
+# `fake-agent`, que en los tests hace de agente.
+[dev-dependencies]
+tg-testkit.workspace = true
+
+[lints]
+workspace = true

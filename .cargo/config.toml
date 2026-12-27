@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask <comando>` compila y ejecuta el crate xtask de este workspace.
+xtask = "run --package xtask --"

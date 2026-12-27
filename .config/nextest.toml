@@ -1,0 +1,12 @@
+# Configuración de cargo-nextest, que ejecuta los tests en `cargo xtask check`.
+#
+# Este archivo tiene una única forma admitida. `cargo xtask check` falla si le
+# falta esta línea o si lleva cualquier otra, porque casi todas las opciones
+# de cargo-nextest sirven para que un test que falla o que se cuelga no
+# cuente. La lista está en xtask/src/nextest_config.rs. Si hace falta otra
+# opción, pregunta antes de tocarla.
+
+[profile.default]
+# Un test que tarda más de 30 segundos sale marcado como lento. A los 120
+# (cuatro periodos) se mata y cuenta como fallo.
+slow-timeout = { period = "30s", terminate-after = 4 }

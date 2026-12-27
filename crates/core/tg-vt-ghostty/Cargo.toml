@@ -1,0 +1,23 @@
+[package]
+name = "tg-vt-ghostty"
+description = "Backend de terminal sobre libghostty-vt 1.0.2: implementa `TerminalBackend` de `tg-vt`. En Windows x64, Linux x86_64 y macOS arm64; en los demás sistemas se compila vacío"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tg-vt.workspace = true
+
+# Los tests usan el corpus, los archivos esperados y la entrada aleatoria de
+# `tg-testkit`, y las siete reglas del contrato, que `tg-vt` da con la
+# feature `contract`. `serde_json` lee el manifiesto de tipos de la
+# biblioteca.
+[dev-dependencies]
+serde_json.workspace = true
+tg-testkit.workspace = true
+tg-vt = { workspace = true, features = ["contract"] }
+
+[lints]
+workspace = true

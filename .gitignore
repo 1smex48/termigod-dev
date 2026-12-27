@@ -1,0 +1,6 @@
+# Salida de compilación de Cargo (también la de los prototipos en spikes/).
+target/
+
+# Copias de consulta de gpui-pre, GPUI Kit, Zed y Paneflow, fijadas a un commit.
+# Se clonan en local; no forman parte del repositorio.
+/reference/

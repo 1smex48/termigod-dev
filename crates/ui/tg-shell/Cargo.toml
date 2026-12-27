@@ -1,0 +1,27 @@
+[package]
+name = "tg-shell"
+description = "La ventana: los paneles en el dock y las tres disposiciones"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
+tg-core.workspace = true
+tg-settings.workspace = true
+tg-terminal-view.workspace = true
+tg-types.workspace = true
+tg-ui.workspace = true
+tg-vt.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# El teclado de esta máquina, sin abrir ninguna ventana.
+gpui_platform.workspace = true
+tg-testkit.workspace = true
+
+[lints]
+workspace = true
