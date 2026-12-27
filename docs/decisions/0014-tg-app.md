@@ -199,7 +199,7 @@ Pasados los cinco el 2026-12-26 con la compilación final, sin ningún fallo. El
 
 Es el paquete P26 de `docs/plan-hito-1.md` sin el cliente que actualiza, que espera a que el usuario conteste a una licencia. Lo decidió un agente, por la misma delegación. Si el usuario no está de acuerdo, se cambia; lo que tiene que contestar está en el punto 28.
 
-Lo que se dice de Velopack está leído en su código, en la etiqueta `1.2.161`. **Todavía no se ha ejecutado**: el instalador se hace y se prueba solo en el CI, y falta su primera ejecución. Lo medido en esta máquina está en el punto 26.
+Lo que se dice de Velopack está leído en su código, en la etiqueta `1.2.161`. Se ejecutó por primera vez el 2026-12-27, en el CI, que es el único sitio donde se hace y se prueba (punto 34). Lo medido en esta máquina está en el punto 26.
 
 ### 20. Quién es la app para Velopack
 
@@ -331,3 +331,22 @@ Con el tercer cambio de P21 (nota 0011, «Decisiones (2026-12-27), las fuentes»
 - El instalador no se ha hecho ni se ha probado: eso es del workflow.
 - La app se ha abierto en una ventana, en Windows y con la compilación final: encuentra sus letras y no apunta nada en `crash.log`. En Linux y en macOS solo se ha visto que `build.rs` copia los diez archivos, al pasar clippy para los dos desde Windows.
 - **En macOS, si se abre por un enlace simbólico**, el sistema puede dar la carpeta del enlace, y las letras no se encontrarían: saldrían las del sistema *[deducido]*. Se decide cuando haya un paquete para macOS.
+
+## Decisiones (2026-12-27), el instalador, ejecutado
+
+### 34. La primera ejecución
+
+El workflow del punto 25 salió bien a la primera, en `windows-2025` *[ejecución 52131372764, commit `1bef84f`]*: hizo el instalador, lo instaló, lo instaló otra vez encima y lo desinstaló, con todas las comprobaciones del punto 26. No se guardó nada.
+
+| Qué | Cuánto |
+|---|---|
+| El instalador, sin firmar | 23.380.399 bytes |
+| Instalar, e instalar encima | Cosa de un segundo cada vez |
+| Lo que contesta la app a cada aviso de Velopack | De 16 a 25 ms |
+| El trabajo entero | Unos 12 minutos y medio, 10 min 24 s de compilar la app |
+
+**Sigue sin probarse** lo del punto 27: un Windows recién instalado, abrir la app desde el acceso directo y pasar de una versión a otra distinta, porque la segunda instalación es de la misma.
+
+### 35. Lo que estaba propuesto en el punto 28
+
+Lo decidió un agente por delegación del usuario; se puede cambiar hasta que alguien tenga la app, y el primero, solo hasta entonces. Se quedan la carpeta `TermigodApp`, el acceso directo solo en el menú Inicio y `Termigod` como autor, sin nombre de nadie. **El icono sigue sin hacer**: es de la identidad visual, y se propone aparte.
