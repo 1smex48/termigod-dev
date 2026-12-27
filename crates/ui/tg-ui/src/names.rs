@@ -111,8 +111,13 @@ fn is_tag(letter: char) -> bool {
 }
 
 /// Los que cambian el sentido de lectura, y los demás que Unicode manda no dibujar
-/// (`Default_Ignorable_Code_Point`) o que solo dan formato (U+FFF9 a U+FFFB).
+/// (`Default_Ignorable_Code_Point`) o que solo dan formato (U+FFF9 a U+FFFB). También los que no son
+/// caracteres: con U+FFFE o U+FFFF en el texto, Windows no enseña un aviso.
 fn is_hidden(letter: char) -> bool {
+    // Los dos últimos de cada plano.
+    if u32::from(letter) & 0xFFFE == 0xFFFE {
+        return true;
+    }
     matches!(
         letter,
         '\u{AD}'
@@ -126,6 +131,7 @@ fn is_hidden(letter: char) -> bool {
             | '\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
+            | '\u{FDD0}'..='\u{FDEF}'
             | '\u{FEFF}'
             | '\u{FFF0}'..='\u{FFFB}'
             | '\u{1BCA0}'..='\u{1BCA3}'
@@ -196,7 +202,7 @@ mod tests {
         );
     }
 
-    /// Los que Unicode manda no dibujar: ni entre dos letras ni solos.
+    /// Los que Unicode manda no dibujar y los que no son caracteres: ni entre dos letras ni solos.
     #[test]
     fn lo_que_no_se_ve_no_queda() {
         for letter in [
@@ -217,6 +223,12 @@ mod tests {
             '\u{FFF0}',
             '\u{FFF9}',
             '\u{FFFB}',
+            '\u{FFFE}',
+            '\u{FFFF}',
+            '\u{FDD0}',
+            '\u{FDEF}',
+            '\u{1FFFE}',
+            '\u{10FFFF}',
             '\u{1BCA0}',
             '\u{1D173}',
             '\u{E0000}',
@@ -228,6 +240,10 @@ mod tests {
         ] {
             assert_eq!(one_line(&format!("a{letter}b")), "ab", "{letter:?}");
             assert_eq!(name(&letter.to_string()), "sin nombre", "{letter:?}");
+        }
+        // Sus vecinos sí se ven.
+        for text in ["\u{FFFD}", "\u{FDCF}", "\u{FDF0}", "\u{20000}"] {
+            assert_eq!(one_line(text), text, "{text:?}");
         }
     }
 

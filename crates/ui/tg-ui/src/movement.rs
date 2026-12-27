@@ -12,7 +12,7 @@ use gpui::{App, Window};
 use crate::motion;
 
 /// Un movimiento de una vez, desde que empieza hasta que llega.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Passage {
     started: Instant,
     lasts: Duration,
