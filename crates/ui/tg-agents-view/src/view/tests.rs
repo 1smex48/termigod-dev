@@ -515,7 +515,10 @@ fn la_primera_pantalla_ensena_los_agentes(cx: &mut TestAppContext) {
     ];
     let screen = bench.find("first-screen");
     assert!(bench.bounds("agent-codex").is_none());
+    // El botón no se mueve al llegar la lista: quien fuera a pulsarlo le daría a otra cosa.
+    let start = bench.find("start");
     bench.event(Event::Agents(found.clone()));
+    assert_eq!(bench.find("start"), start);
     let theme = bench.cx.read(Theme::of);
     let (name, note) = (theme.text.primary.into(), theme.text.secondary.into());
     for (line, colors) in [

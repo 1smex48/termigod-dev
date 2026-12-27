@@ -2,7 +2,7 @@
 
 use gpui::{
     Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, FocusableExt as _, Icon, Sizable as _};
@@ -132,7 +132,8 @@ impl AgentsView {
             .gap_3()
             .w_full()
             .max_w(sizes::SIDEBAR_MAX_WIDTH)
-            .m_auto()
+            .mx_auto()
+            .flex_none()
             .p(sizes::PANEL_PADDING)
             .child(text_like(div(), sizes::TEXT_HEADING).child(
                 spoken("title", Role::Heading, "Varios agentes a la vez".into()).aria_level(1),
@@ -145,6 +146,9 @@ impl AgentsView {
             .child(ringed(new, &self.buttons.start, ring, window))
             .child(self.found_agents(cx))
             .child(ringed(find, &self.buttons.find, ring, window));
+        // El hueco de encima no depende de lo que haya debajo: centrado, el botón cambiaría de
+        // sitio al saberse qué agentes hay, que puede ser justo al ir a pulsarlo.
+        let above = div().flex_basis(relative(0.2)).flex_shrink(1.);
         // En una barra baja se desplaza.
         div()
             .id("first-screen")
@@ -155,6 +159,7 @@ impl AgentsView {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .child(above)
             .child(column)
     }
 

@@ -144,3 +144,7 @@ La barra es un grupo con una lista; cada fila, una opción con su nombre, su sit
 - **Dejar el nombre de una pregunta en dos líneas**: se cortaría la pregunta, que va detrás. Se corta el nombre, a 60 letras.
 - **Que el contador fuera él mismo un aviso** para el lector de pantalla: dejaría de ser un botón. Lo anuncia algo aparte, que no se ve.
 - **Darle a `SessionStatus` otro detalle para la fila**: se le quita el suyo, porque la fila dice más.
+
+## Decisiones (2026-12-27), el botón que se movía
+
+Lo decidió un agente por delegación del usuario. La primera pantalla iba centrada en vertical, y al llegar la lista de agentes, que puede tardar segundos, todo subía: «Nueva sesión» saltaba 52 px en una ventana de los tests, justo cuando se podía ir a pulsarlo. Lo enseñó un test de `tg-app`, que en un runner midió dónde estaba el botón y pulsó cuando ya no estaba ahí. Ahora empieza siempre a un quinto del alto de la barra, tenga lo que tenga debajo, y solo sube si no cabe. Es una propuesta: la otra opción es seguir centrándola y guardar de antemano el sitio de la lista.
