@@ -1,6 +1,7 @@
 //! Las piezas, unidas: los archivos, el núcleo, la ventana y los registros.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use tg_types::{PanelKind, Surface};
 use tg_ui::Theme;
 
 use crate::args::Options;
-use crate::files::{Files, unusable};
+use crate::files::{self, Files, unusable};
 use crate::perf::{Measured, PerfLog};
 use crate::session::{Ending, Session, Tell};
 use crate::{console, crash};
@@ -44,17 +45,12 @@ type Failed = Rc<Cell<bool>>;
 pub(crate) fn run(options: &Options, start: Instant) -> ExitCode {
     // Antes que GPUI, que si no encuentra con qué pintar acaba el programa.
     let prepared = prepare(options, start);
+    let exe = std::env::current_exe().ok();
     let failed = Failed::default();
     let application = tg_ui::application().with_quit_mode(QuitMode::Explicit);
     application.run({
         let failed = Rc::clone(&failed);
-        move |cx| {
-            tg_ui::init(cx);
-            let started = prepared.and_then(|(files, log)| launch(files, log, &failed, cx));
-            if let Err(error) = started {
-                give_up(&format!("{NOT_STARTED}{error}"), &failed, cx);
-            }
-        }
+        move |cx| begin(prepared, exe.as_deref(), &failed, cx)
     });
     if failed.get() {
         ExitCode::FAILURE
@@ -65,14 +61,46 @@ pub(crate) fn run(options: &Options, start: Instant) -> ExitCode {
 
 /// Enseña `text` en una ventana y vuelve cuando se cierra.
 pub(crate) fn show(text: String) {
+    let exe = std::env::current_exe().ok();
     tg_ui::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| {
-            tg_ui::init(cx);
-            if tg_ui::show_message(&text, cx).is_err() {
-                cx.quit();
-            }
-        });
+        .run(move |cx| only_message(&text, exe.as_deref(), cx));
+}
+
+/// Lo que hace [`show`] en cuanto arranca GPUI.
+fn only_message(text: &str, exe: Option<&Path>, cx: &mut App) {
+    init(exe, None, cx);
+    if tg_ui::show_message(text, cx).is_err() {
+        cx.quit();
+    }
+}
+
+/// Lo que hace [`run`] en cuanto arranca GPUI.
+fn begin(
+    prepared: Result<(Files, Log), String>,
+    exe: Option<&Path>,
+    failed: &Failed,
+    cx: &mut App,
+) {
+    let crashes = prepared.as_ref().ok().map(|(files, _)| &*files.crashes);
+    init(exe, crashes, cx);
+    let started = prepared.and_then(|(files, log)| launch(files, log, failed, cx));
+    if let Err(error) = started {
+        give_up(&format!("{NOT_STARTED}{error}"), failed, cx);
+    }
+}
+
+/// Prepara la interfaz, con las letras que hay junto a `exe`, que es la ruta del ejecutable. Si
+/// falta alguna, la app se ve con una del sistema, y se apunta en `crashes`.
+fn init(exe: Option<&Path>, crashes: Option<&Path>, cx: &mut App) {
+    let Some(exe) = exe else {
+        // `prepare` se para por lo mismo, y es quien lo dice.
+        return tg_ui::init(cx);
+    };
+    let problems = tg_ui::init_with_fonts(&files::fonts(exe), cx);
+    if let Some(crashes) = crashes {
+        crash::record_fonts(crashes, &problems);
+    }
 }
 
 /// Lo que se puede hacer sin GPUI.
@@ -202,11 +230,12 @@ fn give_up(text: &str, failed: &Failed, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::PathBuf;
     use std::time::Duration;
     use std::{fs, panic, thread};
 
     use gpui::TestAppContext;
+    use gpui_component::ActiveTheme;
     use tg_testkit::fake_agent::{self, Order, Script};
     use tg_vt::ColorScheme;
 
@@ -246,6 +275,45 @@ mod tests {
         cx.update(|cx| give_up("algo", &failed, cx));
         assert!(failed.get());
         assert_eq!(cx.windows().len(), 1);
+    }
+
+    /// El programa que tiene al lado la carpeta `name`, que llena `build.rs`. El de los tests
+    /// está más adentro.
+    fn program_beside(name: &str) -> Option<PathBuf> {
+        let test = std::env::current_exe().unwrap();
+        let mut folders = test.ancestors();
+        let folder = folders.find(|folder| folder.join(name).is_dir())?;
+        Some(folder.join("termigod.exe"))
+    }
+
+    #[gpui::test]
+    fn las_letras_son_las_que_hay_junto_al_ejecutable(cx: &mut TestAppContext) {
+        type Start = fn(&Path, &Path, &mut App);
+        let starts: [(&str, Start); 3] = [
+            ("la preparación", |exe, crashes, cx| {
+                init(Some(exe), Some(crashes), cx);
+            }),
+            ("la app", |exe, _, cx| {
+                begin(Err("algo".to_owned()), Some(exe), &Failed::default(), cx);
+            }),
+            ("la ventana de los mensajes", |exe, _, cx| {
+                only_message("algo", Some(exe), cx);
+            }),
+        ];
+        let exe = program_beside("fonts").unwrap();
+        let folder = Folder::new("junto");
+        let crashes = folder.path().join("crash.log");
+        for (name, start) in starts {
+            // Cada vez con una aplicación nueva, que no recuerde las de antes.
+            let cx = TestAppContext::build(cx.dispatcher.clone(), None);
+            cx.update(|cx| start(&exe, &crashes, cx));
+            cx.update(|cx| {
+                let kit = cx.theme();
+                let families = [&kit.font_family, &kit.mono_font_family];
+                assert_eq!(families, ["IBM Plex Sans", "Lilex"], "{name}");
+            });
+        }
+        assert!(!crashes.exists());
     }
 
     /// Lo que se espera a algo que pasa en otro hilo o en otro proceso: largo, para que una
@@ -289,7 +357,6 @@ mod tests {
     fn arranca_abre_el_shell_y_al_cerrar_no_queda_nada(cx: &mut TestAppContext) {
         // El núcleo avisa desde otros hilos.
         cx.executor().allow_parking();
-        cx.update(tg_ui::init);
         let folder = Folder::new("entero");
         let home = folder.path();
         let script = Script::from([Order::Write("en marcha".into()), Order::Hang]);
@@ -304,11 +371,9 @@ mod tests {
         fs::create_dir(home.join("layouts")).unwrap();
         fs::write(&surface, "roto").unwrap();
 
-        // El par está junto al programa, y el test, más adentro. Fuera de Windows no hay.
-        let test = std::env::current_exe().unwrap();
-        let mut folders = test.ancestors();
-        let exe = folders.find(|folder| folder.join("conpty").is_dir());
-        let exe = exe.unwrap_or(home).join("termigod.exe");
+        // Fuera de Windows no hay par.
+        let bare = home.join("termigod.exe");
+        let exe = program_beside("conpty").unwrap_or_else(|| bare.clone());
         let mut env: Vec<_> = ["SystemRoot", "ProgramFiles"]
             .into_iter()
             .filter_map(|name| Some((name.into(), std::env::var_os(name)?)))
@@ -318,7 +383,14 @@ mod tests {
         let perf = home.join("perf.log");
         let log = PerfLog::create(&perf, Instant::now()).unwrap();
         let failed = Failed::default();
-        cx.update(|cx| launch(files, Some(Rc::new(log)), &failed, cx).unwrap());
+        let prepared = Ok((files, Some(Rc::new(log))));
+        cx.update(|cx| begin(prepared, Some(&bare), &failed, cx));
+        // Junto a ese ejecutable no hay letras: se sigue sin ellas y se apunta.
+        let crashes = fs::read_to_string(home.join("crash.log")).unwrap();
+        assert_eq!(crashes.lines().count(), 8, "{crashes}");
+        for line in crashes.lines() {
+            assert!(line.ends_with(".ttf problem=missing"), "{line}");
+        }
 
         let recordings = home.join("recordings");
         wait_until("que arranque el programa", cx, || {

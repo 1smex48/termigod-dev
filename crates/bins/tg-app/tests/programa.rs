@@ -111,6 +111,24 @@ mod tests {
         fs::remove_dir(&home).unwrap();
     }
 
+    /// Las que copia `build.rs`, con sus licencias.
+    #[test]
+    fn las_letras_estan_junto_al_programa_tal_como_son() {
+        let copies = Path::new(EXE).with_file_name("fonts");
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/tg-ui/assets/fonts");
+        let mut count = 0;
+        for folder in ["ibm-plex-sans", "lilex"] {
+            for file in fs::read_dir(assets.join(folder)).unwrap() {
+                let name = Path::new(folder).join(file.unwrap().file_name());
+                let [ours, copy] =
+                    [&assets, &copies].map(|from| fs::read(from.join(&name)).unwrap());
+                assert!(ours == copy, "{}", name.display());
+                count += 1;
+            }
+        }
+        assert_eq!(count, 10);
+    }
+
     /// Lo que copia `build.rs`, y la biblioteca que copia el de `tg-vt-ghostty`.
     #[test]
     fn en_windows_las_bibliotecas_nativas_estan_junto_al_programa() {

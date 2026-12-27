@@ -1,4 +1,5 @@
-//! El registro de fallos: dónde ha fallado el programa, si falla.
+//! El registro de fallos: dónde ha fallado el programa, si falla, y qué letras de las suyas no
+//! ha podido cargar.
 //!
 //! Sin consola, un fallo cierra la ventana y no deja ni rastro. Aquí se apunta el sitio del
 //! código y nada más: el texto del fallo puede llevar trozos de lo que se estaba tratando,
@@ -11,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tg_ui::FontProblem;
+
 /// Desde ahora, cada fallo añade una línea a `file`, además de lo que ya se hiciera.
 pub(crate) fn record_to(file: PathBuf) {
     let before = panic::take_hook();
@@ -20,6 +23,18 @@ pub(crate) fn record_to(file: PathBuf) {
         _ = append(&file, &line(info.location(), thread.name()));
         before(info);
     }));
+}
+
+/// Añade a `file` una línea por cada archivo de letra que falta o está mal. La app se ve con otra,
+/// y sin esto no se sabría por qué.
+pub(crate) fn record_fonts(file: &Path, problems: &[FontProblem]) {
+    let lines = problems
+        .iter()
+        .map(|FontProblem { file, reason }| format!("{} font={file} problem={reason}\n", start()));
+    let lines: String = lines.collect();
+    if !lines.is_empty() {
+        _ = append(file, &lines);
+    }
 }
 
 /// Los segundos desde 1970, para saber cuándo fue.
@@ -41,12 +56,16 @@ fn line(location: Option<&Location<'_>>, thread: Option<&str>) -> String {
             )
         },
     );
+    format!("{} thread={} at={place}\n", start(), thread.unwrap_or("?"))
+}
+
+/// Cómo empiezan todas: cuándo fue, la versión y el sistema.
+fn start() -> String {
     format!(
-        "time={} version={} os={} thread={} at={place}\n",
+        "time={} version={} os={}",
         unix_time(),
         crate::VERSION,
         std::env::consts::OS,
-        thread.unwrap_or("?"),
     )
 }
 
@@ -88,6 +107,23 @@ mod tests {
         assert!(line.contains(" thread=main at=crates"), "{line}");
         assert!(line.contains("crash.rs:"));
         assert_eq!(line.matches('\n').count(), 1);
+    }
+
+    #[test]
+    fn se_apunta_cada_letra_que_no_se_ha_cargado() {
+        let folder = Folder::new("letras");
+        let file = folder.path().join("crash.log");
+        record_fonts(&file, &[]);
+        assert!(!file.exists());
+        let problems = [("lilex/uno.ttf", "missing"), ("plex/dos.ttf", "damaged")];
+        let problems = problems.map(|(file, reason)| FontProblem { file, reason });
+        record_fonts(&file, &problems);
+        let text = fs::read_to_string(&file).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].starts_with("time="), "{text}");
+        assert!(lines[0].ends_with(" font=lilex/uno.ttf problem=missing"));
+        assert!(lines[1].ends_with(" font=plex/dos.ttf problem=damaged"));
     }
 
     #[test]

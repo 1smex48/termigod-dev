@@ -12,6 +12,8 @@ use crate::args::Options;
 
 /// La carpeta del par de ConPTY, en la del ejecutable. La llena `build.rs`.
 const CONPTY: &str = "conpty";
+/// La de las letras, en el mismo sitio y llena por el mismo.
+const FONTS: &str = "fonts";
 /// El registro de fallos, en la carpeta de los datos.
 const CRASHES: &str = "crash.log";
 
@@ -73,6 +75,11 @@ impl Files {
     }
 }
 
+/// La carpeta de las letras que vienen con la app. `exe` es la ruta completa del ejecutable.
+pub(crate) fn fonts(exe: &Path) -> PathBuf {
+    exe.with_file_name(FONTS)
+}
+
 pub(crate) fn unusable(path: &Path, error: &io::Error) -> String {
     format!("no se puede usar «{}»: {error}", path.display())
 }
@@ -90,11 +97,12 @@ mod tests {
     }
 
     #[test]
-    fn el_par_se_busca_junto_al_ejecutable() {
+    fn el_par_y_las_letras_se_buscan_junto_al_ejecutable() {
         let exe = absolute("sitio/termigod.exe").unwrap();
         let files = Files::find(&Options::default(), &exe, home()).unwrap();
         assert_eq!(files.core.conpty_dir, absolute("sitio/conpty").unwrap());
         assert!(files.core.conpty_dir.is_absolute());
+        assert_eq!(fonts(&exe), absolute("sitio/fonts").unwrap());
     }
 
     #[test]

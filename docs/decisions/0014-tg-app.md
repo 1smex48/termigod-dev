@@ -58,7 +58,7 @@ Cada pánico, en cualquier hilo, añade una línea a `crash.log`, en la carpeta 
 
 - **La pila** de 8 MB la pone `build.rs`, solo para este binario y solo en Windows con MSVC (0002:323).
 - **El par de ConPTY** lo copia `build.rs` de `target/native/` a `conpty/`, en la carpeta del ejecutable. El programa lo busca ahí por su ruta completa y nunca en la carpeta actual ni en el `PATH`. `ghostty-vt.dll` la copia el de `tg-vt-ghostty`, junto al ejecutable, y Windows no la busca en ningún sitio que no sea ese o la carpeta del sistema (punto 14). Si faltan, la compilación falla y dice que hay que lanzar `cargo xtask fetch-native`.
-- **Las fuentes no van**: falta el permiso para bajarlas. Mientras tanto se usan las del sistema.
+- **Las fuentes no iban**, y se usaban las del sistema. Van desde el 2026-12-27, en `fonts/` (punto 31).
 - **`[profile.release]` no se toca**, porque cambiaría la base de `cargo xtask bench --quick`. El ejecutable mide 23 MB.
 - **Tampoco el perfil de desarrollo.** La nota 0011 dejaba para aquí si compilar GPUI con `opt-level = 3`. Sin él, y con un terminal que recibe 20.000 líneas, cada fotograma cuesta 3,3 ms de mediana y 4,0 de percentil 99; con la compilación final, 0,4 y 1,0 *[medido, una pasada de cada una]*. Vale para trabajar.
 - **CI compila la versión final** en los cuatro runners, después de `bench --quick`. Lo que cuesta está en el punto 16.
@@ -227,7 +227,7 @@ Todo está declarado una vez, en `xtask/src/installer.rs`:
 
 ### 23. `cargo xtask dist`
 
-Junta en `target/dist/app/` los seis archivos que se instalan, desde una compilación `--release` ya hecha: `termigod.exe`, `ghostty-vt.dll`, los dos de `conpty/`, `LICENSE` y `LICENCIAS-DE-TERCEROS.txt`, que hace él mismo cada vez.
+Junta en `target/dist/app/` los archivos que se instalan, desde una compilación `--release` ya hecha: `termigod.exe`, `ghostty-vt.dll`, los dos de `conpty/`, `LICENSE` y `LICENCIAS-DE-TERCEROS.txt`, que hace él mismo cada vez. Desde el 2026-12-27, también los diez de `fonts/` (punto 32).
 
 - **Comprueba** las tres bibliotecas con los hashes de `xtask/src/native.rs`, y que no falta ni sobra nada. `cargo xtask installer` lo comprueba otra vez.
 - **Nada a medias**: quita `target/dist/` al empezar y, si algo falla, no queda ni lo nuevo ni lo de antes. Primero le cambia el nombre y después la borra, porque Windows no deja borrar un archivo que otro programa tiene abierto, y a medio borrar quedaría lo demás en su sitio. Tampoco deja cambiar el nombre: entonces falla sin tocar nada y sigue el paquete de antes, entero.
@@ -307,3 +307,27 @@ Rust enlaza en Windows con `VCRUNTIME140.dll`, que no viene con el sistema. Hab�
 | **Enlazarla dentro** | Si Microsoft la corrige, hay que volver a compilar |
 
 `build.rs` le pide al enlazador la versión estática de esa biblioteca, y deja fuera la de C (`ucrt`), que sí viene con Windows 10 y 11 y corrige Windows Update. Es lo mismo que hace Microsoft con `conpty.dll` y `OpenConsole.exe`: ninguno de los dos importa `VCRUNTIME140.dll` *[medido, leyendo los archivos]*, y tampoco `ghostty-vt.dll`. Solo cambia el ejecutable: los tests siguen con la de siempre. Un test lee lo que importa y falla si vuelve a pedir una de Visual C++; sin el cambio, falla.
+
+## Decisiones (2026-12-27), las fuentes
+
+Con el tercer cambio de P21 (nota 0011, «Decisiones (2026-12-27), las fuentes») IBM Plex Sans y Lilex van con el programa. Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia.
+
+### 31. Junto al ejecutable, y qué pasa si faltan
+
+- **`build.rs` las copia a `fonts/`**, en la carpeta del ejecutable y en todos los sistemas, con su `OFL.txt`, como el par de ConPTY. Los nombres salen de `SHA256SUMS`, en `tg-ui`. Si falta una en el repositorio, la compilación falla.
+- **El programa las busca ahí**, junto a su ejecutable, y nunca en la carpeta actual. También para la ventana de los mensajes.
+- **Si falta alguna o está dañada, la app abre igual** con una del sistema, y añade a `crash.log` una línea por archivo: `font=lilex/Lilex-Bold.ttf problem=missing`, con la hora, la versión y el sistema delante, como las de los fallos. Lleva el nombre del archivo y no la ruta. Va ahí porque es el único registro que hay siempre y el que se le pide a quien cuenta un problema. Se repite en cada arranque mientras siga mal, y no sale ningún aviso en la ventana.
+- **Los tests arrancan la app de las dos formas**: con un ejecutable sin letras al lado, y miran que se apunte cada archivo, y con las que deja `build.rs` junto al programa, y miran que salgan IBM Plex Sans y Lilex, también en la ventana de los mensajes. Lo que ningún test mira es que `run` y `show`, que abren ventanas de verdad, pasen la ruta de su propio ejecutable y no otra.
+
+### 32. El paquete y las licencias
+
+- **`cargo xtask dist` mete los diez archivos**, comprobados con `SHA256SUMS`: con uno distinto o de menos no hay paquete. Son 1,7 MB más. Lo que haya de más en `target/release/fonts/` no entra. `installer` lo comprueba otra vez, y el guion que prueba el instalador ya compara la carpeta entera.
+- **`cargo xtask third-party` lleva las dos**, en los tres sistemas, con la licencia OFL-1.1 y el texto de su `OFL.txt`. Los dos textos salen enteros, porque no son iguales: cambian el dueño y una dirección. No cuentan entre lo que falta para poder repartir la app, que sigue siendo lo del punto 23.
+- **La OFL pide tres cosas** y se cumplen: que la licencia vaya con cada copia, que no se vendan solas y que lo modificado no use un nombre reservado. No se modifica nada, y «Plex» y «Lilex» solo se usan para nombrar la letra.
+
+### 33. Lo que se probó y lo que no
+
+- `dist --for-testing` y `third-party`, de verdad, en Windows: 16 archivos y el aviso de que no se reparte, y 366 paquetes y seis cosas más *[medido]*.
+- El instalador no se ha hecho ni se ha probado: eso es del workflow.
+- La app no se ha abierto en una ventana. En Linux y en macOS solo se ha visto que `build.rs` copia los diez archivos, al pasar clippy para los dos desde Windows.
+- **En macOS, si se abre por un enlace simbólico**, el sistema puede dar la carpeta del enlace, y las letras no se encontrarían: saldrían las del sistema *[deducido]*. Se decide cuando haya un paquete para macOS.
