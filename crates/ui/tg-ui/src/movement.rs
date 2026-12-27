@@ -7,7 +7,10 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Window};
+use gpui::{
+    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Size, Window,
+};
 
 use crate::motion;
 
@@ -99,9 +102,79 @@ impl Fade {
     }
 }
 
+/// Algo que se pinta y no recibe nada del ratón: lo recibe lo que tenga debajo.
+///
+/// Es para lo que ya no está y se ve irse. GPUI no tiene cómo pedirlo: aquí se le dice, al
+/// colocarlo, que no se ve nada de ello, y al pintarlo, que sí.
+pub struct Untouchable(AnyElement);
+
+impl Untouchable {
+    /// Envuelve `element`, que se queda como estaba.
+    pub fn new(element: impl IntoElement) -> Self {
+        Self(element.into_any_element())
+    }
+}
+
+impl Element for Untouchable {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let nothing = ContentMask {
+            bounds: Bounds::new(bounds.origin, Size::default()),
+        };
+        window.with_content_mask(Some(nothing), |window| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::{
+        Context, InteractiveElement as _, Modifiers, ParentElement as _, Render,
+        StatefulInteractiveElement as _, Styled as _, TestAppContext, div,
+    };
 
     use super::*;
 
@@ -168,5 +241,56 @@ mod tests {
         let on = Fade::new(true);
         assert_eq!(value(&on, cx), 1.);
         assert!(!cx.read(|cx| on.is_over(cx)));
+    }
+
+    /// Dos cosas en el mismo sitio, y la de encima se está yendo.
+    struct Both {
+        clicked: Rc<Cell<[usize; 2]>>,
+        is_leaving: bool,
+    }
+
+    impl Render for Both {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let one = |index: usize| {
+                let clicked = Rc::clone(&self.clicked);
+                div()
+                    .id(index)
+                    .debug_selector(move || format!("one-{index}"))
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .bg(gpui::white())
+                    .on_click(move |_, _, _| {
+                        let mut times = clicked.get();
+                        times[index] += 1;
+                        clicked.set(times);
+                    })
+            };
+            let above = if self.is_leaving {
+                Untouchable::new(one(1)).into_any_element()
+            } else {
+                one(1).into_any_element()
+            };
+            div().size_full().child(one(0)).child(above)
+        }
+    }
+
+    #[gpui::test]
+    fn lo_que_se_va_se_pinta_y_no_se_puede_tocar(cx: &mut TestAppContext) {
+        for is_leaving in [false, true] {
+            let clicked = Rc::new(Cell::new([0; 2]));
+            let view = Both {
+                clicked: Rc::clone(&clicked),
+                is_leaving,
+            };
+            let (_, cx) = cx.add_window_view(|_, _| view);
+            let place = cx.debug_bounds("one-1").unwrap();
+            assert!(place.size.width > Pixels::ZERO);
+            cx.simulate_click(place.center(), Modifiers::none());
+            assert_eq!(clicked.get(), if is_leaving { [1, 0] } else { [0, 1] });
+            // Los dos fondos.
+            let quads = cx.update(|window, _| window.painted_quads().len());
+            assert_eq!(quads, 2);
+        }
     }
 }

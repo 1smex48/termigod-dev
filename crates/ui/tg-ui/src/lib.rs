@@ -22,7 +22,8 @@
 //!   hay que preguntar antes de parar una.
 //! - **Lo que escribe cualquiera**: [`names`] deja en una línea el nombre de una sesión o el de
 //!   una rama.
-//! - **Lo que se mueve una vez**: [`Passage`] y [`Fade`], para lo que sigue ahí después.
+//! - **Lo que se mueve una vez**: [`Passage`] y [`Fade`], para lo que sigue ahí después, y
+//!   [`Untouchable`], para lo que se ve irse.
 //!
 //! Las decisiones, con sus motivos, están en `docs/decisions/0011-tg-ui.md`.
 //!
@@ -66,7 +67,7 @@ pub use bridge::listen;
 pub use contrast::{CellText, contrast};
 pub use fonts::{FontProblem, terminal_fallbacks};
 pub use message::show_message;
-pub use movement::{Fade, Passage};
+pub use movement::{Fade, Passage, Untouchable};
 pub use session::{SessionStatus, session_detail, session_label};
 pub use stopping::{Stopping, stop_question};
 pub use theme::{Theme, Tone};
