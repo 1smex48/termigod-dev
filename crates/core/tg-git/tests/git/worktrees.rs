@@ -8,7 +8,7 @@ use tg_git::{
     ChangeKind, ErrorKind, Git, Limits, NewWorktree, Private, Result, Skipped, SpecialKind,
 };
 
-use crate::support::{Sandbox, link_folder, write};
+use crate::support::{LIMIT, Sandbox, link_folder, write};
 
 /// Un repositorio con dos commits, y el identificador del primero.
 fn repo(sandbox: &Sandbox) -> (PathBuf, String) {
@@ -101,22 +101,14 @@ fn si_faltan_archivos_se_dice() {
     let sandbox = Sandbox::new();
     let git = sandbox.git();
     let (origin, first) = repo(&sandbox);
-    sandbox.run(&origin, &["config", "uploadpack.allowFilter", "true"]);
-    let url = format!("file://{}", origin.to_str().unwrap().replace('\\', "/"));
-    let args = [
-        "clone",
-        "-q",
-        "--no-checkout",
-        "--filter=blob:none",
-        &url,
-        "clon",
-    ];
-    sandbox.run(sandbox.path(), &args);
-    let repo = sandbox.path().join("clon");
+    let repo = sandbox.partial_clone(&origin);
     let path = sandbox.path().join("w");
+    let before = sandbox.objects(&repo);
     git.add_worktree(&repo, &new(&path, "x", Some(&first)))
         .unwrap();
-    let error = git.fill_worktree(&path).unwrap_err().to_string();
+    let filled = git.fill_worktree(&path);
+    assert_eq!(sandbox.objects(&repo), before, "se ha bajado algo");
+    let error = filled.unwrap_err().to_string();
     assert!(error.contains("es un clon parcial"), "{error}");
     // Con ellos sí.
     sandbox.run(&repo, &["checkout", "-q", "main"]);
@@ -191,13 +183,21 @@ fn a_otro_que_se_esta_creando_se_le_espera() {
 #[test]
 fn escribir_tiene_su_propio_plazo() {
     let sandbox = Sandbox::new();
-    let (repo, first) = repo(&sandbox);
+    let (repo, _) = repo(&sandbox);
+    // Un filtro del usuario que tarda. Sin él, en Linux puede darle tiempo a acabar; y acaba
+    // mucho antes que el plazo de las consultas: con ese, el worktree se crearía.
+    let first = sandbox.commit(&repo, ".gitattributes", "c.txt filter=lento\n");
+    let global = "[filter \"lento\"]\n\tsmudge = sleep 10\n";
+    write(sandbox.path(), "global", global);
+    let global = sandbox.path().join("global");
+    let env = sandbox.env(&[("GIT_CONFIG_GLOBAL", global.as_os_str())]);
     let path = sandbox.path().join("w");
     let limits = Limits {
+        time: LIMIT,
         writing: Duration::ZERO,
         ..Limits::default()
     };
-    let git = sandbox.git().with_limits(limits);
+    let git = Git::find(env).unwrap().with_limits(limits);
     let error = add(&git, &repo, &new(&path, "x", Some(&first)));
     assert_eq!(error.unwrap_err().kind(), ErrorKind::TimedOut);
     git.changes(&repo).unwrap();

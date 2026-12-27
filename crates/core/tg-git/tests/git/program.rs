@@ -323,6 +323,25 @@ fn ni_por_un_enlace() {
     assert_eq!(git.root(&repo).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
+/// Ni por uno que esté en el repositorio y lleve fuera, si se llega a él por otro: ni la ruta
+/// escrita ni la del final están dentro, y quien elige qué se ejecuta es el repositorio.
+#[test]
+fn ni_por_un_enlace_suyo_que_lleva_fuera() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("repo");
+    let other = sandbox.path().join("de otro");
+    install(&other);
+    link_folder(&repo.join("bin"), &other);
+    let link = sandbox.path().join("enlace");
+    link_folder(&link, &repo);
+    let bin = link.join("bin");
+    let git = Git::find(sandbox.env(&[("PATH", bin.as_os_str())])).unwrap();
+    assert_eq!(git.root(&repo).unwrap_err().kind(), ErrorKind::NotFound);
+    // Desde otro repositorio es uno cualquiera: se ejecuta, y no sabe hacer de git.
+    let elsewhere = sandbox.repo("otro");
+    assert_eq!(git.root(&elsewhere).unwrap_err().kind(), ErrorKind::Failed);
+}
+
 /// Git sigue los enlaces, y desde uno de fuera que lleva dentro se pregunta por el mismo
 /// repositorio.
 #[test]
@@ -350,6 +369,7 @@ fn un_git_que_es_una_tuberia_no_deja_a_nadie_esperando() {
     assert!(status.unwrap().success());
     let git = sandbox.git();
     let (done, wait) = std::sync::mpsc::channel();
-    thread::spawn(move || done.send(git.root(&folder).unwrap_err().kind()));
-    assert_eq!(wait.recv_timeout(LIMIT), Ok(ErrorKind::NotRepository));
+    thread::spawn(move || done.send(git.root(&folder).unwrap_err()));
+    let error = wait.recv_timeout(LIMIT).unwrap();
+    assert_eq!(error.kind(), ErrorKind::NotRepository, "{error}");
 }

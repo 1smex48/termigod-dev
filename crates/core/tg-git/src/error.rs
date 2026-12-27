@@ -60,7 +60,11 @@ impl Error {
                      configuración de git"
                 ),
             )
-        } else if has("not a git repository") || has("gitfile does not point to a valid") {
+        } else if has("not a git repository")
+            || has("gitfile does not point to a valid")
+            // Un `.git` que no es ni un archivo ni una carpeta, como una tubería.
+            || (has("not a regular file: '") && has(".git'"))
+        {
             (
                 ErrorKind::NotRepository,
                 format!("«{dir}» no está en ningún repositorio de git"),
@@ -75,7 +79,8 @@ impl Error {
                 ErrorKind::HalfMade,
                 format!("otro git está creando un worktree en el repositorio de «{dir}»"),
             )
-        } else if has("from promisor remote") {
+        } else if has("from promisor remote") || (has("transport '") && has("' not allowed")) {
+            // Lo segundo es todo lo que dice la 2.38: no se deja usar ninguno.
             (
                 ErrorKind::Failed,
                 "al repositorio le faltan archivos, porque es un clon parcial, y Termigod no \
@@ -222,16 +227,36 @@ mod tests {
     }
 
     /// Un worktree cuyo repositorio ya no está donde dice su `.git`: los textos de git 2.55.0 y
-    /// de la 2.56.1, que lo cambió.
+    /// de la 2.56.1, que lo cambió. Y lo que dicen de un `.git` que es una tubería, leído en su
+    /// código (`setup.c`), desde la 2.54: hasta la 2.53 seguían buscando más arriba.
     #[test]
     fn un_worktree_sin_su_repositorio_no_esta_en_ninguno() {
         for said in [
             "fatal: not a git repository: /x/.git/worktrees/w\n",
             "fatal: gitfile does not point to a valid repository: /x/w/.git\n",
+            "fatal: not a regular file: '/x/w/.git'\n",
         ] {
             let error = refused(said);
             assert_eq!(error.kind(), ErrorKind::NotRepository, "{said}");
             assert!(error.to_string().contains("«/a b»"), "{error}");
+        }
+        let error = refused("fatal: not a regular file: 'otro'\n");
+        assert_eq!(error.kind(), ErrorKind::Failed);
+    }
+
+    /// Los textos de git 2.55.0 con cada una de las dos variables que lo impiden, y el de la
+    /// 2.38, que solo entiende la segunda, deducido de su código.
+    #[test]
+    fn que_faltan_archivos_se_dice_con_cualquier_version() {
+        for said in [
+            "warning: lazy fetching disabled; some objects may not be available\n\
+             fatal: could not fetch e438 from promisor remote\n",
+            "fatal: transport 'file' not allowed\n\
+             fatal: could not fetch e438 from promisor remote\n",
+            "fatal: transport 'ssh' not allowed\nerror: unable to read sha1 file of a.txt (e438)\n",
+        ] {
+            let error = refused(said).to_string();
+            assert!(error.contains("es un clon parcial"), "{error}");
         }
     }
 

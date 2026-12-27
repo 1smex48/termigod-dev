@@ -63,8 +63,8 @@ const OURS: [(&str, &str); 6] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
     // Nada de pedir una contraseña.
     ("GIT_TERMINAL_PROMPT", "0"),
-    // Nada de hablar con un remoto. La primera es bastante nueva; la segunda, que solo admite
-    // los protocolos que nombre, la entienden también los de antes.
+    // Nada de hablar con un remoto. Con cualquiera de las dos basta: la 2.38 no entiende la
+    // primera, y la segunda, que solo admite los protocolos que nombre, la entienden todas.
     ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_ALLOW_PROTOCOL", "ninguno"),
     // Ni Git LFS al sacar un archivo, que lo pide con los programas que diga el repositorio.

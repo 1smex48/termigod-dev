@@ -142,6 +142,52 @@ impl Sandbox {
         self.run(repo, &add);
         self.run(repo, &["commit", "-q", "-m", "sub"]);
     }
+
+    /// Un clon parcial de `origin`, sin sacar sus archivos: tiene los commits y las carpetas, y
+    /// le falta lo que lleva cada archivo.
+    ///
+    /// Se monta a mano, sin `git clone --filter`: en el CI de macOS, uno hecho así tenía los
+    /// archivos, y no se sabe por qué.
+    #[track_caller]
+    pub fn partial_clone(&self, origin: &Path) -> PathBuf {
+        let repo = self.empty_repo("clon");
+        // Para poder pedírselos después.
+        self.run(origin, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", origin.to_str().unwrap().replace('\\', "/"));
+        for (key, value) in [
+            ("core.repositoryFormatVersion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.url", &url),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.partialCloneFilter", "blob:none"),
+        ] {
+            self.run(&repo, &["config", key, value]);
+        }
+        let all = self.run(origin, &["rev-list", "--objects", "--all"]);
+        let ids = all.lines().map(|line| line.split(' ').next().unwrap());
+        let is_file = |id: &&str| self.run(origin, &["cat-file", "-t", id]).trim() == "blob";
+        let (files, others): (Vec<_>, Vec<_>) = ids.partition(is_file);
+        assert!(!files.is_empty());
+        let list = self.path().join("objetos");
+        fs::write(&list, others.join("\n") + "\n").unwrap();
+        let pack = repo.join(".git/objects/pack/pack");
+        let mut command = self.command(origin, &["pack-objects", "-q"]);
+        let command = command.arg(&pack).stdin(fs::File::open(&list).unwrap());
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // Es lo que dice que lo que falte lo tiene el remoto.
+        let name = String::from_utf8(output.stdout).unwrap();
+        fs::write(format!("{}-{}.promisor", pack.display(), name.trim()), "").unwrap();
+        let head = self.run(origin, &["rev-parse", "HEAD"]);
+        self.run(&repo, &["update-ref", "refs/heads/main", head.trim()]);
+        repo
+    }
+
+    /// Lo que hay guardado en un repositorio, para saber si se ha bajado algo.
+    #[track_caller]
+    pub fn objects(&self, repo: &Path) -> String {
+        self.run(repo, &["count-objects", "-v"])
+    }
 }
 
 impl Drop for Sandbox {

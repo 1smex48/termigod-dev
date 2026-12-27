@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use tg_pty::is_program;
+use tg_pty::{is_program, stops};
 
 use crate::{Error, ErrorKind, Result};
 
@@ -88,11 +88,11 @@ impl Own {
         Self(all.into_iter().collect())
     }
 
-    /// Si `path` está dentro, por donde se dice o por donde llevan los enlaces.
+    /// Si `path` está dentro, por donde se dice o por donde llevan los enlaces. También si solo
+    /// pasa por él: un enlace del repositorio que lleva fuera elige qué se ejecuta.
     fn contains(&self, path: &Path) -> bool {
         let is_inside = |path: &Path| self.0.iter().any(|folder| path.starts_with(folder));
-        is_inside(path)
-            || (!self.0.is_empty() && fs::canonicalize(path).is_ok_and(|real| is_inside(&real)))
+        is_inside(path) || (!self.0.is_empty() && stops(path).iter().any(|stop| is_inside(stop)))
     }
 }
 
