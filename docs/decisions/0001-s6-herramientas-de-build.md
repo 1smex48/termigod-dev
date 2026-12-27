@@ -530,3 +530,23 @@ El usuario decidió ese día publicar el código. Cómo, lo decidió un agente p
 - **En Windows y en macOS `zbus` no entra**, y lo comprueba un test. Si algún día entrara, el test falla y el permiso ya no vale.
 - **Se quita solo de una forma**: `unused-ignored-advisory = "deny"` hace fallar a cargo-deny cuando el aviso deje de salir. Hay que mirarlo cada vez que se suba GPUI.
 - **Mientras siga, no se reparte la app para Linux.**
+
+## Decisiones (2026-12-27), lo que enseñaron los trabajos nocturnos
+
+Lo decidió un agente por delegación del usuario. Los tres trabajos corrieron ese día por primera vez, y los tres fallaron. Lo de la entrada aleatoria está en la nota 0004, en la sección del mismo nombre.
+
+**Los mutantes dejaron sin memoria al runner**, que murió sin guardar ni el registro. Solo queda la anotación, «Out of memory». Que fuera un test es *[deducido]*: hay cambios que hacen que un bucle no acabe y pida memoria sin parar, y se acaban los 16 GB antes que los 120 segundos que tiene cada test.
+
+- **Cada proceso de un test puede pedir 2 GiB** (`xtask/src/mutants.rs`). Al que pide más no se los dan y muere; para cargo-mutants es un test que falla, así que el cambio cuenta como notado. cargo-nextest lanza un test por núcleo, cuatro en ese runner, y si no lanzan otros procesos no pasan entre todos de la mitad de la memoria.
+- **Lo pone `prlimit --data`**, que viene con Ubuntu y no pide permisos, delante de cada test. Se le dice a cargo-nextest con `CARGO_TARGET_…_RUNNER`, la variable que cargo tiene para eso *[leído en el código de su versión fijada]*. Así no toca a cargo-mutants ni a lo que compila él. Un `ulimit` para todo habría limitado también al compilador, y un grupo de procesos con `systemd-run` pide más y es más difícil de probar.
+- **Se cuenta lo que un proceso puede escribir (`--data`), y no las direcciones que reserva (`--as`)**: la biblioteca de C reserva muchas por cada hilo sin usarlas, y un test sano podría fallar.
+- **2 GiB sobran** *[medido en Windows]*. De los 1.674 tests del núcleo, el proceso que más pide se queda en 332 MiB, contando los que lanza cada uno y el compilador que lanzan algunos.
+- **Lo que no para**: un test que lance procesos sin parar, porque el tope es de cada uno, ni uno que llene el disco.
+- **Cómo se ha probado sin un Linux.** En Windows, con un tope igual puesto de otra forma: el test que pide sin parar muere, el de al lado pasa, y cargo-nextest acaba con 100, el código con el que dice que ha fallado algún test. En Linux, un test de `xtask` pide con el `prlimit` de verdad 1 GiB, que se lo dan, y 2, que no; lo ejecuta `check` en el CI. **Los mutantes no se han vuelto a lanzar**, y sigue sin saberse cuántos caben en una hora: los 41 trozos son todavía una estimación.
+
+**El canario de GPUI elegía mal.** Decía que las versiones nuevas no encajaban, y era él quien las juntaba mal: `gpui-component` 1.1.0 con la `gpui-pre` fijada, la 0.3.15.
+
+- **Por qué.** Para GPUI Kit, `gpui-pre` es opcional: en la 0.12.0 va de serie, y tiene otra, `gpui-fast` *[leído]*. La 1.1.0 no la lleva en su árbol si no se le pide *[deducido: pide `gpui-pre-macros` 0.3.16, y con esas no encaja ninguna otra `gpui-pre`, así que la 0.3.15 solo puede venir de que el canario no encontró ninguna y dejó la fijada]*. Con un crates.io de mentira hecho así sale el mismo error, línea a línea *[medido]*.
+- **Ahora, si no la encuentra, coge la de las macros**, `gpui-pre-macros`, que el kit pide siempre. Cada `gpui-pre` pide las suyas en su misma versión exacta. Esa noche habría probado la 0.3.16.
+- **Y lo dice**, en su registro y en el informe: que el kit ya no usa `gpui-pre` de serie, con cuál se prueba y que, si no compila, se mire primero si hay que pedírsela en sus `features`. El canario no se la pide: cambia versiones y nada más.
+- **No se sabe todavía si la combinación encaja y compila.** Aquí no se ha bajado nada; lo dirá la próxima ejecución. Las versiones fijadas no cambian.

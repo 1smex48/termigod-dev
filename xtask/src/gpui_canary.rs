@@ -8,11 +8,12 @@
 //! **Qué versiones.** La más nueva de `gpui-component`, y las de `gpui-kit-assets` y
 //! `gpui-pre` que usa ella, que solo encaja con una `gpui-pre` (`docs/reference-pins.md`);
 //! la misma, de `gpui-pre-platform`. Una `gpui-pre` más nueva que GPUI Kit todavía no admite
-//! no se puede usar, y no es un fallo. Se buscan en un proyecto aparte, sin lo demás del
-//! workspace: si la más nueva chocara con otra versión fijada, cargo se quedaría aquí con la
-//! vieja sin decir nada. Las demás dependencias se quedan como están en `Cargo.lock`, menos
-//! las que pidan esos cuatro. Se cogen aunque pidan un Rust más nuevo que el fijado: entonces
-//! no compilan, y es lo que hay que saber.
+//! no se puede usar, y no es un fallo. Si el kit no la usa de serie, porque para él es
+//! opcional, se coge la de su `gpui-pre-macros`, y se dice. Se buscan en un proyecto aparte,
+//! sin lo demás del workspace: si la más nueva chocara con otra versión fijada, cargo se
+//! quedaría aquí con la vieja sin decir nada. Las demás dependencias se quedan como están en
+//! `Cargo.lock`, menos las que pidan esos cuatro. Se cogen aunque pidan un Rust más nuevo que
+//! el fijado: entonces no compilan, y es lo que hay que saber.
 //!
 //! **Qué se ejecuta.** `cargo update` con esas versiones exactas, y `cargo build` y
 //! `cargo nextest run` de esos crates, con los argumentos de `check`. Ni clippy, ni
@@ -46,6 +47,10 @@ const PACKAGES: [&str; 4] = [PRE, "gpui-pre-platform", COMPONENT, ASSETS];
 const PRE: &str = "gpui-pre";
 const COMPONENT: &str = "gpui-component";
 const ASSETS: &str = "gpui-kit-assets";
+
+/// Las macros de GPUI. Cada `gpui-pre` pide las de su misma versión exacta, así que con unas
+/// solo encaja una `gpui-pre`.
+const MACROS: &str = "gpui-pre-macros";
 
 /// La carpeta del proyecto aparte en el que se buscan las versiones.
 const LOOKUP: &str = "target/canario-gpui";
@@ -99,9 +104,12 @@ pub fn run(
 fn canary(cargo: &OsStr, root: &Path, report: &Path, out: &mut dyn Write) -> Result<(), String> {
     let manifest = read(&root.join("Cargo.toml"))?;
     let before = pins(&manifest)?;
-    let after = newest(&look_up(cargo, root, &before[2], out)?, &before)?;
+    let (after, note) = newest(&look_up(cargo, root, &before[2], out)?, &before)?;
     for ((package, old), new) in PACKAGES.iter().zip(&before).zip(&after) {
         say(out, &format!("canario: {package} {old} -> {new}"))?;
+    }
+    if let Some(note) = &note {
+        say(out, &format!("canario: {note}"))?;
     }
     if after == before {
         return say(
@@ -112,7 +120,10 @@ fn canary(cargo: &OsStr, root: &Path, report: &Path, out: &mut dyn Write) -> Res
     let Some(problem) = attempt(cargo, root, &manifest, &after, out)? else {
         return say(out, "canario: compila y pasa los tests");
     };
-    write(report, &describe(&problem, &before, &after))?;
+    write(
+        report,
+        &describe(&problem, &before, &after, note.as_deref()),
+    )?;
     Err(format!(
         "con las versiones más nuevas de GPUI, {}. El informe está en {}",
         problem.what,
@@ -265,7 +276,10 @@ fn look_up(
 
 /// Las versiones que se prueban: la de `gpui-component` que hay en `lock` y las que usa ella.
 /// Si deja de usar alguna, esa se queda en la de `pinned`, y ya dirá cargo si importa.
-fn newest(lock: &str, pinned: &[String; 4]) -> Result<[String; 4], String> {
+///
+/// Menos `gpui-pre`, que es de donde sale todo lo demás: si no la usa, es la de su
+/// [`MACROS`]. Lo segundo que devuelve es lo que hay que saber entonces.
+fn newest(lock: &str, pinned: &[String; 4]) -> Result<([String; 4], Option<String>), String> {
     let block = |name: &str| {
         let line = format!("name = \"{name}\"");
         lock.split("[[package]]")
@@ -287,13 +301,24 @@ fn newest(lock: &str, pinned: &[String; 4]) -> Result<[String; 4], String> {
         found?.or_else(|| version(block(name)?))
     };
     let [pre, _, _, assets] = pinned;
-    let pre = used(PRE).unwrap_or_else(|| pre.clone());
-    Ok([
-        pre.clone(),
-        pre,
-        version(component).ok_or_else(problem)?,
-        used(ASSETS).unwrap_or_else(|| assets.clone()),
-    ])
+    let kit = version(component).ok_or_else(problem)?;
+    let absent = format!("`{COMPONENT}` {kit} no usa `{PRE}` de serie");
+    let (pre, note) = match (used(PRE), used(MACROS)) {
+        (Some(pre), _) => (pre, None),
+        (None, Some(macros)) => {
+            let note = format!(
+                "{absent}. Se prueba con la {macros}, que es la de su `{MACROS}`; si no compila, \
+                 mira primero si hay que pedírsela en sus `features`"
+            );
+            (macros, Some(note))
+        }
+        (None, None) => {
+            let note = format!("{absent}, ni `{MACROS}`. Se prueba con la fijada, la {pre}");
+            (pre.clone(), Some(note))
+        }
+    };
+    let assets = used(ASSETS).unwrap_or_else(|| assets.clone());
+    Ok(([pre.clone(), pre, kit, assets], note))
 }
 
 /// `--package` y el nombre de cada crate de [`FOLDERS`].
@@ -361,14 +386,22 @@ fn follow(mut command: Command, out: &mut dyn Write) -> io::Result<(ExitStatus, 
     Ok((child.wait()?, Vec::from(last).join("\n")))
 }
 
-/// El informe, en Markdown.
-fn describe(problem: &Problem, before: &[String; 4], after: &[String; 4]) -> String {
+/// El informe, en Markdown. `note` es lo que hay que saber de cómo se eligieron las versiones.
+fn describe(
+    problem: &Problem,
+    before: &[String; 4],
+    after: &[String; 4],
+    note: Option<&str>,
+) -> String {
     let mut text = format!(
         "Con las versiones más nuevas de GPUI, {}.\n\n| Crate | Fijada | Probada |\n|---|---|---|\n",
         problem.what
     );
     for ((package, old), new) in PACKAGES.iter().zip(before).zip(after) {
         let _ = writeln!(text, "| `{package}` | {old} | {new} |");
+    }
+    if let Some(note) = note {
+        let _ = writeln!(text, "\n{note}.");
     }
     // Una valla más larga que cualquiera que haya dentro: lo que dice un script de build de
     // una de esas versiones no puede cerrarla.
@@ -685,6 +718,80 @@ mod tests {
         assert!(!said.contains("cargo build"), "{said}");
     }
 
+    /// Lo que pasó con `gpui-component` 1.1.0: sin ninguna `gpui-pre` a la vista, se probaba
+    /// con la fijada, que no puede encajar. Con la de sus macros encaja, y si no compila, el
+    /// informe dice por dónde empezar a mirar.
+    #[test]
+    fn si_el_kit_no_usa_gpui_pre_de_serie_se_prueba_la_de_sus_macros() {
+        let published: [Published; 11] = [
+            ("gpui-pre-macros", "0.3.15", &[], ""),
+            ("gpui-pre-macros", "0.3.17", &[], ""),
+            ("gpui-pre-macros", "0.3.18", &[], ""),
+            (
+                "gpui-pre",
+                "0.3.15",
+                &["gpui-pre-macros = \"=0.3.15\""],
+                PINNED[0].3,
+            ),
+            (
+                "gpui-pre",
+                "0.3.17",
+                &["gpui-pre-macros = \"=0.3.17\""],
+                NEWER[0].3,
+            ),
+            ("gpui-pre", "0.3.18", &["gpui-pre-macros = \"=0.3.18\""], ""),
+            PINNED[1],
+            NEWER[3],
+            (
+                "gpui-component",
+                "0.12.0",
+                &[
+                    "gpui-pre = \"=0.3.15\"",
+                    "gpui-pre-macros = \"=0.3.15\"",
+                    "gpui-kit-assets = \"0.12.0\"",
+                ],
+                "",
+            ),
+            (
+                "gpui-component",
+                "0.13.0",
+                &[
+                    "gpui-pre-macros = \"=0.3.17\"",
+                    "gpui-kit-assets = \"0.12.0\"",
+                ],
+                "",
+            ),
+            PINNED[3],
+        ];
+        let published = [&published[..], &[PINNED[4]]].concat();
+        let view = "const _: () = assert!(!gpui::NEW, \"solo con la vieja\");\n";
+        let project = Project::new("canario-macros", &published, view);
+        // `locked` no apunta las macros, y aquí no hay nada viejo que conservar.
+        let mut lock = Command::new(cargo());
+        lock.arg("generate-lockfile");
+        let failed = step(lock, project.0.root(), "", &mut Vec::new()).unwrap();
+        assert!(failed.is_none(), "{failed:?}");
+        let (result, said, report) = project.run();
+        assert!(result.is_err(), "{said}");
+        for part in [
+            "canario: gpui-pre 0.3.15 -> 0.3.17\n",
+            "canario: gpui-pre-platform 0.3.15 -> 0.3.17\n",
+            "canario: gpui-component 0.12.0 -> 0.13.0\n",
+            "canario: `gpui-component` 0.13.0 no usa `gpui-pre` de serie",
+        ] {
+            assert!(said.contains(part), "falta «{part}» en:\n{said}");
+        }
+        let report = report.unwrap();
+        for part in [
+            "no compila: `cargo build ",
+            "solo con la vieja",
+            "\n`gpui-component` 0.13.0 no usa `gpui-pre` de serie. Se prueba con la 0.3.17",
+            "mira primero si hay que pedírsela en sus `features`.\n",
+        ] {
+            assert!(report.contains(part), "falta «{part}» en:\n{report}");
+        }
+    }
+
     /// La que usa el kit, y no la primera ni la más nueva que haya por ahí.
     #[test]
     fn la_gpui_que_cuenta_es_la_que_usa_el_kit() {
@@ -706,23 +813,46 @@ mod tests {
                 package("gpui-kit-assets", "0.13.1", &["gpui-pre 0.4.0"]),
                 package("gpui-pre", "0.4.0", &[]),
                 package("gpui-pre", "0.3.17", &[]),
+                package("gpui-pre-macros", "0.3.16", &[]),
             ];
             let pinned = ["0.3.15", "0.3.15", "0.12.0", "0.12.0"].map(str::to_owned);
             newest(&lock.concat(), &pinned).unwrap()
         };
-        for (uses, pre, assets) in [
+        for (uses, pre, assets, said) in [
             (
                 &["gpui-kit-assets", "gpui-pre 0.3.17", "gpui-pre-macros"][..],
                 "0.3.17",
                 "0.13.1",
+                "",
             ),
-            (&["gpui-kit-assets", "gpui-pre 0.4.0"], "0.4.0", "0.13.1"),
+            (
+                &["gpui-kit-assets", "gpui-pre 0.4.0"],
+                "0.4.0",
+                "0.13.1",
+                "",
+            ),
             // Si solo hay una, cargo no dice cuál.
-            (&["gpui-kit-assets", "gpui-pre"], "0.4.0", "0.13.1"),
+            (&["gpui-kit-assets", "gpui-pre"], "0.4.0", "0.13.1", ""),
+            // La de sus macros, y no la que haya por ahí ni la fijada.
+            (
+                &["gpui-pre-macros"],
+                "0.3.16",
+                "0.12.0",
+                "Se prueba con la 0.3.16, que es la de su `gpui-pre-macros`",
+            ),
             // Lo que ya no usa se queda como está.
-            (&["gpui-pre-macros"], "0.3.15", "0.12.0"),
+            (
+                &[],
+                "0.3.15",
+                "0.12.0",
+                "Se prueba con la fijada, la 0.3.15",
+            ),
         ] {
-            assert_eq!(versions(uses), [pre, pre, "0.13.0", assets], "{uses:?}");
+            let (versions, note) = versions(uses);
+            assert_eq!(versions, [pre, pre, "0.13.0", assets], "{uses:?}");
+            let note = note.unwrap_or_default();
+            assert_eq!(note.is_empty(), said.is_empty(), "{uses:?}: {note}");
+            assert!(note.contains(said), "falta «{said}» en: {note}");
         }
         let error = newest("version = 4\n", &[const { String::new() }; 4]).unwrap_err();
         assert!(
@@ -844,9 +974,10 @@ mod tests {
                 what: "no compila".to_owned(),
                 said: said.to_owned(),
             };
-            let report = describe(&problem, &versions, &versions);
+            let report = describe(&problem, &versions, &versions, Some("una nota"));
             let block = format!("\n{fence}text\n{said}\n{fence}\n");
             assert!(report.contains(&block), "{report}");
+            assert!(report.contains("|\n\nuna nota.\n\n"), "{report}");
         }
     }
 
