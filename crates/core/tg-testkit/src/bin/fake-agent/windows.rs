@@ -196,6 +196,9 @@ fn times(repeat_count: u16) -> usize {
     repeat_count.max(1).into()
 }
 
+/// La consola guarda lo que se ha escrito aunque el programa acabe: no hay nada que esperar.
+pub fn wait_until_read() {}
+
 /// Si la entrada es una consola.
 pub fn input_is_terminal() -> bool {
     Handle::input_handle().is_ok_and(|handle| ConsoleMode::from(handle).mode().is_ok())

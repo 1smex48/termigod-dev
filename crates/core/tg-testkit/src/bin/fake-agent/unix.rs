@@ -5,6 +5,9 @@ use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use rustix::termios::{self, OptionalActions, Termios};
 use tg_testkit::fake_agent::Report;
@@ -64,6 +67,23 @@ impl Terminal {
     pub fn read_keys(&mut self, _each: &mut dyn FnMut(Report) -> io::Result<()>) -> io::Result<()> {
         Err(io::Error::other("solo hay registros de consola en Windows"))
     }
+}
+
+/// Espera, antes de salir, a que se haya leído lo que se ha escrito. Cinco segundos como mucho,
+/// porque puede que no lea nadie.
+///
+/// En macOS, si nadie lee mientras el último programa cierra el terminal, el sistema tira lo
+/// que quedaba (nota 0003), y a un test se le podía escapar todo con la máquina cargada. Linux
+/// lo guarda, y ahí no espera nada.
+pub fn wait_until_read() {
+    const LIMIT: Duration = Duration::from_secs(5);
+    let (done, wait) = mpsc::channel();
+    thread::spawn(move || {
+        // En una tubería es un error, y no hay nada que esperar.
+        let _ = termios::tcdrain(io::stdout());
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(LIMIT);
 }
 
 /// Si la entrada es un terminal.

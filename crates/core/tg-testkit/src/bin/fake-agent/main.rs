@@ -117,6 +117,7 @@ fn main() {
         }
         code
     });
+    system::wait_until_read();
     exit(code.into());
 }
 
