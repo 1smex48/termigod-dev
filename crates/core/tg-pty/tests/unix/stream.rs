@@ -96,6 +96,21 @@ fn lo_ultimo_que_escribe_un_programa_llega_siempre() {
     }
 }
 
+/// En macOS, el sistema tira lo que quede si nadie lee mientras el último programa cierra el
+/// terminal. Con la máquina cargada pasa sin que sea culpa de nadie, así que `fake-agent` espera
+/// a que lo lean: los tests que lo usan no pueden depender de eso.
+#[test]
+fn lo_que_escribe_fake_agent_se_puede_leer_tarde() {
+    let (spec, _file) = spec_of([Order::Write("tarde".into()), Order::Exit(0)]);
+    let mut pty = UnixPtySystem.spawn(spec).unwrap();
+    let (reader, writer) = (pty.take_reader().unwrap(), pty.take_writer().unwrap());
+    // Más de lo que aguanta el sistema.
+    thread::sleep(Duration::from_millis(1500));
+    let mut session = Session::read(pty, reader, writer);
+    session.finish_with(exited(0));
+    assert_eq!(session.output(), b"tarde");
+}
+
 #[test]
 fn el_lector_y_el_escritor_se_piden_una_vez() {
     let (spec, _file) = spec_of([Order::Hang]);
