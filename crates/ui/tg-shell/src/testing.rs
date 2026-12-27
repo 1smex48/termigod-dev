@@ -8,7 +8,7 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use gpui::{App, KeyDownEvent, Keystroke, PlatformInput, Window};
-use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme};
+use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme, WorktreesRoot};
 use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId};
 use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
 
@@ -22,6 +22,8 @@ pub(crate) fn core_config(home: &Path) -> CoreConfig {
         settings_file: home.join("settings.toml"),
         layouts_dir: home.join("layouts"),
         recordings_dir: home.join("recordings"),
+        sessions_dir: home.join("sessions"),
+        worktrees_root: WorktreesRoot::Always(home.join("wt")),
         env: Vec::new(),
         theme: Theme {
             scheme: ColorScheme::Dark,

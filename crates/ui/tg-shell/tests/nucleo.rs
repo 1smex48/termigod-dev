@@ -20,7 +20,7 @@ mod tests {
         App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, SharedString,
         TestAppContext, Window, div,
     };
-    use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme};
+    use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme, WorktreesRoot};
     use tg_shell::{Panel, Panels, Shell};
     use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, Surface};
     use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
@@ -49,6 +49,8 @@ mod tests {
             settings_file: home.join("settings.toml"),
             layouts_dir: home.join("layouts"),
             recordings_dir: home.join("recordings"),
+            sessions_dir: home.join("sessions"),
+            worktrees_root: WorktreesRoot::Always(home.join("wt")),
             env: Vec::new(),
             theme: Theme {
                 scheme: ColorScheme::Dark,

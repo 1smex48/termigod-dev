@@ -7,12 +7,13 @@ use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
+use tg_types::TerminalId;
 use tokio::sync::oneshot;
 
 use crate::{Error, Event, Request};
 
 /// Cuántos eventos se guardan como mucho para quien no los lee, sin contar los
-/// que dicen cómo está algo, que son uno por terminal y los ajustes.
+/// que dicen cómo está algo, que son uno por terminal, los ajustes y las sesiones.
 const MAX_REPLIES: usize = 256;
 
 #[derive(Default)]
@@ -34,14 +35,27 @@ struct State {
 struct Entry {
     event: Event,
     /// Se suelta cuando alguien se lleva el evento: es el freno de los
-    /// fotogramas.
+    /// fotogramas. Si el evento se quita porque no sirve, lleva un aviso.
     taken: Option<oneshot::Sender<()>>,
 }
 
 impl Entry {
     /// Si es de los que se pueden tirar.
     fn is_reply(&self) -> bool {
-        self.taken.is_none() && !matches!(self.event, Event::Settings(_) | Event::Stopped)
+        self.taken.is_none() && !self.is_whole() && !matches!(self.event, Event::Stopped)
+    }
+
+    /// Si dice cómo está algo entero: con uno nuevo, el de antes no sirve de nada.
+    fn is_whole(&self) -> bool {
+        matches!(self.event, Event::Settings(_) | Event::Sessions(_))
+    }
+
+    /// Si cuenta cómo está ese terminal.
+    fn is_state_of(&self, id: TerminalId) -> bool {
+        match self.event {
+            Event::Opened { terminal, .. } | Event::Updated { terminal, .. } => terminal == id,
+            _ => false,
+        }
     }
 }
 
@@ -67,11 +81,13 @@ impl Mailbox {
 
 impl State {
     fn put(&mut self, entry: Entry) {
-        let is_settings = |entry: &Entry| matches!(entry.event, Event::Settings(_));
-        if is_settings(&entry)
-            && let Some(unread) = self.queue.iter_mut().find(|old| is_settings(old))
+        let is_same =
+            |old: &&mut Entry| mem::discriminant(&old.event) == mem::discriminant(&entry.event);
+        if entry.is_whole()
+            && let Some(unread) = self.queue.iter_mut().find(is_same)
         {
-            // En su sitio, y no al final: los ajustes son lo primero que se lee.
+            // En su sitio, y no al final: los ajustes son lo primero que se lee, y las
+            // sesiones van delante de lo que depende de ellas.
             *unread = entry;
             return;
         }
@@ -184,8 +200,9 @@ impl Sink {
     }
 
     /// Deja un evento que cuenta cómo está un terminal. Lo que devuelve acaba
-    /// cuando alguien se lo lleva o cuando ya no lo va a leer nadie. No hay que
-    /// dejar otro del mismo terminal antes.
+    /// cuando alguien se lo lleva o cuando ya no lo va a leer nadie, y con un valor si se
+    /// ha quitado con [`withdraw`](Self::withdraw). No hay que dejar otro del mismo
+    /// terminal antes.
     pub(crate) fn send_state(&self, event: Event) -> oneshot::Receiver<()> {
         let (taken, wait) = oneshot::channel();
         self.0.push(Entry {
@@ -193,6 +210,25 @@ impl Sink {
             taken: Some(taken),
         });
         wait
+    }
+
+    /// Quita lo que haya sin leer de un terminal, que ha dejado de enseñarse.
+    pub(crate) fn forget(&self, terminal: TerminalId) {
+        let mut state = self.0.lock();
+        state.queue.retain(|entry| !entry.is_state_of(terminal));
+    }
+
+    /// Quita la pantalla de un terminal que ya está cerrado, si no se ha leído, y le dice a
+    /// quien la dejó que no siga: sin ella, lo que cuente después no es de nadie. Quien sí la
+    /// ha leído sigue hasta ver cómo acaba.
+    pub(crate) fn withdraw(&self, id: TerminalId) {
+        let is_its =
+            |entry: &Entry| matches!(entry.event, Event::Opened { terminal, .. } if terminal == id);
+        let mut state = self.0.lock();
+        let at = state.queue.iter().position(is_its);
+        if let Some(taken) = at.and_then(|at| state.queue.remove(at)?.taken) {
+            let _ = taken.send(());
+        }
     }
 
     /// Si ya no lo lee nadie.
@@ -252,8 +288,10 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use tg_sessions::Sessions;
     use tg_settings::{LoadedSettings, Settings};
-    use tg_types::{GridSize, Surface, TerminalId};
+    use tg_term::TermUpdate;
+    use tg_types::{GridSize, Surface};
     use tg_vt::Frame;
 
     use super::*;
@@ -269,6 +307,14 @@ mod tests {
             terminal: TerminalId::new(number),
             screen: Frame::blank(GridSize::new(2, 1).unwrap()),
         }
+    }
+
+    /// Una foto en la que no pasa nada más que eso.
+    fn sessions(restore_skipped: bool) -> Event {
+        Event::Sessions(Arc::new(Sessions {
+            restore_skipped,
+            ..Sessions::default()
+        }))
     }
 
     fn settings(blink: bool) -> Event {
@@ -341,6 +387,70 @@ mod tests {
         sink.send(saved(0));
         sink.send(settings(true));
         assert_eq!(all(&mut events), [saved(0), settings(true)]);
+    }
+
+    /// Lo mismo con las sesiones: por muchas que sean y mucho que cambien, hay una foto por
+    /// leer, y va delante del terminal que se abrió después de la primera.
+    #[test]
+    fn de_las_sesiones_queda_la_ultima_foto_y_no_se_tira() {
+        let (sink, mut events) = mailbox();
+        sink.send(settings(true));
+        sink.send(sessions(false));
+        let _taken = sink.send_state(opened(1));
+        for number in 0..MAX_REPLIES + 1 {
+            sink.send(saved(number));
+        }
+        for number in 0..1000 {
+            sink.send(sessions(number % 2 == 1));
+        }
+        let first: Vec<_> = std::iter::from_fn(|| events.try_next()).take(4).collect();
+        let expected = [settings(true), sessions(true), opened(1), Event::Lost(1)];
+        assert_eq!(first, expected);
+    }
+
+    /// Lo que quedaba de uno que ya no se enseña no se lee, y lo demás sí.
+    #[test]
+    fn de_un_terminal_que_ya_no_se_ensena_no_queda_nada() {
+        let gone = TerminalId::new(1);
+        let updated = Event::Updated {
+            terminal: gone,
+            update: TermUpdate::default(),
+        };
+        for state in [opened(1), updated] {
+            let (sink, mut events) = mailbox();
+            let mut unread = sink.send_state(state);
+            let _other = sink.send_state(opened(2));
+            sink.send(saved(0));
+            sink.forget(gone);
+            assert!(unread.try_recv() == Err(oneshot::error::TryRecvError::Closed));
+            assert_eq!(all(&mut events), [opened(2), saved(0)]);
+        }
+    }
+
+    /// La de uno que se cerró sin que nadie la viera no se lee, y no sigue nada detrás. A quien
+    /// ya la tiene le falta ver cómo acaba.
+    #[test]
+    fn la_pantalla_de_un_cerrado_se_quita_solo_si_no_se_ha_leido() {
+        let closed = TerminalId::new(1);
+        let (sink, mut events) = mailbox();
+        let mut unread = sink.send_state(opened(1));
+        let mut other = sink.send_state(opened(2));
+        sink.withdraw(closed);
+        assert_eq!(unread.try_recv(), Ok(()));
+        assert_eq!(other.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        assert_eq!(all(&mut events), [opened(2)]);
+
+        let mut read = sink.send_state(opened(1));
+        assert_eq!(events.try_next(), Some(opened(1)));
+        assert_eq!(read.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+        let ending = Event::Updated {
+            terminal: closed,
+            update: TermUpdate::default(),
+        };
+        let mut unread = sink.send_state(ending.clone());
+        sink.withdraw(closed);
+        assert_eq!(unread.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        assert_eq!(all(&mut events), [ending]);
     }
 
     #[test]

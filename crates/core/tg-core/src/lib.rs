@@ -9,8 +9,9 @@
 //!
 //! Junta lo demás: los ajustes de `tg-settings`, los terminales de `tg-term`
 //! con el pseudoterminal de `tg-pty` y el núcleo de `tg-vt-ghostty`, las
-//! disposiciones de `tg-types` en el disco, y los shells instalados. Las
-//! decisiones, con sus motivos, están en `docs/decisions/0010-tg-core.md`.
+//! disposiciones de `tg-types` en el disco, los shells instalados y las sesiones de agentes
+//! de `tg-sessions` ([`SessionCommand`], [`Event::Sessions`]). Las decisiones, con sus
+//! motivos, están en `docs/decisions/0010-tg-core.md`.
 //!
 //! # Cómo se usa
 //!
@@ -45,6 +46,7 @@
 
 #![warn(missing_docs)]
 
+mod agents;
 mod api;
 mod engine;
 mod env;
@@ -54,12 +56,86 @@ mod mailbox;
 mod packaged;
 mod shells;
 mod terminal;
+mod terminals;
 #[cfg(test)]
 mod tests;
 
-pub use api::{Command, Error, Event, OpenTerminal, Request};
-pub use handle::{CoreConfig, CoreHandle};
+pub use api::{Command, Error, Event, OpenTerminal, Removing, Request, SessionCommand};
+pub use engine::MAX_CLOSE;
+pub use handle::{CoreConfig, CoreHandle, WorktreesRoot};
 pub use layouts::layouts_dir;
 pub use mailbox::Events;
 pub use shells::Shell;
 pub use tg_term::{ProgramExit, TermUpdate, Theme};
+
+/// Lo que va dentro de las órdenes y los eventos de las sesiones de agentes: con esto, una
+/// vista no necesita nombrar los crates que las llevan, ni para probarla.
+///
+/// ```
+/// use tg_core::Event;
+/// use tg_core::session::{
+///     Access, AgentDescriptor, AgentId, AgentVersion, AuthPolicy, Can, DetectError, FolderInfo,
+///     FoundAgent, GitErrorKind, GitInfo, Phase, SessionError, SessionInfo, Sessions, Stopped,
+/// };
+/// use tg_types::SessionId;
+///
+/// let agent = AgentId::new("claude-code")?;
+/// // Una sesión cuyo agente no se ha podido lanzar.
+/// let why = SessionError::Agent("Claude Code".to_owned(), DetectError::NotInstalled);
+/// let photo = Event::Sessions(std::sync::Arc::new(Sessions {
+///     access: Access::Own,
+///     list: vec![SessionInfo {
+///         id: SessionId::new(1),
+///         name: "Arreglar el menú".to_owned(),
+///         agent: agent.clone(),
+///         agent_name: "Claude Code".to_owned(),
+///         project: "/home/ana/proyecto".into(),
+///         folder: None,
+///         own_folder: false,
+///         phase: Phase::Stopped(Stopped::Failed(why)),
+///         since: None,
+///         is_working: false,
+///         archived: false,
+///         terminal: None,
+///         opening: None,
+///         version: None,
+///         git: GitInfo::default(),
+///         can: Can::default(),
+///     }],
+///     ..Sessions::default()
+/// }));
+/// // Un agente que no está.
+/// let agents = Event::Agents(vec![FoundAgent {
+///     agent: AgentDescriptor {
+///         id: agent,
+///         name: "Claude Code".to_owned(),
+///         auth: AuthPolicy::AgentOwned,
+///         minimum_version: AgentVersion::new(2, 1, 295),
+///         verified: false,
+///     },
+///     found: Err(DetectError::NotInstalled),
+/// }]);
+/// // Sin git se puede trabajar igual; si es que no se fía, hay algo que hacer.
+/// fn is_not_trusted(folder: &FolderInfo) -> bool {
+///     let problem = folder.problem.as_ref();
+///     problem.is_some_and(|problem| problem.kind() == GitErrorKind::NotTrusted)
+/// }
+/// # let _ = (photo, agents, is_not_trusted);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub mod session {
+    pub use tg_agent::{
+        AgentDescriptor, AgentId, AgentVersion, AuthPolicy, DetectError, Installation, Opening,
+        VersionCheck,
+    };
+    pub use tg_git::{Branch, Distance, Error as GitError, ErrorKind as GitErrorKind, Head};
+    pub use tg_sessions::{
+        Access, Can, Created, Error as SessionError, FolderInfo, FoundAgent, GitInfo, Leftover,
+        NewSession, Phase, Removal, Repository, Resume, Seen, SessionInfo, Sessions, Stopped,
+    };
+    pub use tg_settings::store::StoreError;
+    pub use tg_worktree::{
+        Error as WorktreeError, Loss, Losses, PrepareEnd, Prepared, RemoveMode, State, Warning,
+        WorktreeId,
+    };
+}

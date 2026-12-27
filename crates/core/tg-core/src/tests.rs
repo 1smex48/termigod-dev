@@ -1,6 +1,7 @@
 //! El núcleo con un anfitrión de mentira: lo que hay que forzar, porque con
 //! programas de verdad pasaría una vez de cada mil.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -9,15 +10,22 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use tg_term::{OpenSpec, TermUpdate, TerminalHost, Theme, Updates};
+use tg_sessions::Outside;
+use tg_term::{OpenSpec, ProgramExit, TermUpdate, TerminalHost, Theme, Updates};
 use tg_types::{GridSize, Surface, TerminalId, preset};
 use tg_vt::{
     CellPixels, CellPos, ColorScheme, Frame, InputEvent, LineRange, Palette, Rgb, Scroll,
     TermEvent, TerminalColors, TextSpan,
 };
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
-use crate::{Command, CoreConfig, CoreHandle, Error, Event, Events, OpenTerminal, Request, Shell};
+use crate::engine::Patience;
+use crate::{
+    Command, CoreConfig, CoreHandle, Error, Event, Events, OpenTerminal, Request, Shell,
+    WorktreesRoot,
+};
+
+mod agents;
 
 /// Lo que se espera a algo que tiene que pasar.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -33,6 +41,10 @@ struct Control {
     failing: Mutex<Vec<&'static str>>,
     /// Si el anfitrión se puede soltar ya.
     droppable: (Mutex<bool>, Condvar),
+    /// Lo que se le ha dado para abrir cada terminal que se ha abierto.
+    specs: Mutex<Vec<OpenSpec>>,
+    /// Por dónde se les cuenta algo a los que escuchan un terminal, por su número aquí.
+    listeners: Mutex<BTreeMap<TerminalId, mpsc::UnboundedSender<TermUpdate>>>,
 }
 
 impl Default for Control {
@@ -43,6 +55,8 @@ impl Default for Control {
             themes: watch::Sender::new(true),
             failing: Mutex::default(),
             droppable: (Mutex::new(true), Condvar::new()),
+            specs: Mutex::default(),
+            listeners: Mutex::default(),
         }
     }
 }
@@ -78,12 +92,28 @@ impl Control {
         self.failing.lock().unwrap().push(what);
     }
 
+    fn is_failing(&self, what: &str) -> bool {
+        self.failing.lock().unwrap().contains(&what)
+    }
+
+    /// Se cae ahí, si es lo que quiere el test.
+    fn may_panic(&self, what: &str) {
+        assert!(!self.is_failing(what), "a propósito: {what}");
+    }
+
     /// Lo que contesta el anfitrión a eso.
     fn answer(&self, what: &str) -> tg_term::Result<()> {
-        if self.failing.lock().unwrap().contains(&what) {
+        if self.is_failing(what) {
             return Err(tg_term::Error::new(what, "no quiere"));
         }
         Ok(())
+    }
+
+    /// Les cuenta eso a los que escuchan ese terminal.
+    fn tell(&self, id: TerminalId, update: TermUpdate) {
+        if let Some(listener) = self.listeners.lock().unwrap().get(&id) {
+            let _ = listener.send(update);
+        }
     }
 
     fn let_drop(&self, value: bool) {
@@ -117,22 +147,31 @@ impl Drop for NoteDrop {
     }
 }
 
-/// Un terminal que tiene siempre algo nuevo.
-struct Endless(NoteDrop, usize);
+/// Lo que se recibe de un terminal.
+enum Feed {
+    /// Quien lo mira tiene siempre algo nuevo.
+    Endless(NoteDrop, usize),
+    /// Quien lo escucha, lo que diga el test ([`Control::tell`]).
+    Told(mpsc::UnboundedReceiver<TermUpdate>),
+}
 
-impl Updates for Endless {
+impl Updates for Feed {
     async fn next(&mut self) -> Option<TermUpdate> {
-        self.0.0.note("siguiente");
-        self.1 += 1;
+        let (note, count) = match self {
+            Self::Endless(note, count) => (note, count),
+            Self::Told(updates) => return updates.recv().await,
+        };
+        note.0.note("siguiente");
+        *count += 1;
         Some(TermUpdate {
-            events: vec![TermEvent::Title(self.1.to_string())],
+            events: vec![TermEvent::Title(count.to_string())],
             ..TermUpdate::default()
         })
     }
 }
 
 impl TerminalHost for Fake {
-    type Updates = Endless;
+    type Updates = Feed;
 
     async fn open(&self, spec: OpenSpec) -> tg_term::Result<TerminalId> {
         let cols = spec.spawn.size.cols();
@@ -149,22 +188,35 @@ impl TerminalHost for Fake {
         // Que no coincida con el de fuera.
         let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 100;
         self.control.note(format!("abierto {cols}"));
+        self.control.specs.lock().unwrap().push(spec);
         Ok(TerminalId::new(id))
     }
 
-    async fn attach(&self, _: TerminalId) -> tg_term::Result<(Frame, Endless)> {
+    async fn attach(&self, _: TerminalId) -> tg_term::Result<(Frame, Feed)> {
         self.control.answer("mirar")?;
         let updates = NoteDrop(Arc::clone(&self.control), "deja de mirar");
-        Ok((Frame::blank(size(2)), Endless(updates, 0)))
+        Ok((Frame::blank(size(2)), Feed::Endless(updates, 0)))
     }
 
-    async fn listen(&self, _: TerminalId) -> tg_term::Result<Endless> {
-        panic!("no se pide")
+    async fn listen(&self, id: TerminalId) -> tg_term::Result<Feed> {
+        self.control.answer("escuchar")?;
+        let (listener, updates) = mpsc::unbounded_channel();
+        self.control.listeners.lock().unwrap().insert(id, listener);
+        Ok(Feed::Told(updates))
     }
 
     async fn input(&self, id: TerminalId, event: InputEvent) -> tg_term::Result<()> {
-        let InputEvent::Paste(text) = event else {
-            panic!("{event:?}")
+        let text = match event {
+            InputEvent::Paste(text) => text,
+            // Los agentes salen a la primera, si salen.
+            InputEvent::Key(_) => {
+                self.control.note("tecla");
+                if !self.control.is_failing("salir") {
+                    self.control.tell(id, agents::exited());
+                }
+                return Ok(());
+            }
+            other => panic!("{other:?}"),
         };
         self.control.note(format!("escribe {text}"));
         let doing = format!("escribir en {id}");
@@ -205,9 +257,17 @@ impl TerminalHost for Fake {
         Ok(text)
     }
 
-    async fn close(&self, _: TerminalId) -> tg_term::Result<()> {
+    async fn close(&self, id: TerminalId) -> tg_term::Result<()> {
         self.control.note("cierra");
-        self.control.answer("cerrar")
+        self.control.answer("cerrar")?;
+        if !self.control.is_failing("morir") {
+            let ended = TermUpdate {
+                ended: true,
+                ..TermUpdate::default()
+            };
+            self.control.tell(id, ended);
+        }
+        Ok(())
     }
 }
 
@@ -239,9 +299,24 @@ fn config() -> CoreConfig {
         settings_file: nowhere.join("settings.toml"),
         layouts_dir: nowhere.join("layouts"),
         recordings_dir: nowhere.join("recordings"),
+        sessions_dir: nowhere.join("sessions"),
+        worktrees_root: WorktreesRoot::UnlessSet(nowhere.join("wt")),
         env: Vec::new(),
         theme: theme(1),
     }
+}
+
+/// Los plazos, con esa paciencia con los terminales y toda con lo demás.
+fn patience(terminal: Duration) -> Patience {
+    Patience {
+        terminal,
+        agents: LIMIT,
+    }
+}
+
+/// Para los tests que no hablan de las sesiones.
+fn no_outside(_: tg_agent::EnvVars) -> Arc<dyn Outside> {
+    panic!("nadie ha preguntado por las sesiones")
 }
 
 /// Un núcleo con el anfitrión de mentira, y quien lo mira.
@@ -256,13 +331,15 @@ impl Bench {
         Self::with_patience(LIMIT)
     }
 
-    fn with_patience(patience: Duration) -> Self {
+    fn with_patience(terminal: Duration) -> Self {
         let control = Arc::new(Control::default());
         let host = Fake {
             control: Arc::clone(&control),
             last_id: AtomicU64::new(0),
         };
-        let core = CoreHandle::start_with(config(), patience, move |_| Ok(host)).unwrap();
+        let patience = patience(terminal);
+        let core = CoreHandle::start_with(config(), patience, move |_| Ok(host), no_outside);
+        let core = core.unwrap();
         let mut events = core.subscribe();
         let first = next(&mut events);
         assert!(matches!(first, Some(Event::Settings(_))), "{first:?}");
@@ -711,9 +788,8 @@ fn quien_no_puede_mirar_un_terminal_lo_sabe() {
 
 #[test]
 fn sin_anfitrion_se_dice_al_abrir_y_lo_demas_funciona() {
-    let start = CoreHandle::start_with(config(), LIMIT, |_| {
-        Err::<Fake, _>("falta conpty.dll".to_owned())
-    });
+    let no_host = |_: &CoreConfig| Err::<Fake, _>("falta conpty.dll".to_owned());
+    let start = CoreHandle::start_with(config(), patience(LIMIT), no_host, no_outside);
     let mut bench = Bench {
         core: Some(start.unwrap()),
         events: crate::mailbox::mailbox().1,
@@ -780,18 +856,19 @@ fn despues_de_parar_no_pasa_nada_y_quien_se_suscribe_lo_sabe() {
 #[test]
 fn si_se_cae_el_hilo_tambien_llega_el_ultimo_evento() {
     let (go, wait) = std::sync::mpsc::channel::<()>();
-    let core = CoreHandle::start_with(config(), LIMIT, move |_| -> Result<Fake, String> {
+    let new_host = move |_: &CoreConfig| -> Result<Fake, String> {
         let _ = wait.recv();
         panic!("lo pide el test")
-    });
+    };
+    let core = CoreHandle::start_with(config(), patience(LIMIT), new_host, no_outside);
     let mut events = core.unwrap().subscribe();
     drop(go);
     assert_eq!(next(&mut events), Some(Event::Stopped));
 }
 
-/// Qué superficie se veía: al arrancar se vuelve a ella.
+/// Qué superficie se veía: al arrancar se vuelve a ella. Y aparte, cuál eligió el usuario.
 #[test]
-fn se_recuerda_la_superficie_que_se_veia() {
+fn se_recuerda_la_superficie_que_se_veia_y_la_que_se_eligio() {
     let config = config();
     let folder = config.layouts_dir.clone();
     let start = |config: &CoreConfig| {
@@ -799,15 +876,27 @@ fn se_recuerda_la_superficie_que_se_veia() {
             control: Arc::default(),
             last_id: AtomicU64::new(0),
         };
-        let core = CoreHandle::start_with(config.clone(), LIMIT, move |_| Ok(host)).unwrap();
+        let config = config.clone();
+        let core = CoreHandle::start_with(config, patience(LIMIT), move |_| Ok(host), no_outside);
+        let core = core.unwrap();
         let mut events = core.subscribe();
         assert!(matches!(next(&mut events), Some(Event::Settings(_))));
         (core, events)
     };
     let loaded = |surface| Some(Event::SurfaceLoaded { surface });
+    let chosen = |surface| Some(Event::MainSurfaceLoaded { surface });
     let (core, mut events) = start(&config);
     core.send(Command::LoadSurface);
     assert_eq!(next(&mut events), loaded(None));
+    // Que se vea una no es que el usuario la haya elegido.
+    core.send(Command::SaveSurface {
+        surface: Surface::EditorFirst,
+    });
+    core.send(Command::LoadMainSurface);
+    assert_eq!(next(&mut events), chosen(None));
+    core.send(Command::SaveMainSurface {
+        surface: Surface::TerminalFirst,
+    });
     // Si se cambia y se cierra enseguida, también se guarda. De varias, la última.
     for surface in [Surface::EditorFirst, Surface::AgentsFirst] {
         core.send(Command::SaveSurface { surface });
@@ -818,6 +907,8 @@ fn se_recuerda_la_superficie_que_se_veia() {
     let (core, mut events) = start(&config);
     core.send(Command::LoadSurface);
     assert_eq!(next(&mut events), loaded(Some(Surface::AgentsFirst)));
+    core.send(Command::LoadMainSurface);
+    assert_eq!(next(&mut events), chosen(Some(Surface::TerminalFirst)));
     // Lo que no se entiende se dice, y se puede guardar otra encima.
     std::fs::write(folder.join("surface.json"), "\"nueva\"").unwrap();
     core.send(Command::LoadSurface);
@@ -848,16 +939,22 @@ fn una_disposicion_que_no_se_puede_guardar_se_dice() {
         control: Arc::default(),
         last_id: AtomicU64::new(0),
     };
-    let core = CoreHandle::start_with(config, LIMIT, move |_| Ok(host)).unwrap();
+    let core = CoreHandle::start_with(config, patience(LIMIT), move |_| Ok(host), no_outside);
+    let core = core.unwrap();
     let mut events = core.subscribe();
     next(&mut events);
     let surface = Surface::TerminalFirst;
     let layout = preset(surface);
     core.send(Command::SaveLayout { surface, layout });
     core.send(Command::SaveSurface { surface });
-    let answers = [next(&mut events), next(&mut events)];
+    core.send(Command::SaveMainSurface { surface });
+    let answers = [(); 3].map(|()| next(&mut events));
     std::fs::remove_file(&file).unwrap();
-    let requests = [Request::SaveLayout(surface), Request::SaveSurface];
+    let requests = [
+        Request::SaveLayout(surface),
+        Request::SaveSurface,
+        Request::SaveMainSurface,
+    ];
     for (event, request) in answers.into_iter().zip(requests) {
         let Some(Event::Error(error)) = event else {
             panic!("{event:?}")

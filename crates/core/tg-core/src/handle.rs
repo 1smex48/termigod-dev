@@ -3,19 +3,22 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::SystemTime;
 
+use tg_agent::EnvVars;
+use tg_sessions::{LocalOutside, Outside, new_session_id, sessions_dir};
 use tg_settings::{MissingFolder, Os, recordings_dir, settings_file};
 use tg_term::{TerminalHost, Theme};
-use tg_types::TerminalId;
+use tg_types::{SessionId, TerminalId};
+use tg_worktree::default_root;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use crate::engine::{self, Message};
+use crate::engine::{self, Message, Patience};
 use crate::env::Env;
 use crate::mailbox::mailbox;
-use crate::terminal::PATIENCE;
+use crate::terminals::Numbers;
 use crate::{Command, Events, layouts_dir, packaged};
 
 /// Dónde está cada cosa, y con qué se empieza.
@@ -31,12 +34,29 @@ pub struct CoreConfig {
     /// La carpeta de las grabaciones, si los ajustes encienden la grabación y no
     /// dicen otra. Se crea al empezar la primera.
     pub recordings_dir: PathBuf,
-    /// El entorno: con él se buscan los shells, y es el que ven los programas,
-    /// con las variables del terminal cambiadas por las nuestras.
+    /// La carpeta de las sesiones de agentes. Se crea con la primera orden que hable de
+    /// ellas.
+    pub sessions_dir: PathBuf,
+    /// Dónde van las carpetas de trabajo de las sesiones.
+    pub worktrees_root: WorktreesRoot,
+    /// El entorno: con él se buscan los shells, git y los agentes, y es el que ven los
+    /// programas, con las variables del terminal cambiadas por las nuestras y sin las que
+    /// un agente les deja a los suyos, por si la app se ha abierto desde uno.
     pub env: Vec<(OsString, OsString)>,
     /// El tema con el que se empieza: un programa puede preguntar los colores nada
     /// más nacer.
     pub theme: Theme,
+}
+
+/// Dónde van las carpetas de trabajo de las sesiones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreesRoot {
+    /// En esta, si los ajustes no dicen otra.
+    UnlessSet(PathBuf),
+    /// Siempre en esta, digan lo que digan los ajustes. Es para una app que guarda lo suyo
+    /// aparte: con los ajustes del usuario encontraría también las carpetas de sus sesiones,
+    /// no sabría de quién son y ofrecería quitarlas.
+    Always(PathBuf),
 }
 
 impl CoreConfig {
@@ -54,6 +74,8 @@ impl CoreConfig {
             settings_file: settings_file(Os::current(), var)?,
             layouts_dir: layouts_dir(Os::current(), var)?,
             recordings_dir: recordings_dir(Os::current(), var)?,
+            sessions_dir: sessions_dir(Os::current(), var)?,
+            worktrees_root: WorktreesRoot::UnlessSet(default_root(Os::current(), var)?),
             env,
             theme,
         })
@@ -66,15 +88,15 @@ impl CoreConfig {
 /// usar desde el hilo de la interfaz.
 ///
 /// Soltarlo lo cierra, igual que [`Command::Quit`], y no espera: se guardan las
-/// disposiciones pedidas, se cierran los terminales y para el hilo. Suele ser un
-/// instante, y como mucho lo que tarde en rendirse un programa que no se quiere
-/// cerrar o un disco que no contesta. **Quien vaya a acabar el proceso espera
-/// antes a [`Event::Stopped`](crate::Event::Stopped)**, que llega cuando ya no
+/// disposiciones pedidas, se les pide a los agentes que salgan, se cierran los terminales y
+/// para el hilo. Suele ser un instante, y como mucho lo que tarde en rendirse un programa
+/// que no se quiere cerrar o un disco que no contesta. **Quien vaya a acabar el proceso
+/// espera antes a [`Event::Stopped`](crate::Event::Stopped)**, que llega cuando ya no
 /// queda nada.
 pub struct CoreHandle {
     messages: UnboundedSender<Message>,
-    /// El número del último terminal.
-    last_id: AtomicU64,
+    /// De aquí salen también los de las sesiones.
+    numbers: Arc<Numbers>,
 }
 
 impl CoreHandle {
@@ -84,17 +106,19 @@ impl CoreHandle {
     ///
     /// Falla solo si el sistema no da un hilo.
     pub fn start(config: CoreConfig) -> io::Result<Self> {
-        Self::start_with(config, PATIENCE, |config| {
-            packaged::new_host(&config.conpty_dir)
-        })
+        let new_host = |config: &CoreConfig| packaged::new_host(&config.conpty_dir);
+        let new_outside = |env| Arc::new(LocalOutside::new(env)) as Arc<dyn Outside>;
+        Self::start_with(config, Patience::default(), new_host, new_outside)
     }
 
-    /// Lo mismo, con otro anfitrión y otra paciencia con él. `new_host` se llama en
-    /// el hilo del núcleo.
+    /// Lo mismo, con otro anfitrión, otros plazos y otro `Outside` para las sesiones.
+    /// `new_host` se llama en el hilo del núcleo, y `new_outside`, si alguien pregunta por
+    /// las sesiones, en uno que puede esperar.
     pub(crate) fn start_with<H: TerminalHost + 'static>(
         config: CoreConfig,
-        patience: Duration,
+        patience: Patience,
         new_host: impl FnOnce(&CoreConfig) -> Result<H, String> + Send + 'static,
+        new_outside: impl FnOnce(EnvVars) -> Arc<dyn Outside> + Send + 'static,
     ) -> io::Result<Self> {
         // Con un hilo basta: el trabajo de verdad lo hacen los de los terminales.
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -103,19 +127,29 @@ impl CoreHandle {
             .build()?;
         let (messages, inbox) = unbounded_channel();
         let to_core = messages.clone();
+        let numbers = Arc::new(Numbers::default());
+        let parts = engine::Parts {
+            config,
+            patience,
+            numbers: Arc::clone(&numbers),
+            new_outside: Box::new(new_outside),
+        };
         thread::Builder::new()
             .name("tg-core".to_owned())
-            .spawn(move || engine::run(config, patience, new_host, runtime, inbox, to_core))?;
-        Ok(Self {
-            messages,
-            last_id: AtomicU64::new(0),
-        })
+            .spawn(move || engine::run(parts, new_host, runtime, inbox, to_core))?;
+        Ok(Self { messages, numbers })
     }
 
     /// Un número para un terminal nuevo, que no se repite. Con él se le pueden
     /// mandar órdenes desde el momento en que se pide abrirlo.
     pub fn new_terminal_id(&self) -> TerminalId {
-        TerminalId::new(self.last_id.fetch_add(1, Ordering::Relaxed) + 1)
+        self.numbers.next()
+    }
+
+    /// Un número para una sesión de agente nueva, que no se repite: ver
+    /// [`NewSession`](crate::session::NewSession).
+    pub fn new_session_id(&self) -> SessionId {
+        new_session_id(SystemTime::now())
     }
 
     /// Le pide algo al núcleo. No espera: lo que pase llega como un evento.
@@ -160,7 +194,7 @@ mod tests {
                 palette: Palette::xterm([gray; 16]),
             },
         };
-        let (env, settings, data): (&[(&str, &str)], _, _) = match Os::current() {
+        let (env, settings, data, trees): (&[(&str, &str)], _, _, _) = match Os::current() {
             Os::Windows => (
                 &[
                     ("AppData", r"C:\u\Roaming"),
@@ -168,16 +202,19 @@ mod tests {
                 ],
                 r"C:\u\Roaming\Termigod\settings.toml",
                 r"C:\u\Local\Termigod",
+                r"C:\u\Local\Termigod\wt",
             ),
             Os::Linux => (
                 &[("HOME", "/u")],
                 "/u/.config/termigod/settings.toml",
                 "/u/.local/state/termigod",
+                "/u/.local/state/termigod/wt",
             ),
             Os::MacOs => (
                 &[("HOME", "/u")],
                 "/u/.config/termigod/settings.toml",
                 "/u/Library/Application Support/Termigod",
+                "/u/.local/state/termigod/wt",
             ),
         };
         let env: Vec<(OsString, OsString)> = env
@@ -189,6 +226,9 @@ mod tests {
         assert_eq!(config.settings_file, PathBuf::from(settings));
         assert_eq!(config.layouts_dir, Path::new(data).join("layouts"));
         assert_eq!(config.recordings_dir, Path::new(data).join("recordings"));
+        assert_eq!(config.sessions_dir, Path::new(data).join("sessions"));
+        let trees = WorktreesRoot::UnlessSet(trees.into());
+        assert_eq!(config.worktrees_root, trees);
         assert_eq!((config.env, &config.theme), (env, &theme));
         assert!(CoreConfig::for_user("par".into(), theme, Vec::new()).is_err());
     }

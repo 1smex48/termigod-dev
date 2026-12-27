@@ -6614,13 +6614,18 @@ name = "tg-core"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+ "tg-agent",
+ "tg-agent-pty",
+ "tg-git",
  "tg-pty",
+ "tg-sessions",
  "tg-settings",
  "tg-term",
  "tg-testkit",
  "tg-types",
  "tg-vt",
  "tg-vt-ghostty",
+ "tg-worktree",
  "tokio",
 ]
 

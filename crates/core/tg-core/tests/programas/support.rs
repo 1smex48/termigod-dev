@@ -13,7 +13,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use tg_core::{Command, CoreConfig, CoreHandle, Error, Event, Events, OpenTerminal};
+use tg_core::{Command, CoreConfig, CoreHandle, Error, Event, Events, OpenTerminal, WorktreesRoot};
+use tg_sessions::Sessions;
 use tg_term::{ProgramExit, TermUpdate, Theme};
 use tg_testkit::fake_agent::{self, LIFETIME_MS, Order, Report, Script, ScriptFile, reports};
 use tg_types::{GridSize, TerminalId};
@@ -126,6 +127,8 @@ impl Home {
             settings_file: self.settings_file(),
             layouts_dir: self.dir().join("layouts"),
             recordings_dir: self.dir().join("recordings"),
+            sessions_dir: self.dir().join("sessions"),
+            worktrees_root: WorktreesRoot::UnlessSet(self.dir().join("wt")),
             env: self.env(),
             theme: theme(ColorScheme::Dark, 0x10),
         }
@@ -227,6 +230,8 @@ pub struct Window {
     pub errors: Vec<Error>,
     /// Lo que no es de un terminal ni un error, en orden.
     pub others: Vec<Event>,
+    /// Cómo están las sesiones de agentes.
+    pub sessions: Arc<Sessions>,
     /// Las carpetas de los guiones. Se borran lo último.
     folders: Vec<ScriptFile>,
 }
@@ -241,6 +246,7 @@ impl Window {
             panes: HashMap::new(),
             errors: Vec::new(),
             others: Vec::new(),
+            sessions: Arc::default(),
             folders: Vec::new(),
         }
     }
@@ -279,18 +285,24 @@ impl Window {
     }
 
     pub fn press_ctrl_c(&self, terminal: TerminalId) {
-        self.send(Command::Input {
-            terminal,
-            event: InputEvent::Key(KeyEvent {
-                key: Key::Char('c'),
-                mods: Modifiers::CTRL,
-                consumed_mods: Modifiers::NONE,
-                text: None,
-                unshifted: Some('c'),
-                action: KeyAction::Press,
-                physical: None,
-            }),
+        self.press(terminal, Key::Char('c'), Modifiers::CTRL);
+    }
+
+    pub fn press(&self, terminal: TerminalId, key: Key, mods: Modifiers) {
+        let unshifted = match key {
+            Key::Char(letter) => Some(letter),
+            _ => None,
+        };
+        let event = InputEvent::Key(KeyEvent {
+            key,
+            mods,
+            consumed_mods: Modifiers::NONE,
+            text: None,
+            unshifted,
+            action: KeyAction::Press,
+            physical: None,
         });
+        self.send(Command::Input { terminal, event });
     }
 
     pub fn pane(&self, terminal: TerminalId) -> &Pane {
@@ -304,7 +316,11 @@ impl Window {
                 assert!(screen.full);
                 screen.validate().unwrap();
                 let pane = self.panes.entry(terminal).or_default();
-                assert!(pane.screen.is_none(), "{terminal} se abre dos veces");
+                // El de una sesión, cada vez que se vuelve a enseñar. Y su foto va delante.
+                let mut sessions = self.sessions.list.iter();
+                let is_agent = sessions.any(|info| info.terminal == Some(terminal));
+                let is_first = pane.screen.is_none();
+                assert!(is_first || is_agent, "{terminal} se abre dos veces");
                 pane.screen = Some(screen);
             }
             Event::Updated { terminal, update } => {
@@ -313,6 +329,7 @@ impl Window {
                     .apply(update);
             }
             Event::Error(error) => self.errors.push(error),
+            Event::Sessions(sessions) => self.sessions = sessions,
             other => self.others.push(other),
         }
     }
@@ -332,6 +349,7 @@ impl Window {
 
     fn seen(&self) -> String {
         let mut seen = format!("errores: {:?}\notros: {:?}", self.errors, self.others);
+        seen += &format!("\nsesiones: {:#?}", self.sessions);
         for (terminal, pane) in &self.panes {
             let text = pane.text();
             seen += &format!("\n{terminal}, {:?}:\n{}", pane.exit, text.trim_end());
@@ -391,6 +409,9 @@ pub fn agent_home() -> Home {
     home
 }
 
+/// Cómo se puede llamar un `fake-agent`: con su nombre, o con el del agente del que hace.
+const NAMES: [&str; 4] = ["fake-agent", "claude", "codex", "opencode"];
+
 /// Si ese `fake-agent` sigue vivo. Mira también el nombre, porque el sistema
 /// puede haberle dado el número a otro.
 pub fn is_alive(pid: u32) -> bool {
@@ -409,7 +430,7 @@ pub fn is_alive(pid: u32) -> bool {
     let output = command.output().unwrap();
     let line = String::from_utf8_lossy(&output.stdout);
     // En Unix, uno que ha acabado y que nadie ha recogido todavía sale con Z.
-    !line.starts_with('Z') && line.contains("fake-agent")
+    !line.starts_with('Z') && NAMES.iter().any(|name| line.contains(name))
 }
 
 #[track_caller]

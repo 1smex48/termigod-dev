@@ -1,7 +1,6 @@
 //! El hilo del núcleo: arranca lo que haya que arrancar, reparte las órdenes y,
 //! al acabar, lo cierra todo en orden.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,16 +13,69 @@ use tg_types::{LayoutSpec, Surface, TerminalId};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Semaphore, watch};
-use tokio::time::timeout;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::env::Env;
 use crate::mailbox::{Sink, Subscribers};
 use crate::terminal::{self, CLOSED, Order, Shared};
-use crate::{Command, CoreConfig, Error, Event, OpenTerminal, Request, layouts, shells};
+use crate::terminals::{Missing, Numbers, Terminals};
+use crate::{Command, CoreConfig, Error, Event, OpenTerminal, Request, agents, layouts, shells};
 
 /// Lo que se espera al disco al cerrar: a que se guarden las disposiciones, y a
 /// que acabe quien esté leyendo. Con un disco que no contesta se cierra igual.
 const DISK_PATIENCE: Duration = Duration::from_secs(5);
+
+/// Lo que se espera a que se cierren bien las sesiones de agentes ([`Patience::agents`]).
+const AGENTS_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Lo que tarda como mucho el anfitrión en cerrar los terminales, que acaban a la vez: diez
+/// segundos hasta que mata a los que no hacen caso, y otros diez hasta que los da por
+/// imposibles (`tg-term`, `actor.rs`).
+const HOST_PATIENCE: Duration = Duration::from_secs(10 + 10);
+
+/// Lo que tarda como mucho en llegar [`Event::Stopped`](crate::Event::Stopped) después de
+/// [`Command::Quit`](crate::Command::Quit). Suele ser un instante: esto es con un disco que no
+/// contesta y un programa que no se deja matar.
+///
+/// Quien se canse de esperar antes puede dejar un agente en marcha.
+pub const MAX_CLOSE: Duration = AGENTS_PATIENCE
+    // Lo de las disposiciones va a la vez que los agentes, y tiene menos. Esto es lo que se
+    // espera después a quien esté usando el disco.
+    .saturating_add(DISK_PATIENCE)
+    .saturating_add(HOST_PATIENCE);
+const _: () = assert!(DISK_PATIENCE.as_secs() <= AGENTS_PATIENCE.as_secs());
+
+/// Lo que se espera.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Patience {
+    /// Al terminal que se está abriendo, para abrir el siguiente, y a todos al cambiar el
+    /// tema. Lo normal son milisegundos.
+    pub(crate) terminal: Duration,
+    /// A que se cierren bien las sesiones de agentes, al cerrar la app. A cada una se le
+    /// pide que salga, y las definiciones de los agentes le dan tres segundos; después se
+    /// mata, que son milisegundos. Pasado esto **no se queda ninguna sin cerrar**: siguen en
+    /// el anfitrión, que las cierra y espera lo que haga falta. Lo que se pierde es que otra
+    /// app se las pueda quedar antes de que acabe el proceso.
+    pub(crate) agents: Duration,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Self {
+            terminal: Duration::from_secs(5),
+            agents: AGENTS_PATIENCE,
+        }
+    }
+}
+
+/// Lo que hace falta para arrancar, menos el anfitrión.
+pub(crate) struct Parts {
+    pub(crate) config: CoreConfig,
+    pub(crate) patience: Patience,
+    pub(crate) numbers: Arc<Numbers>,
+    pub(crate) new_outside: agents::NewOutside,
+}
 
 /// Lo que le llega al hilo, por orden.
 pub(crate) enum Message {
@@ -38,13 +90,15 @@ pub(crate) enum Message {
 /// Leer los ajustes y cargar el par van aquí, antes de atender nada: pueden
 /// tardar, y todo lo demás los necesita. Lo que se mande mientras espera.
 pub(crate) fn run<H: TerminalHost + 'static>(
-    config: CoreConfig,
-    patience: Duration,
+    parts: Parts,
     new_host: impl FnOnce(&CoreConfig) -> Result<H, String>,
     runtime: Runtime,
     mut messages: UnboundedReceiver<Message>,
     to_core: UnboundedSender<Message>,
 ) {
+    let Parts {
+        config, patience, ..
+    } = parts;
     let host = new_host(&config);
     let file = SettingsFile::open(config.settings_file);
     let settings = Arc::new(file.loaded().clone());
@@ -55,25 +109,35 @@ pub(crate) fn run<H: TerminalHost + 'static>(
     let shared = Arc::new(Shared {
         host,
         env: Arc::new(Env::new(config.env)),
+        settings: watch::Sender::new(settings),
         theme: watch::Sender::new(config.theme),
+        agent_cells: watch::Sender::new(agents::CELLS),
         recordings_dir: config.recordings_dir,
         turn: Semaphore::new(1),
-        patience,
+        patience: patience.terminal,
+        numbers: parts.numbers,
+        terminals: Terminals::default(),
         subscribers: Subscribers::default(),
     });
     let core = Core {
         shared: Arc::clone(&shared),
-        settings,
         unwatched: watcher.as_ref().err().map(cannot_watch),
         layouts_dir: config.layouts_dir,
-        terminals: BTreeMap::new(),
+        agents_start: Some(agents::Start {
+            folder: config.sessions_dir,
+            worktrees_root: config.worktrees_root,
+            new_outside: parts.new_outside,
+        }),
+        agents: None,
+        agents_patience: patience.agents,
     };
     runtime.block_on(core.serve(&mut messages));
     drop(watcher);
     // Aquí se sueltan todas las tareas. Lo que se estuviera abriendo se cierra.
     runtime.shutdown_timeout(DISK_PATIENCE);
-    // Ya solo queda este: cierra los terminales, espera a que acaben y, después,
-    // les dice a los suscriptores que se ha parado.
+    // Ya solo queda este: cierra los terminales, también los de los agentes que no hayan
+    // salido a tiempo, espera a que acaben y, después, les dice a los suscriptores que se ha
+    // parado.
     drop(shared);
     // Y quien se suscribió demasiado tarde se entera al soltarse `messages`.
 }
@@ -88,14 +152,20 @@ fn cannot_watch(error: &io::Error) -> Error {
 
 struct Core<H> {
     shared: Arc<Shared<H>>,
-    settings: Arc<LoadedSettings>,
     /// Por qué no se vigilan los ajustes, si no se pudo.
     unwatched: Option<Error>,
     layouts_dir: PathBuf,
-    /// Por dónde se le habla a cada terminal. Los cerrados se quedan, para
-    /// distinguirlos de los que no han existido, pero sin su canal, que ocupa unos
-    /// 2 KiB: ver [`forget_closed`](Self::forget_closed).
-    terminals: BTreeMap<TerminalId, Option<UnboundedSender<Order>>>,
+    /// Con qué empezar a llevar las sesiones de agentes, mientras nadie pregunte por ellas.
+    agents_start: Option<agents::Start>,
+    /// La tarea que las lleva, desde entonces.
+    agents: Option<Agents>,
+    /// Lo que se espera a que se cierren.
+    agents_patience: Duration,
+}
+
+struct Agents {
+    orders: UnboundedSender<agents::Order>,
+    task: JoinHandle<()>,
 }
 
 impl<H: TerminalHost + 'static> Core<H> {
@@ -113,9 +183,10 @@ impl<H: TerminalHost + 'static> Core<H> {
             match message {
                 Message::Subscribe(sink) => self.subscribe(Arc::new(sink)),
                 Message::Settings(loaded) => {
-                    self.settings = Arc::new(loaded);
-                    let settings = Event::Settings(Arc::clone(&self.settings));
-                    self.shared.subscribers.send(settings);
+                    let loaded = Arc::new(loaded);
+                    self.shared.settings.send_replace(Arc::clone(&loaded));
+                    self.tell_agents(agents::Order::Settings(Arc::clone(&loaded)));
+                    self.shared.subscribers.send(Event::Settings(loaded));
                 }
                 Message::Command(command) => match command {
                     Command::Open(open) => self.open(open),
@@ -133,7 +204,7 @@ impl<H: TerminalHost + 'static> Core<H> {
                         size,
                         cell_px,
                     } => self.order(terminal, Order::Resize(size, cell_px)),
-                    Command::Close { terminal } => self.order(terminal, Order::Close),
+                    Command::Close { terminal } => self.close(terminal),
                     Command::SetTheme(theme) => {
                         self.shared.theme.send_replace(*theme);
                     }
@@ -150,73 +221,107 @@ impl<H: TerminalHost + 'static> Core<H> {
                     Command::LoadSurface => {
                         let _ = to_disk.send(DiskOrder::LoadSurface);
                     }
+                    Command::SaveMainSurface { surface } => {
+                        let _ = to_disk.send(DiskOrder::SaveMainSurface(surface));
+                    }
+                    Command::LoadMainSurface => {
+                        let _ = to_disk.send(DiskOrder::LoadMainSurface);
+                    }
+                    Command::Session(command) => {
+                        self.start_agents();
+                        self.tell_agents(agents::Order::Command(command));
+                    }
                     Command::DetectShells => self.detect_shells(),
                     Command::Quit => break,
                 },
             }
         }
+        // Al soltar por donde se les pide, cada tarea acaba lo suyo, las dos a la vez.
         drop(to_disk);
+        let deadline = Instant::now() + self.agents_patience;
+        let agents = self.agents.take().map(|Agents { orders, task }| {
+            drop(orders);
+            task
+        });
         let _ = timeout(DISK_PATIENCE, keeper).await;
+        if let Some(agents) = agents {
+            let _ = timeout_at(deadline, agents).await;
+        }
+    }
+
+    /// Empieza a llevar las sesiones de agentes, si no se llevan ya.
+    fn start_agents(&mut self) {
+        let Some(start) = self.agents_start.take() else {
+            return;
+        };
+        let (orders, queue) = unbounded_channel();
+        for sink in self.shared.subscribers.list() {
+            let _ = orders.send(agents::Order::Subscribe(sink));
+        }
+        let task = tokio::spawn(agents::run(Arc::clone(&self.shared), start, queue));
+        self.agents = Some(Agents { orders, task });
+    }
+
+    /// Le manda algo a la tarea que las lleva, si hay.
+    fn tell_agents(&self, order: agents::Order) {
+        if let Some(agents) = &self.agents {
+            let _ = agents.orders.send(order);
+        }
     }
 
     fn subscribe(&mut self, sink: Arc<Sink>) {
-        sink.send(Event::Settings(Arc::clone(&self.settings)));
+        let settings = Arc::clone(&self.shared.settings.borrow());
+        sink.send(Event::Settings(settings));
         if let Some(error) = &self.unwatched {
             sink.send(Event::Error(error.clone()));
         }
-        for terminal in self.terminals.values().flatten() {
+        for terminal in self.shared.terminals.of_the_interface() {
             // Uno cerrado no tiene nada que enseñar.
-            let _ = terminal.send(Order::Watch(Arc::clone(&sink)));
+            let watch = Order::Watch(Arc::clone(&sink));
+            let _ = self.shared.terminals.order(terminal, watch);
         }
+        // Lo de las sesiones se lo cuenta quien las lleva.
+        self.tell_agents(agents::Order::Subscribe(Arc::clone(&sink)));
         self.shared.subscribers.add(sink);
     }
 
     fn open(&mut self, open: OpenTerminal) {
         let id = open.terminal;
-        if self.terminals.contains_key(&id) {
+        let shared = &self.shared;
+        let Some(queue) = shared.terminals.add(id, None) else {
             let detail = "ya ha habido un terminal con ese número";
-            let subscribers = &self.shared.subscribers;
-            subscribers.error(Request::Open(id), detail, false);
+            shared.subscribers.error(Request::Open(id), detail, false);
             return;
+        };
+        for sink in shared.subscribers.list() {
+            let _ = shared.terminals.order(id, Order::Watch(sink));
         }
-        self.forget_closed();
-        let (orders, queue) = unbounded_channel();
-        for sink in self.shared.subscribers.list() {
-            let _ = orders.send(Order::Watch(sink));
-        }
-        self.terminals.insert(id, Some(orders));
-        tokio::spawn(terminal::run(
-            Arc::clone(&self.shared),
-            open,
-            Arc::clone(&self.settings),
-            queue,
-        ));
+        let settings = Arc::clone(&shared.settings.borrow());
+        tokio::spawn(terminal::run(Arc::clone(shared), open, settings, queue));
     }
 
-    /// Suelta el canal de los que se han cerrado.
-    fn forget_closed(&mut self) {
-        for terminal in self.terminals.values_mut() {
-            if terminal.as_ref().is_some_and(UnboundedSender::is_closed) {
-                *terminal = None;
-            }
+    /// Cierra uno que haya abierto la interfaz. El de una sesión no: cerrarlo mata al agente
+    /// en el acto, y antes hay que pedirle que salga.
+    fn close(&self, id: TerminalId) {
+        if !self.shared.terminals.is_of_an_agent(id) {
+            return self.order(id, Order::Close);
         }
+        let detail = "es de una sesión de agente, que se para o se archiva";
+        let subscribers = &self.shared.subscribers;
+        subscribers.error(Request::Close(id), detail, false);
     }
 
     fn order(&self, id: TerminalId, order: Order) {
         let subscribers = &self.shared.subscribers;
         let request = order.request(id);
-        let Some(terminal) = self.terminals.get(&id) else {
-            let request = request.unwrap_or(Request::Close(id));
-            let detail = "no existe ningún terminal con ese número";
-            subscribers.error(request, detail, true);
-            return;
-        };
-        let orders = terminal.as_ref();
-        let is_sent = orders.is_some_and(|orders| orders.send(order).is_ok());
-        if let Some(request) = request
-            && !is_sent
-        {
-            subscribers.error(request, CLOSED, true);
+        match (self.shared.terminals.order(id, order), request) {
+            (Err(Missing::Unknown), request) => {
+                let request = request.unwrap_or(Request::Close(id));
+                let detail = "no existe ningún terminal con ese número";
+                subscribers.error(request, detail, true);
+            }
+            (Err(Missing::Closed), Some(request)) => subscribers.error(request, CLOSED, true),
+            (Err(Missing::Closed), None) | (Ok(()), _) => {}
         }
     }
 
@@ -238,6 +343,8 @@ enum DiskOrder {
     LoadLayout(Surface),
     SaveSurface(Surface),
     LoadSurface,
+    SaveMainSurface(Surface),
+    LoadMainSurface,
 }
 
 impl DiskOrder {
@@ -247,6 +354,8 @@ impl DiskOrder {
             Self::LoadLayout(surface) => Request::LoadLayout(*surface),
             Self::SaveSurface(_) => Request::SaveSurface,
             Self::LoadSurface => Request::LoadSurface,
+            Self::SaveMainSurface(_) => Request::SaveMainSurface,
+            Self::LoadMainSurface => Request::LoadMainSurface,
         }
     }
 
@@ -269,12 +378,20 @@ impl DiskOrder {
                 let surface = layouts::load_surface(dir)?;
                 Some(Event::SurfaceLoaded { surface })
             }
+            Self::SaveMainSurface(surface) => {
+                layouts::save_main_surface(dir, surface)?;
+                None
+            }
+            Self::LoadMainSurface => {
+                let surface = layouts::load_main_surface(dir)?;
+                Some(Event::MainSurfaceLoaded { surface })
+            }
         })
     }
 }
 
-/// Guarda y lee disposiciones, y la superficie que se ve, de una en una y en el
-/// orden en que se piden: leer justo después de guardar da lo guardado.
+/// Guarda y lee disposiciones, la superficie que se ve y la pantalla principal, de una en
+/// una y en el orden en que se piden: leer justo después de guardar da lo guardado.
 async fn keep_layouts<H: TerminalHost>(
     shared: Arc<Shared<H>>,
     dir: PathBuf,
@@ -312,39 +429,18 @@ async fn apply_theme<H: TerminalHost>(shared: Arc<Shared<H>>, mut theme: watch::
 
 #[cfg(test)]
 mod tests {
-    use std::task::{Context, Waker};
-
-    use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
-
     use super::*;
     use crate::mailbox::mailbox;
 
     /// Uno que no ha arrancado, sin nada dentro.
     fn core() -> Core<tg_term::InProcHost> {
-        let black = Rgb::new(0, 0, 0);
-        let theme = Theme {
-            scheme: ColorScheme::Dark,
-            colors: TerminalColors {
-                foreground: black,
-                background: black,
-                cursor: black,
-                palette: Palette::xterm([black; 16]),
-            },
-        };
         Core {
-            shared: Arc::new(Shared {
-                host: Err("no hay".to_owned()),
-                env: Arc::new(Env::new(Vec::new())),
-                theme: watch::Sender::new(theme),
-                recordings_dir: PathBuf::new(),
-                turn: Semaphore::new(1),
-                patience: Duration::ZERO,
-                subscribers: Subscribers::default(),
-            }),
-            settings: Arc::default(),
+            shared: Arc::new(Shared::with_host(Err("no hay".to_owned()))),
             unwatched: None,
             layouts_dir: PathBuf::new(),
-            terminals: BTreeMap::new(),
+            agents_start: None,
+            agents: None,
+            agents_patience: Duration::ZERO,
         }
     }
 
@@ -366,22 +462,5 @@ mod tests {
                 "no se pudo vigilar los ajustes: no hay hilos"
             );
         }
-    }
-
-    #[test]
-    fn de_un_cerrado_no_se_guarda_el_canal() {
-        let mut core = core();
-        let (closed, open) = (TerminalId::new(1), TerminalId::new(2));
-        let (orders, mut queue) = unbounded_channel();
-        core.terminals.insert(closed, Some(orders));
-        let (orders, mut others) = unbounded_channel();
-        core.terminals.insert(open, Some(orders));
-        queue.close();
-        core.forget_closed();
-        let kept = core.terminals.values().map(Option::is_some);
-        assert_eq!(kept.collect::<Vec<_>>(), [false, true]);
-        core.order(open, Order::Close);
-        let mut context = Context::from_waker(Waker::noop());
-        assert!(others.poll_recv(&mut context).is_ready());
     }
 }

@@ -17,7 +17,7 @@ mod tests {
     use std::thread::{self, Thread};
 
     use gpui::TestAppContext;
-    use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme};
+    use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme, WorktreesRoot};
     use tg_types::Surface;
     use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
 
@@ -31,6 +31,8 @@ mod tests {
             settings_file: home.join("settings.toml"),
             layouts_dir: home.join("layouts"),
             recordings_dir: home.join("recordings"),
+            sessions_dir: home.join("sessions"),
+            worktrees_root: WorktreesRoot::Always(home.join("wt")),
             env: Vec::new(),
             theme: Theme {
                 scheme: ColorScheme::Dark,

@@ -1,7 +1,7 @@
 # 0016 — `tg-sessions`: el gestor de las sesiones de agentes
 
 - **Fecha:** 2026-12-27
-- **Estado:** decidida el 2026-12-27 por un agente, por delegación del usuario; ver «Decisiones (2026-12-27), paquete P40». Es el paquete P40 de `docs/plan-hito-2.md` (líneas 336 a 350). El crate `crates/core/tg-sessions` está escrito; todavía no lo usa nadie: lo usará `tg-core` (P41).
+- **Estado:** decidida el 2026-12-27 por un agente, por delegación del usuario; ver «Decisiones (2026-12-27), paquete P40». Es el paquete P40 de `docs/plan-hito-2.md` (líneas 336 a 350). El crate `crates/core/tg-sessions` está escrito, y lo usa `tg-core` desde P41 (nota 0010, última sección).
 - **Medido con:** Windows 11 x64 (10.0.26100), Rust 1.100.1 y git 2.55.0.windows.5, el 2026-12-27. **En Linux y macOS no se ha ejecutado nada**, y ningún agente de verdad ha pasado por aquí.
 
 ## Resumen

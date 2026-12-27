@@ -77,6 +77,7 @@ tg-agent-pty = { path = "crates/core/tg-agent-pty" }
 tg-core = { path = "crates/core/tg-core" }
 tg-git = { path = "crates/core/tg-git" }
 tg-pty = { path = "crates/core/tg-pty" }
+tg-sessions = { path = "crates/core/tg-sessions" }
 tg-settings = { path = "crates/core/tg-settings" }
 tg-shell = { path = "crates/ui/tg-shell" }
 tg-term = { path = "crates/core/tg-term" }

@@ -19,7 +19,8 @@ mod support;
 mod tests {
     use std::process::Command as Process;
 
-    use tg_core::Command;
+    use tg_core::{Command, SessionCommand};
+    use tg_sessions::Access;
     use tg_testkit::fake_agent::Order;
     use tg_types::Surface;
 
@@ -63,6 +64,10 @@ mod tests {
         window.send(Command::DetectShells);
         let surface = Surface::TerminalFirst;
         window.send(Command::LoadLayout { surface });
+        window.send(Command::Session(SessionCommand::Load));
+        window.until("las sesiones", |window| {
+            window.sessions.access == Access::Own
+        });
         let pid = window.pid(terminal);
         window.until("las respuestas", |window| window.others.len() == 3);
         window.core = None;

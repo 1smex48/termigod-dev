@@ -1,6 +1,10 @@
 //! Un terminal visto desde el núcleo: la tarea que lo abre y cumple sus órdenes,
 //! y la que lleva lo que pasa en él a cada suscriptor.
+//!
+//! El de una sesión de agente lo abre el gestor de las sesiones (`agents/terminals.rs`), y
+//! desde ahí es uno más.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -13,16 +17,17 @@ use tg_types::{GridSize, TerminalId};
 use tg_vt::{CellPixels, InputConfig, InputEvent, Scroll, TerminalOptions, TextSpan};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{Semaphore, watch};
+use tokio::task::AbortHandle;
 use tokio::time::timeout;
 
 use crate::env::Env;
 use crate::mailbox::{Sink, Subscribers};
 use crate::shells::Launch;
+use crate::terminals::{Numbers, Terminals};
 use crate::{Error, Event, OpenTerminal, Request, packaged};
 
-/// La paciencia de serie: la que se tiene con el que se está abriendo, para abrir
-/// el siguiente, y con todos al cambiar el tema. Lo normal son milisegundos.
-pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
+/// El tamaño de un terminal: las columnas y las filas, y lo que mide una celda.
+pub(crate) type Cells = (GridSize, CellPixels);
 
 /// Lo que usan todas las tareas.
 ///
@@ -33,7 +38,11 @@ pub(crate) struct Shared<H> {
     /// Los terminales, o por qué no puede haberlos.
     pub(crate) host: Result<H, String>,
     pub(crate) env: Arc<Env>,
+    /// Los de ahora: valen para los que se abran.
+    pub(crate) settings: watch::Sender<Arc<LoadedSettings>>,
     pub(crate) theme: watch::Sender<Theme>,
+    /// Con qué tamaño nace el terminal de un agente.
+    pub(crate) agent_cells: watch::Sender<Cells>,
     /// Dónde se graba si los ajustes no dicen otro sitio.
     pub(crate) recordings_dir: PathBuf,
     /// Se abre de uno en uno. En macOS, dos programas que nacen en el mismo
@@ -42,6 +51,8 @@ pub(crate) struct Shared<H> {
     pub(crate) turn: Semaphore,
     /// Lo que se espera a un terminal antes de atender a los demás.
     pub(crate) patience: Duration,
+    pub(crate) numbers: Arc<Numbers>,
+    pub(crate) terminals: Terminals,
     pub(crate) subscribers: Subscribers,
 }
 
@@ -49,6 +60,8 @@ pub(crate) struct Shared<H> {
 pub(crate) enum Order {
     /// Alguien más mira.
     Watch(Arc<Sink>),
+    /// Ya no mira nadie: ha dejado de enseñarse.
+    Unwatch,
     Input(InputEvent),
     Scroll(Scroll),
     ReadText(TextSpan),
@@ -61,7 +74,7 @@ impl Order {
     /// ya no está no lo es, ni que ya no haya nada que mirar.
     pub(crate) fn request(&self, id: TerminalId) -> Option<Request> {
         match self {
-            Self::Watch(_) | Self::Close => None,
+            Self::Watch(_) | Self::Unwatch | Self::Close => None,
             Self::Input(_) => Some(Request::Input(id)),
             Self::Scroll(_) => Some(Request::Scroll(id)),
             Self::ReadText(_) => Some(Request::ReadText(id)),
@@ -70,17 +83,32 @@ impl Order {
     }
 }
 
-/// Abre un terminal y cumple sus órdenes hasta que se cierra.
+/// Abre un terminal con un shell y cumple sus órdenes hasta que se cierra.
 pub(crate) async fn run<H: TerminalHost>(
     shared: Arc<Shared<H>>,
     open: OpenTerminal,
     settings: Arc<LoadedSettings>,
-    mut orders: UnboundedReceiver<Order>,
+    orders: UnboundedReceiver<Order>,
 ) {
     let id = open.terminal;
-    match open_in(&shared, open, &settings.settings).await {
-        Ok((host, inside)) => serve(&shared, host, id, inside, &mut orders).await,
-        Err(detail) => shared.subscribers.error(Request::Open(id), detail, true),
+    let inside = open_shell(&shared, open, &settings.settings).await;
+    if let Err(detail) = &inside {
+        let subscribers = &shared.subscribers;
+        subscribers.error(Request::Open(id), detail.as_str(), true);
+    }
+    attend(&shared, id, inside.ok(), orders).await;
+}
+
+/// Cumple las órdenes de un terminal hasta que se cierra. `inside` es su número en el
+/// anfitrión, si se ha llegado a abrir.
+pub(crate) async fn attend<H: TerminalHost>(
+    shared: &Shared<H>,
+    id: TerminalId,
+    inside: Option<TerminalId>,
+    mut orders: UnboundedReceiver<Order>,
+) {
+    if let (Ok(host), Some(inside)) = (&shared.host, inside) {
+        serve(shared, host, id, inside, &mut orders).await;
     }
     // Lo que ya se había pedido y lo que se pida desde aquí no tiene a quién.
     orders.close();
@@ -94,28 +122,35 @@ pub(crate) async fn run<H: TerminalHost>(
 /// Lo que se dice de un terminal que ya no está.
 pub(crate) const CLOSED: &str = "ya está cerrado";
 
-/// Abre el terminal en el anfitrión, y da el número que tiene allí.
-async fn open_in<'a, H: TerminalHost>(
-    shared: &'a Shared<H>,
+/// Abre un terminal con el shell que toque, y da el número que tiene en el anfitrión.
+async fn open_shell<H: TerminalHost>(
+    shared: &Shared<H>,
     open: OpenTerminal,
     settings: &Settings,
-) -> Result<(&'a H, TerminalId), String> {
-    let host = shared.host.as_ref().map_err(Clone::clone)?;
+) -> Result<TerminalId, String> {
+    // Si no puede haber terminales, no hace falta buscar nada.
+    shared.host.as_ref().map_err(Clone::clone)?;
     let (env, shell) = (Arc::clone(&shared.env), settings.shell.clone());
     let launch = tokio::task::spawn_blocking(move || {
         Launch::find(&env, open.shell, shell.as_ref(), open.cwd)
     });
     let launch = launch.await.map_err(|error| error.to_string())??;
+    let program = Program::shell(launch, &shared.env, settings, &shared.recordings_dir);
+    let opened = open_in(shared, program, settings, (open.size, open.cell_px)).await;
+    opened.map_err(|error| error.detail().to_owned())
+}
+
+/// Abre un terminal en el anfitrión, cuando le toque, y da el número que tiene allí.
+pub(crate) async fn open_in<H: TerminalHost>(
+    shared: &Shared<H>,
+    program: Program,
+    settings: &Settings,
+    cells: Cells,
+) -> tg_term::Result<TerminalId> {
+    let host = shared.host()?;
     let turn = shared.turn.acquire().await;
     let theme = shared.theme.borrow().clone();
-    let spec = open_spec(
-        launch,
-        &shared.env,
-        settings,
-        &shared.recordings_dir,
-        (open.size, open.cell_px),
-        theme.clone(),
-    );
+    let spec = open_spec(program, settings, cells, theme.clone());
     let mut opening = pin!(host.open(spec));
     let opened = match timeout(shared.patience, &mut opening).await {
         Ok(opened) => opened,
@@ -124,42 +159,104 @@ async fn open_in<'a, H: TerminalHost>(
             opening.await
         }
     };
-    let inside = opened.map_err(|error| error.detail().to_owned())?;
+    let inside = opened?;
     // Un cambio de tema solo llega a los que ya están abiertos: si ha habido uno
     // mientras tanto, se repite.
     if *shared.theme.borrow() != theme {
         shared.theme.send_modify(|_| ());
     }
-    Ok((host, inside))
+    Ok(inside)
+}
+
+impl<H> Shared<H> {
+    /// El anfitrión, o el error de que no puede haber terminales.
+    pub(crate) fn host(&self) -> tg_term::Result<&H> {
+        let host = self.host.as_ref();
+        host.map_err(|why| tg_term::Error::closed("abrir un terminal", why))
+    }
+}
+
+#[cfg(test)]
+impl<H> Shared<H> {
+    /// Uno para un test que no arranca el núcleo, con ese anfitrión y nada más.
+    pub(crate) fn with_host(host: Result<H, String>) -> Self {
+        use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
+        let black = Rgb::new(0, 0, 0);
+        let theme = Theme {
+            scheme: ColorScheme::Dark,
+            colors: TerminalColors {
+                foreground: black,
+                background: black,
+                cursor: black,
+                palette: Palette::xterm([black; 16]),
+            },
+        };
+        Self {
+            host,
+            env: Arc::new(Env::new(Vec::new())),
+            settings: watch::Sender::default(),
+            theme: watch::Sender::new(theme),
+            agent_cells: watch::Sender::new(crate::agents::CELLS),
+            recordings_dir: PathBuf::new(),
+            turn: Semaphore::new(1),
+            patience: Duration::ZERO,
+            numbers: Arc::default(),
+            terminals: Terminals::default(),
+            subscribers: Subscribers::default(),
+        }
+    }
+}
+
+/// Lo que cambia entre un shell y un agente: qué se lanza y cómo se trata.
+pub(crate) struct Program {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<OsString>,
+    pub(crate) cwd: PathBuf,
+    /// El entero, con lo que dice de nuestro terminal.
+    pub(crate) env: Vec<(OsString, OsString)>,
+    pub(crate) on_close: ClosePolicy,
+    /// En qué carpeta se graba, si se graba.
+    pub(crate) record_to: Option<PathBuf>,
+}
+
+impl Program {
+    fn shell(launch: Launch, env: &Env, settings: &Settings, recordings_dir: &Path) -> Self {
+        let recording = &settings.recording;
+        let chosen = recording.directory.as_ref();
+        let folder = chosen.map_or(recordings_dir, |directory| directory.as_path());
+        Self {
+            program: launch.program,
+            args: launch.args.into_iter().map(Into::into).collect(),
+            cwd: launch.cwd,
+            env: env.for_program(),
+            // Es un terminal de usuario: lo que se haya lanzado suelto sigue vivo.
+            on_close: ClosePolicy::LeaveDetached,
+            record_to: recording.enabled.then(|| folder.to_owned()),
+        }
+    }
 }
 
 /// Todo lo que se le da al anfitrión para abrir un terminal: el único sitio en
 /// el que se decide. Lo que haya que pasar de los ajustes a un terminal nuevo va
-/// aquí.
+/// aquí, y si no es igual para un shell que para un agente, en [`Program`].
 fn open_spec(
-    launch: Launch,
-    env: &Env,
+    program: Program,
     settings: &Settings,
-    recordings_dir: &Path,
-    (size, cell_px): (GridSize, CellPixels),
+    (size, cell_px): Cells,
     theme: Theme,
 ) -> OpenSpec {
-    let recording = &settings.recording;
-    let chosen = recording.directory.as_ref();
-    let folder = chosen.map_or(recordings_dir, |directory| directory.as_path());
     OpenSpec {
         spawn: SpawnSpec {
             command: CommandSpec::Args {
-                program: launch.program,
-                args: launch.args.into_iter().map(Into::into).collect(),
+                program: program.program,
+                args: program.args,
             },
-            cwd: launch.cwd,
-            env: env.for_program(),
+            cwd: program.cwd,
+            env: program.env,
             size,
             // Tienen que medir igual los glifos: va con `grapheme_clustering`.
             glyph_width: GlyphWidth::Grapheme,
-            // Es un terminal de usuario: lo que se haya lanzado suelto sigue vivo.
-            on_close: ClosePolicy::LeaveDetached,
+            on_close: program.on_close,
         },
         cell_px,
         options: TerminalOptions {
@@ -172,7 +269,7 @@ fn open_spec(
         },
         input: input_config(settings.input),
         theme,
-        record_to: recording.enabled.then(|| folder.to_owned()),
+        record_to: program.record_to,
         hidden_queries: HiddenQueries::default(),
     }
 }
@@ -194,8 +291,9 @@ async fn serve<H: TerminalHost>(
     inside: TerminalId,
     orders: &mut UnboundedReceiver<Order>,
 ) {
-    // Los que ya tienen su pantalla.
-    let watching = Subscribers::default();
+    // Los que ya tienen su pantalla, y las tareas que les llevan lo que va pasando.
+    let mut watching = Subscribers::default();
+    let mut carrying: Vec<AbortHandle> = Vec::new();
     let mut next = None;
     loop {
         let order = match next.take() {
@@ -215,7 +313,9 @@ async fn serve<H: TerminalHost>(
                         screen,
                     });
                     watching.add(Arc::clone(&sink));
-                    tokio::spawn(carry(sink, id, taken, updates));
+                    let task = tokio::spawn(carry(sink, id, taken, updates));
+                    carrying.retain(|task| !task.is_finished());
+                    carrying.push(task.abort_handle());
                     continue;
                 }
                 Err(error) => {
@@ -232,6 +332,14 @@ async fn serve<H: TerminalHost>(
                     continue;
                 }
             },
+            Order::Unwatch => {
+                // El runtime es de un solo hilo: ninguna está a medias, y no dejan nada más.
+                carrying.drain(..).for_each(|task| task.abort());
+                for sink in std::mem::take(&mut watching).list() {
+                    sink.forget(id);
+                }
+                continue;
+            }
             Order::Input(event) => (Request::Input(id), host.input(inside, event).await),
             Order::Scroll(to) => (Request::Scroll(id), host.scroll(inside, to).await),
             Order::ReadText(span) => {
@@ -287,9 +395,9 @@ async fn carry<U: Updates>(
     mut updates: U,
 ) {
     loop {
-        // Nunca llega un valor: acaba al soltarse el evento.
-        let _ = taken.await;
-        if sink.is_abandoned() {
+        // Acaba al soltarse el evento, y con un valor si nadie lo ha visto ni lo va a ver.
+        let is_withdrawn = taken.await.is_ok();
+        if is_withdrawn || sink.is_abandoned() {
             return;
         }
         let Some(update) = updates.next().await else {
@@ -360,9 +468,8 @@ mod tests {
             hidden_queries: HiddenQueries::default(),
         };
         let spec = |settings: &Settings| {
-            let folder = Path::new("grabaciones");
-            let cells = (size, cell_px);
-            open_spec(launch(), &env, settings, folder, cells, theme.clone())
+            let program = Program::shell(launch(), &env, settings, Path::new("grabaciones"));
+            open_spec(program, settings, (size, cell_px), theme.clone())
         };
         assert_eq!(spec(&settings), expected);
         // Los ajustes mandan sobre la carpeta de serie.

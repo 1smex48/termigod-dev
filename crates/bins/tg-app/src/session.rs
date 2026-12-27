@@ -26,11 +26,9 @@ const FIRST: Surface = Surface::TerminalFirst;
 const SURFACE_PATIENCE: Duration = Duration::from_secs(1);
 
 /// Cuánto se espera al núcleo al cerrar: cinco segundos más de lo que tarda en rendirse él.
-/// Son dos plazos de cinco para el disco (`tg-core`, `engine.rs`) y dos de diez para los
-/// terminales, que acaban a la vez: uno hasta que los mata y otro hasta que los da por
-/// imposibles (`tg-term`, `actor.rs`). Con menos, el programa podría acabar antes de matar a
-/// uno que no hace caso. La ventana ya no está, así que no molesta.
-const CLOSE_PATIENCE: Duration = Duration::from_secs(5 + 5 + 10 + 10 + 5);
+/// Con menos, el programa podría acabar antes de matar a uno que no hace caso. La ventana ya no
+/// está, así que no molesta.
+const CLOSE_PATIENCE: Duration = tg_core::MAX_CLOSE.saturating_add(Duration::from_secs(5));
 
 /// Enseña un error en la ventana abierta y dice qué superficie se ve en ella, o `None` si ya
 /// no está.

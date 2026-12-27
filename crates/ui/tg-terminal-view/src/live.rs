@@ -18,7 +18,10 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use gpui::{OperatingSystem, TestAppContext};
-use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, OpenTerminal, ProgramExit, Request};
+use tg_core::{
+    Command, CoreConfig, CoreHandle, Event, Events, OpenTerminal, ProgramExit, Request,
+    WorktreesRoot,
+};
 use tg_vt::{CellPixels, ColorScheme, GridSize};
 
 use crate::TerminalView;
@@ -83,6 +86,8 @@ impl Home {
             settings_file,
             layouts_dir: self.0.join("layouts"),
             recordings_dir: self.0.join("recordings"),
+            sessions_dir: self.0.join("sessions"),
+            worktrees_root: WorktreesRoot::Always(self.0.join("wt")),
             env,
             theme: tg_ui::Theme::for_scheme(ColorScheme::Dark).for_core(),
         }

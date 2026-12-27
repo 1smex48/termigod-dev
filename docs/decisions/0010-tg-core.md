@@ -99,7 +99,7 @@ Se decide en un solo sitio, `open_spec` en `src/terminal.rs`: el shell, la carpe
 - **La carpeta**: la que se pida o la del usuario. Si no existe, se dice antes de lanzar nada.
 - **Al cerrar, `LeaveDetached`**: es un terminal de usuario, y lo que se haya lanzado suelto sigue vivo.
 
-**El entorno** es el de la app con `TERM=xterm-256color` y `COLORTERM=truecolor`, y sin las cinco variables que deja puestas otro terminal (`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `VTE_VERSION`, `WT_SESSION` y `WT_PROFILE_ID`): si la app se abre desde Windows Terminal, un programa creería que está en él. No se pone un `TERM_PROGRAM` propio, porque ningún programa lo conoce. Si no hay idioma, `LC_CTYPE=UTF-8` en macOS y `LANG=C.UTF-8` en Linux *[deducido, sin comprobar en ninguno de los dos]*.
+**El entorno** es el de la app con `TERM=xterm-256color` y `COLORTERM=truecolor`, y sin las cinco variables que deja puestas otro terminal (`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `VTE_VERSION`, `WT_SESSION` y `WT_PROFILE_ID`): si la app se abre desde Windows Terminal, un programa creería que está en él. Desde el 2026-12-27 se quitan más, también las que dejan los agentes (última sección, punto 5). No se pone un `TERM_PROGRAM` propio, porque ningún programa lo conoce. Si no hay idioma, `LC_CTYPE=UTF-8` en macOS y `LANG=C.UTF-8` en Linux *[deducido, sin comprobar en ninguno de los dos]*.
 
 ### 6. Los ajustes y el tema
 
@@ -145,7 +145,7 @@ Un archivo JSON por superficie (`terminal-first.json`, `editor-first.json`, `age
 3. Suelta el `InProcHost`, que cierra todos los terminales a la vez y espera a sus programas, 20 segundos como mucho (nota 0009, punto 8).
 4. Deja `Event::Stopped`, que es el último evento.
 
-Con dos terminales abiertos y sus programas parados, todo son 2,6 ms. En el peor caso, con el disco sin contestar y un programa que no se deja matar, 30 segundos *[deducido: 5 + 5 + 20]*. **Quien acabe el proceso sin esperar a `Stopped` puede dejar una sesión viva o una disposición sin guardar.** `Stopped` llega también si el hilo del núcleo entra en pánico.
+Con dos terminales abiertos y sus programas parados, todo son 2,6 ms. En el peor caso, con el disco sin contestar y un programa que no se deja matar, 30 segundos *[deducido: 5 + 5 + 20]*; 35 desde el 2026-12-27, con las sesiones de agentes (última sección, punto 7). **Quien acabe el proceso sin esperar a `Stopped` puede dejar una sesión viva o una disposición sin guardar.** `Stopped` llega también si el hilo del núcleo entra en pánico.
 
 **No quedan hilos ni programas**: tras 30 vidas del núcleo con dos terminales cada una, el proceso tiene los mismos 5 hilos que antes de la primera, y ningún programa sigue vivo. `tests/hilos.rs` lo comprueba con seis vidas.
 
@@ -318,3 +318,154 @@ Un aviso de que no se puede leer o guardar una disposición dice el archivo con 
 ## Decisiones (2026-12-26): guardar en el disco pasa a `tg-settings`
 
 Lo del punto 8 y lo del punto 1 de la revisión, menos dónde va cada archivo, es ahora `tg_settings::store`, para que lo use también quien guarde las sesiones; `tg-core` lo llama y ya no pide `serde`. Las órdenes, los eventos, los archivos y los textos de los errores no cambian. Sí dos cosas: se insiste un segundo y no 0,2; y **una disposición que no se deja leer ya no se aparta al guardar encima**, como decía el punto 8, sino que guardar falla y no se toca nada, porque puede ser una buena que tiene otro programa (una carpeta en su sitio se sigue apartando). Los fallos que se arreglaron al mudarlo están en la nota 0008, «Decisiones (2026-12-26), paquete P39», punto 5. Lo decidió un agente por la delegación del usuario que se dice ahí.
+
+## Decisiones (2026-12-27), paquete P41
+
+Las órdenes y los eventos de las sesiones de agentes (`docs/plan-hito-2.md`, P41): lo único que van a ver de ellas P44 a P48. Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia. Quien las lleva es `tg-sessions` (nota 0016); aquí está cómo se le habla y qué se garantiza.
+
+### 1. Lo que hay
+
+Las órdenes van juntas, en `Command::Session(SessionCommand)`:
+
+| Orden | Contesta |
+|---|---|
+| `Load` | `Event::Sessions`, ahora y con cada cambio |
+| `Restore` | La foto. Reanuda las que estaban en marcha, si lo dicen los ajustes |
+| `SetSize` | Nada. Es con qué tamaño nacen |
+| `Show { sessions, in_front }` | `Opened` y `Updated` del terminal de esas, y de ninguna más |
+| `Create` | `SessionCreated`, con los avisos de su carpeta |
+| `Resume`, `Stop`, `Archive`, `MarkSeen` | La foto |
+| `Remove`, `RemoveLeftover` | La foto, o `WouldLose` con la lista entera |
+| `FindAgents` | `Agents` |
+| `LookAt { folder }` | `FolderLooked`, con esa misma carpeta |
+| `Refresh` | La foto. Vuelve a mirar git |
+
+Lo que no se puede llega como los demás errores, con un `Request` que lleva el número de la sesión. Los tipos que van dentro están en `tg_core::session`, para que una vista no tenga que nombrar los crates de los que salen, ni sus tests: el ejemplo de ese módulo monta una foto con una sesión que no arranca y una lista de agentes, y `check` lo compila.
+
+- **Va en un solo cambio y no en dos**, como pedía el plan: las consultas (`LookAt`, `Refresh` y la pantalla principal) pasan por el mismo sitio que lo demás, y los tests de las sesiones usan una de ellas para saber que todo lo anterior está hecho.
+- **La API se escribió antes que el código y se pasó por cada paquete que la usa**, llamada a llamada. De ahí salieron `Show`, que la foto vaya siempre delante, y que `Restore` lo pida la interfaz.
+- **En estas órdenes no va nunca un programa que ejecutar**, ni una ruta de la que salga uno: el agente, la carpeta y el nombre. El programa, sus argumentos de más y la orden de preparación salen de los ajustes del usuario. Vale para las sesiones y no para los shells (punto 12).
+- **Que el usuario pare una mientras nace no es un error**: la foto deja de llevarla, o la deja como estaba. Con `gone` se dice que la sesión ya no existe, que es lo normal cuando se cruzan dos órdenes.
+- **Si se cae la tarea que las lleva**, por un pánico, llega un error de `Request::LoadSessions`, que vale por la respuesta de lo que se estuviera haciendo. Desde entonces lo que espera una respuesta la tiene, y es un error, y lo demás de la app sigue. No se vuelve a empezar sola: hay que cerrar la app, y al cerrarla el anfitrión mata a los agentes.
+- **De las sesiones no se toca nada hasta la primera orden que hable de ellas.** La app de hoy no las enseña: no le aparece ninguna carpeta ni bloquea ningún archivo.
+
+### 2. La foto va delante
+
+`Event::Sessions` lleva la lista entera, y la nueva ocupa el sitio de la que no se ha leído, como los ajustes. **Cuando llega una respuesta, o la pantalla de un terminal, la foto que lo explica ya ha llegado.** Una vista busca de qué panel es una pantalla por la sesión que tiene ese terminal: si llegara antes, no encontraría ninguno, la tiraría y no habría otra.
+
+Sale todo por un solo sitio (`src/agents.rs`, `Keeper::run`): primero lo que ha cambiado, después lo que contesta y lo último, lo que se pide.
+
+### 3. Solo se mira lo que se enseña
+
+La nota 0009 («paquete P36», punto 3) dejaba para aquí si una sesión tapada tiene que seguir haciendo fotogramas para la interfaz. **No los hace**: los suscriptores solo miran los terminales de las sesiones de `Show`. Aunque no se ahorrase nada haría falta la orden, porque el único `Opened` de una sesión salió cuando nació, y al abrir su panel horas después no habría pantalla que pintar.
+
+| Diez agentes que repintan cinco filas 30 veces por segundo, seis segundos, cuatro veces por turnos | A la vista | Tapadas |
+|---|---|---|
+| Fotogramas por segundo, entre todos | De 276 a 302 | 0 |
+| CPU del proceso, en % de un núcleo | De 1,0 a 4,4 | De 0,5 a 1,6 |
+
+*[Medido en `--release`, leyendo cada 16 ms y aplicando cada fotograma a su pantalla, sin pintarla y con otro agente compilando a la vez.]* Lo de los fotogramas es seguro; la CPU baila casi tanto como la diferencia. Lo que cuesta pintarlos no está medido. De la tecla al fotograma de un shell no se ha visto ninguna diferencia, con diez sesiones escribiendo sin parar, a la vista o tapadas: entre 0,8 y 1,6 ms de mediana en los dos casos, en tres pasadas.
+
+- **Al dejar de enseñarla se quita lo que hubiera sin leer** de su terminal. Si no, enseñar y tapar muchas veces sin leer acumularía pantallas.
+- **Al cambiar de terminal**, porque se para o se relanza, se quita la pantalla del de antes si no se ha leído, y no llega nada más de él. Quien sí la había leído ve cómo acaba.
+- **La pestaña no se queda sin título**: el nombre de una sesión está en la foto.
+- **`in_front` dice si la ventana está delante**, y entonces lo que acabe ya está visto. Va en la misma orden porque son las mismas sesiones.
+- Los terminales de los shells siguen como estaban: de todos se hacen fotogramas.
+
+### 4. El terminal de una sesión
+
+Es uno más: su número sale del mismo contador (si la interfaz ha usado ese sin pedirlo, vale el siguiente), y se le escribe, se mueve, se lee y se redimensiona con las órdenes de siempre. Se abre por el mismo sitio que un shell, con el mismo turno, los mismos ajustes y el mismo tema. Cambian tres cosas: lo que se lanza, que **al cerrarlo muere con todo lo que haya lanzado**, y que **no se graba nunca**, aunque los ajustes lo pidan.
+
+**`Command::Close` se niega con él.** Cerrarlo mata al agente en el acto, y antes hay que pedirle que salga: para eso está `Stop`. Como el panel de una sesión es un panel de terminal, al cerrarse mandaría esa orden.
+
+### 5. El entorno
+
+El que recibe el núcleo se limpia una vez, al arrancar (`src/env.rs`), y vale para todo: los shells, los agentes, git y la orden de preparación.
+
+| Qué se quita | Cuándo |
+|---|---|
+| Las de otro terminal, con `OSC7577_TOKEN` y `PROGRAM_RESUME_TOKEN` | Siempre |
+| Las que las definiciones de Claude Code, Codex y opencode dicen que ponen, las de los tres juntas. Un test falla si una definición cambia y esta lista no | Siempre |
+| `NO_COLOR=1`, los tres `…PAGER=cat`, `GIT_EDITOR` a `true` o `false`, `GIT_SEQUENCE_EDITOR=false`, `GIT_TERMINAL_PROMPT=0` y otras cuatro (nota 0015, «paquete P35», punto 7) | Solo si la app se abrió desde un agente, y solo con ese valor: con otro las ha puesto el usuario |
+| Las que empiezan por `CLAUDE_CODE_`, `CLAUDE_AGENT_` y `CLAUDE_PREVIEW_`, como hace `agent-smoke`, menos `CLAUDE_CODE_USE_…` | Solo si la app se abrió desde Claude Code |
+| `NoDefaultCurrentDirectoryInExePath=1`, `USE_LOCAL_OAUTH`, `USE_STAGING_OAUTH`, `MCP_CONNECTION_NONBLOCKING` y `MCP_SERVER_CONNECTION_BATCH_SIZE` | Lo mismo |
+
+- **Que se abrió desde un agente** lo dicen `CLAUDECODE`, `CODEX_CI` u `OPENCODE`.
+- **De las otras cuatro** (`DEBIAN_FRONTEND`, `CARGO_TERM_PROGRESS_WHEN`, `PIP_NO_INPUT` y `PIP_PROGRESS_BAR`) no se ha leído qué valor les ponen, y se quitan con cualquiera.
+- **Las cinco de la última fila** están en el shell de una sesión de la app de escritorio de Claude *[mirados los nombres]*. Con la primera, `cmd` no encuentra los programas de la carpeta en la que está; las de OAuth, por su nombre, cambian de dónde se inicia sesión *[deducido]*; las otras dos son de cómo arranca aquella sesión.
+- **`CLAUDE_CODE_USE_…` se queda** porque dice con qué proveedor entra el usuario: sin ella, el agente le pediría iniciar sesión.
+- **Se quedan también** `CLAUDE_CONFIG_DIR`, las `ANTHROPIC_…`, `AGENT`, `CODEX_SANDBOX…` y el idioma que pone Codex, que entiende las tildes.
+
+### 6. Reanudar al abrir
+
+Lo manda la interfaz, con `Restore`, y el núcleo mira el ajuste. No lo hace solo al arrancar por dos motivos: todavía no sabe qué tamaño dar a los terminales, y con el selector de pantalla principal delante (P47) no tiene que arrancar nadie. **Solo cuenta la primera vez**, o abrir otra ventana relanzaría lo que no arrancó.
+
+El tamaño con el que nacen es uno para todas (`SetSize`), porque `tg-sessions` no le dice a quien abre el terminal de qué sesión es. El de cada una lo corrige su vista con `Resize`.
+
+### 7. Al cerrar
+
+| Orden | Qué | Cuánto como mucho |
+|---|---|---|
+| 1 | Deja de salir la foto | |
+| 2 | A la vez: se les pide a los agentes que salgan y se cierran sus terminales, y se guardan las disposiciones | 10 s; el disco, 5 |
+| 3 | Se sueltan las tareas | 5 s |
+| 4 | Se suelta el anfitrión, que cierra los shells y lo que quede | 20 s |
+
+**Son 35 segundos en el peor caso** *[deducido: 10 + 5 + 20]*, y `tg-app` espera 40. Con tres agentes en reposo son 0,43 s, y con diez, lo mismo *[medido]*: los 400 ms que hay entre los dos Ctrl+C.
+
+- **La foto se para antes que nada** porque a un agente que trabaja se le corta el trabajo, puede contar entonces que ha terminado, y P48 avisaría de ello.
+- **La cifra la da `tg_core::MAX_CLOSE`**, que es la suma de los plazos, y `tg-app` le añade cinco segundos: si uno cambia, no acaba antes que el núcleo. Lo que tarda el anfitrión está repetido a mano, porque `tg-term` no lo publica. Un test falla si el total deja de ser 35.
+- **Los 10 segundos** son los 3 que dan las definiciones para salir y de sobra para matar al que no hace caso. Un test falla si una definición pide más de la mitad.
+- **Si se agotan, ningún agente se queda sin cerrar**: su terminal sigue en el anfitrión, que lo cierra en el paso 4. Lo que se pierde es que otra app se pueda quedar las sesiones antes de que acabe este proceso, y es a propósito: lanzaría un segundo agente en la misma conversación.
+- **Si `tg-app` se cansa de esperar**, o el proceso muere, en Windows los agentes mueren con él. En Linux y macOS puede escaparse lo que hayan lanzado (`crates/core/tg-pty/src/spec.rs`, `KillTree`).
+- **Los shells se cierran después y no a la vez**, como hasta ahora: el que se cierra le dice a su panel que ha acabado, y no conviene que lo haga con la ventana todavía ahí.
+
+### 8. Una app con sus propias carpetas
+
+`CoreConfig` lleva dónde van las sesiones y dónde las carpetas de trabajo. Lo segundo es un `WorktreesRoot`: `UnlessSet`, si los ajustes no dicen otra, o `Always`, digan lo que digan. Con `--data`, `tg-app` pone el segundo: con la raíz del usuario vería las carpetas de sus sesiones, no sabría de quién son y ofrecería quitarlas. A la interfaz le llegan los ajustes del archivo, sin tocar.
+
+### 9. La pantalla principal
+
+`SaveMainSurface` apunta la que elige el usuario y `LoadMainSurface` la pregunta; contesta `MainSurfaceLoaded`, con `None` si no ha elegido ninguna. Va a `main-surface.json`, junto a `surface.json` y con el mismo código. Se guarda cuál, y no solo que ha elegido: ocupa lo mismo y P47 puede necesitarlo.
+
+### 10. Lo que no se lee
+
+De cada sesión que se enseña hay un `Opened` o un `Updated` como mucho, por muchas veces que se relance; si se dejó de leer con una pantalla ya leída, queda además lo último que contó ese terminal. De todas, una foto; y las respuestas siguen con su tope de 256. Un test deja sin leer a un suscriptor con diez sesiones y con cincuenta, que cambian de estado cuarenta veces cada una y se enseñan y se tapan veinte, y una se relanza otras quince: quedan los ajustes, una foto, una pantalla por sesión y una respuesta por cada cosa que se pidió.
+
+### 11. Lo que tienen que saber los demás
+
+- **P42.** `CoreConfig::env` con `Cast::env` y git detrás; `tests/sesiones/studio.rs` lo monta. Se le escribe a un agente por su terminal, que está en la foto, aunque no se enseñe.
+- **P44.** Al nacer manda `Load`. Los botones salen de `SessionInfo::can`, y para quitar, `Safe`, enseñar `losses.iter()` y devolver la misma lista en `Discard`. Hay que decir `restore_skipped`, `problem`, `Opening::NotResumed` y `Access::OtherApp`. Una carpeta que se está quitando sale un momento de `leftovers`, y vuelve si no se pudo.
+- **P45.**
+  - Al medir la zona, `SetSize`; después, `Restore`. Con cada cambio de qué paneles se ven, o de la ventana delante, `Show` con **todas**.
+  - El panel de una sesión no manda `Open` ni, al soltarse, `Close`. Puede recibir varios `Opened`: uno cada vez que se vuelve a enseñar.
+  - Al reanudar cambia su terminal: llega la foto con el nuevo y después su `Opened`, sin pedir nada.
+  - Si `Lost` llega, puede faltar una respuesta, nunca la foto.
+- **P46.** `LookAt` con cada carpeta que se elija, y solo cuenta la respuesta de la que siga puesta. Si entre enseñar la orden de preparación y crear cambian los ajustes, se ejecuta la nueva. Los argumentos de más están en `Event::Settings`. `Prepared::output` va tal cual, con sus secuencias de escape. Con un error de `Request::LoadSessions` se deja de esperar lo que se hubiera pedido (punto 1). Que git no se fía de la carpeta se distingue con `FolderInfo::problem` y `GitErrorKind`.
+- **P47.** A quien viene del hito 1 `LoadMainSurface` le contesta `None`: el selector le sale una vez. Lo elegido se apunta, y para que se vea hace falta además lo de siempre (`SaveSurface`).
+- **P48.** Se compara cada foto con la anterior: una espera nueva es otra fase, o la misma con otro `since`. Al pulsar un aviso, `Show` con esa sesión y `in_front`. Los terminales de los agentes traen también avisos (OSC 9 y 777) en su `Updated`: los escribe el agente, así que ni se guardan ni se registran.
+- **P50.** Lo que cuesta pintar una sesión, y si al apagar el equipo los agentes mueren antes que la app.
+
+### 12. Límites
+
+- **`Show` y `SetSize` son de toda la app.** Con dos ventanas, la última que hable tapa lo que enseña la otra. Hoy hay una.
+- **`Command::Open` sí lleva un programa y sus argumentos**, en `OpenTerminal::shell`, y no se comprueba que sea uno de los de `Event::Shells`: se ejecuta el que se dé. Es del hito 1, y aquí no se ha tocado.
+- **De las que pone un agente quedan algunas** aunque la app se abra desde él: `API_TIMEOUT_MS`, `DISABLE_AUTOUPDATER`, `NODE_USE_SYSTEM_CA` y `ANTHROPIC_BASE_URL`. Pueden ser ajustes del usuario, y heredarlas no estropea la sesión; con la segunda, el agente no se actualiza. Las que se añadan en otra versión no se conocen.
+- **Quien abra Termigod desde Claude Code pierde sus propios ajustes `CLAUDE_CODE_…`**, menos los del proveedor: por el nombre no se distinguen de los que le pone la app de escritorio a sus sesiones. Y quien lo abra desde cualquier agente, un `NO_COLOR=1` o un `PAGER=cat` suyos.
+- **De una sesión tapada se pierden los avisos que no se hubieran leído** al taparla. En qué está no se pierde: lo dice la foto.
+- **Entre que se tapa y se vuelve a enseñar** hay un ir y venir al terminal, que son milisegundos: quien no quiera un parpadeo deja puesta la pantalla que tenía hasta que llegue la nueva.
+- **Una lista de lo que se perdería muy larga** se copia para cada suscriptor.
+- **Dos suscriptores son dos fotogramas** de cada terminal, como con los shells: `tg-app` tiene dos, y uno no los usa.
+
+### 13. Medido, y sin comprobar
+
+En Windows, con otro agente compilando a la vez:
+
+- **Los tests**: `cargo nextest run -p tg-core`, 101, en unos 5 s. Son nuevos 39: 22 con un anfitrión y un mundo de mentira (`src/tests/agents.rs`), seis con git, un terminal y `fake-agent` de verdad (`tests/sesiones/`) y once de cada pieza. El que más tarda, unos 4,4 s, espera los tres segundos que tiene un agente para salir. Pasan ocho veces seguidas de 64 en 64, y tres con 24 bucles de CPU.
+- **Casi todos se escribieron después que el código que miran**, o a la vez. Para compensarlo, 58 cambios a propósito en una copia, de uno en uno: 49 se notaron la primera vez que se probaron. De los otros nueve, seis llevaron a un test nuevo o a afinar uno, y con él se notan. Los tres que quedan: el error de que una definición de las que trae Termigod esté mal, que no puede pasar; mandar la foto y enganchar las pantallas al revés, que da lo mismo porque engancharlas va en otra tarea; y mirar las respuestas antes que la foto, que el runtime de un hilo no llega a cruzar en ningún test.
+- **Otro agente lo revisó** y encontró cuatro más que no notaba ningún test: que archivar una sesión solo la pare, que al reanudar se empiece siempre otra conversación, que se siga siempre la anterior, y esperar un minuto a los agentes al cerrar. Ahora se notan. De lo que se arregló con esa revisión se probaron doce: once se notaron a la primera, y el otro al afinar un test.
+- **Un test fallaba solo**, seis veces de cerca de 400: lo que cuenta un agente podía adelantar a la orden de enseñarlo. Corregido, pasa 1.500 seguidas.
+- **Volver a abrir la app**: la lista llega en 1 ms con tres sesiones y en 5 con diez, y todas están en marcha en 0,38 y 0,60 s, con `fake-agent`. Con los de verdad, lo que tarden ellos.
+- **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), sin bajar nada, en `tg-core`. Los crates con interfaz no se han podido mirar así. **Allí no se ha ejecutado nada**: falta el CI.
+- **Ningún agente de verdad** ha pasado por aquí, y no se ha abierto ninguna ventana.
+- Los programas de estas medidas eran de usar y tirar.

@@ -15,7 +15,7 @@ mod tests {
     use std::thread::{self, Thread};
 
     use gpui::{TestAppContext, px, size};
-    use tg_core::{CoreConfig, CoreHandle, Event, Events, Request};
+    use tg_core::{CoreConfig, CoreHandle, Event, Events, Request, WorktreesRoot};
     use tg_settings::Settings;
     use tg_terminal_view::TerminalView;
     use tg_types::TerminalId;
@@ -31,6 +31,8 @@ mod tests {
             settings_file: home.join("settings.toml"),
             layouts_dir: home.join("layouts"),
             recordings_dir: home.join("recordings"),
+            sessions_dir: home.join("sessions"),
+            worktrees_root: WorktreesRoot::Always(home.join("wt")),
             env: Vec::new(),
             theme: tg_ui::Theme::for_scheme(ColorScheme::Dark).for_core(),
         }

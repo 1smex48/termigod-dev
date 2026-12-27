@@ -29,7 +29,7 @@ Lo de esta nota lo decidió un agente por delegación del usuario; si el usuario
 ### 2. El cierre
 
 - **Cerrar la última ventana no acaba el programa.** Desaparece al momento, se manda `Command::Quit` y se espera a `Event::Stopped`, que llega cuando no queda ningún programa y está todo guardado. Por eso GPUI va con `QuitMode::Explicit`.
-- **Si el núcleo no acaba en 35 segundos, se acaba sin él.** Es más de lo que tarda en rendirse él, que son 30 (punto 13).
+- **Si el núcleo no acaba en 40 segundos, se acaba sin él.** Es más de lo que tarda en rendirse él, que son 35 (punto 13; eran 35 y 30 hasta el 2026-12-27, sin las sesiones de agentes: última sección).
 - **Si se cierra la sesión de Windows**, GPUI no cierra antes la ventana y da 200 ms para despedirse. En ese caso se manda `Quit` y se espera lo que haya; el sistema acaba con lo demás.
 - **Si el núcleo se para solo, con la ventana abierta**, se dice en un mensaje y el programa acaba con 1. Sin esto quedaría una ventana muerta.
 
@@ -350,3 +350,11 @@ El workflow del punto 25 salió bien a la primera, en `windows-2025` *[ejecució
 ### 35. Lo que estaba propuesto en el punto 28
 
 Lo decidió un agente por delegación del usuario; se puede cambiar hasta que alguien tenga la app, y el primero, solo hasta entonces. Se quedan la carpeta `TermigodApp`, el acceso directo solo en el menú Inicio y `Termigod` como autor, sin nombre de nadie. **El icono sigue sin hacer**: es de la identidad visual, y se propone aparte.
+
+## Decisiones (2026-12-27), las sesiones de agentes
+
+Lo que toca de esta app el paquete P41 del hito 2 (nota 0010, última sección). Lo decidió un agente por delegación del usuario. Las sesiones todavía no se ven: son de P44 a P48.
+
+- **`--data CARPETA` lleva también las sesiones** (`sessions`) **y sus carpetas de trabajo** (`wt`). La raíz de los worktrees es siempre esa, digan lo que digan los ajustes, también con `--settings`: en la del usuario están las carpetas de sus sesiones, y esta app no sabría de quién son y ofrecería quitarlas.
+- **Al cerrar se espera al núcleo 40 segundos**, y no 35. Ahora puede tardar 35: 10 en que salgan los agentes, 5 del disco y 20 de los terminales. Lo que puede tardar lo dice el núcleo (`tg_core::MAX_CLOSE`), y aquí se le suman cinco. Con todo en su sitio no se nota.
+- **Si se cierra la sesión de Windows**, los agentes mueren con el proceso, porque van en un job que se cierra con él. Que no lo hagan antes, y se apunten como parados, lo mira P50.

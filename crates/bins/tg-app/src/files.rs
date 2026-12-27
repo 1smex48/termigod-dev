@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf, absolute};
 
-use tg_core::CoreConfig;
+use tg_core::{CoreConfig, WorktreesRoot};
 use tg_ui::Theme;
 use tg_vt::ColorScheme;
 
@@ -55,6 +55,8 @@ impl Files {
                 settings_file: PathBuf::new(),
                 layouts_dir: PathBuf::new(),
                 recordings_dir: PathBuf::new(),
+                sessions_dir: PathBuf::new(),
+                worktrees_root: WorktreesRoot::Always(PathBuf::new()),
                 env,
                 theme,
             },
@@ -68,6 +70,10 @@ impl Files {
             let data = full(data)?;
             core.layouts_dir = data.join("layouts");
             core.recordings_dir = data.join("recordings");
+            core.sessions_dir = data.join("sessions");
+            // Digan lo que digan los ajustes, que pueden ser los del usuario: en su raíz
+            // están las carpetas de sus sesiones.
+            core.worktrees_root = WorktreesRoot::Always(data.join("wt"));
         }
         // Junto a la de las disposiciones, que es donde la app guarda lo suyo.
         let crashes = core.layouts_dir.with_file_name(CRASHES);
@@ -117,6 +123,8 @@ mod tests {
         assert_eq!(files.core.settings_file, user.settings_file);
         assert_eq!(files.core.layouts_dir, user.layouts_dir);
         assert_eq!(files.core.recordings_dir, user.recordings_dir);
+        assert_eq!(files.core.sessions_dir, user.sessions_dir);
+        assert_eq!(files.core.worktrees_root, user.worktrees_root);
         assert_eq!(files.crashes.parent(), user.layouts_dir.parent());
     }
 
@@ -132,6 +140,9 @@ mod tests {
         assert_eq!(files.core.settings_file, user.core.settings_file);
         assert_eq!(files.core.layouts_dir, data.join("layouts"));
         assert_eq!(files.core.recordings_dir, data.join("recordings"));
+        assert_eq!(files.core.sessions_dir, data.join("sessions"));
+        let trees = WorktreesRoot::Always(data.join("wt"));
+        assert_eq!(files.core.worktrees_root, trees);
         assert_eq!(files.crashes, data.join("crash.log"));
 
         let options = Options {
@@ -141,6 +152,7 @@ mod tests {
         let files = Files::find(&options, "x".as_ref(), home()).unwrap();
         assert_eq!(files.core.settings_file, absolute("s.toml").unwrap());
         assert_eq!(files.core.layouts_dir, user.core.layouts_dir);
+        assert_eq!(files.core.worktrees_root, user.core.worktrees_root);
     }
 
     #[test]

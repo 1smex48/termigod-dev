@@ -603,6 +603,14 @@ impl Shell {
             }
             // `LoadSurface` la manda otro, y al pararse el núcleo se cierra la ventana.
             Event::SurfaceLoaded { .. } | Event::Stopped => {}
+            // Todavía no los pide nadie: las sesiones son de P45 y P46, y elegir la pantalla
+            // principal, de P47 (`docs/plan-hito-2.md`).
+            Event::Sessions(_)
+            | Event::SessionCreated { .. }
+            | Event::WouldLose { .. }
+            | Event::Agents(_)
+            | Event::FolderLooked { .. }
+            | Event::MainSurfaceLoaded { .. } => {}
         }
     }
 

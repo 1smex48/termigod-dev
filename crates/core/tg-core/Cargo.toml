@@ -10,12 +10,17 @@ publish.workspace = true
 # De tokio, solo un runtime de un hilo y los plazos: ni `macros` ni
 # `rt-multi-thread`, que no hacen falta. Nada de tokio sale en la API pública.
 [dependencies]
+tg-agent.workspace = true
+tg-agent-pty.workspace = true
+tg-git.workspace = true
 tg-pty.workspace = true
+tg-sessions.workspace = true
 tg-settings.workspace = true
 tg-term.workspace = true
 tg-types.workspace = true
 tg-vt.workspace = true
 tg-vt-ghostty.workspace = true
+tg-worktree.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]

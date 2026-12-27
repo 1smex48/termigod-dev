@@ -38,6 +38,10 @@ fn file_name(surface: Surface) -> &'static str {
 /// El archivo que dice qué superficie se veía. Lleva solo su nombre.
 const SURFACE_FILE: &str = "surface.json";
 
+/// El que dice cuál eligió el usuario como pantalla principal. Va aparte porque el otro se
+/// escribe sin que nadie elija nada.
+const MAIN_SURFACE_FILE: &str = "main-surface.json";
+
 /// Lee la disposición guardada de una superficie, o `None` si no hay ninguna. El
 /// error es para enseñárselo a una persona. El archivo se deja como está.
 pub(crate) fn load(folder: &Path, surface: Surface) -> Result<Option<LayoutSpec>, StoreError> {
@@ -48,6 +52,12 @@ pub(crate) fn load(folder: &Path, surface: Surface) -> Result<Option<LayoutSpec>
 /// [`load`].
 pub(crate) fn load_surface(folder: &Path) -> Result<Option<Surface>, StoreError> {
     store::load(folder, SURFACE_FILE)
+}
+
+/// Qué pantalla principal eligió el usuario, o `None` si no ha elegido ninguna. Falla como
+/// [`load`].
+pub(crate) fn load_main_surface(folder: &Path) -> Result<Option<Surface>, StoreError> {
+    store::load(folder, MAIN_SURFACE_FILE)
 }
 
 /// Guarda la disposición de una superficie. Al volver ya está en el disco.
@@ -61,6 +71,11 @@ pub(crate) fn save(folder: &Path, surface: Surface, layout: &LayoutSpec) -> Resu
 /// Apunta qué superficie se ve, igual que [`save`].
 pub(crate) fn save_surface(folder: &Path, surface: Surface) -> Result<(), StoreError> {
     store::save(folder, SURFACE_FILE, &surface)
+}
+
+/// Apunta la pantalla principal que ha elegido el usuario, igual que [`save`].
+pub(crate) fn save_main_surface(folder: &Path, surface: Surface) -> Result<(), StoreError> {
+    store::save(folder, MAIN_SURFACE_FILE, &surface)
 }
 
 #[cfg(test)]

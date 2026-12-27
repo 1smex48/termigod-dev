@@ -12,8 +12,9 @@ Opciones:
   --perf-log ARCHIVO   Apunta en ARCHIVO cuándo se pinta la ventana, para medir.
                        No lleva nada de lo que se ve en ella ni de lo que se escribe.
   --settings ARCHIVO   Usa ese archivo de configuración y no el del usuario.
-  --data CARPETA       Guarda ahí las disposiciones, las grabaciones y el registro de
-                       fallos, y no en la carpeta del usuario.
+  --data CARPETA       Guarda ahí las disposiciones, las grabaciones, las sesiones de
+                       agentes con sus carpetas de trabajo y el registro de fallos, y no
+                       en la carpeta del usuario.
   --version            Dice la versión.
   --help               Enseña esta ayuda.
 ";
