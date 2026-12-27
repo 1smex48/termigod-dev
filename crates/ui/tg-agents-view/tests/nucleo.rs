@@ -348,8 +348,17 @@ mod tests {
         // Que acabe de entrar.
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
-        let choose = cx.debug_bounds("choose").unwrap().center();
-        cx.simulate_click(choose, Modifiers::none());
+        // El sitio que se guarda mientras se buscan los agentes es el que ocupan los que hay.
+        let choose = cx.debug_bounds("choose").unwrap();
+        let start = Instant::now();
+        while cx.debug_bounds("agents-list-2").is_none() {
+            assert!(start.elapsed() < LIMIT, "no salen los agentes");
+            thread::sleep(Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+        assert!(cx.debug_bounds("agents-list-3").is_none());
+        assert_eq!(cx.debug_bounds("choose"), Some(choose));
+        cx.simulate_click(choose.center(), Modifiers::none());
         let repo = studio.repo();
         cx.simulate_path_prompt_response(|_| Some(vec![repo]));
         cx.run_until_parked();

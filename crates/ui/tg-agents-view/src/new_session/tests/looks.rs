@@ -48,9 +48,10 @@ impl Bench<'_> {
 fn cada_opcion_se_oye(cx: &mut TestAppContext) {
     let mut bench = Bench::ready(cx);
     let radio = Some(Role::RadioButton);
+    let untested = "2.1.3 · sin probar todavía con Termigod";
     let agents = [
-        (radio, "Claude Code 2.1.3", "", (1, 3, true)),
-        (radio, "Codex 2.1.3", "", (2, 3, false)),
+        (radio, "Claude Code", untested, (1, 3, true)),
+        (radio, "Codex", untested, (2, 3, false)),
         (
             radio,
             "opencode, no se puede elegir",
@@ -518,4 +519,31 @@ fn abrirlo_deja_lo_que_se_arrastra(cx: &mut TestAppContext) {
     assert!(bench.cx.update(|_, cx| cx.has_active_drag()));
     bench.open();
     assert!(!bench.cx.update(|_, cx| cx.has_active_drag()));
+}
+
+/// Buscar los agentes puede tardar segundos, y lo que hay debajo ya se puede usar: no se mueve al
+/// llegar, ni con un botón a medio pulsar.
+#[gpui::test]
+fn al_llegar_los_agentes_no_se_mueve_nada(cx: &mut TestAppContext) {
+    let sessions = [vec![], vec![session(1, "/web", IDLE)]];
+    for sessions in sessions {
+        let is_first = sessions.is_empty();
+        let mut bench = Bench::new(cx);
+        bench.open_with(sessions);
+        let places = ["choose", "places-list", "create"];
+        let before = places.map(|place| bench.find(place));
+        let at = bench.find("choose").center();
+        bench
+            .cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        bench.agents(three());
+        bench.rest();
+        assert_eq!(places.map(|place| bench.find(place)), before, "{is_first}");
+        bench
+            .cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        if is_first {
+            assert!(bench.cx.did_prompt_for_paths());
+        }
+    }
 }

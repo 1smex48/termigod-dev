@@ -662,6 +662,24 @@ fn cada_agente_dice_lo_que_le_falta() {
         assert_eq!((line.mark, line.name.as_str()), (mark, name));
         assert_eq!(line.note.as_deref(), note);
     }
+    // En dos líneas, que es como sale en el cuadro.
+    for (found, expected) in [
+        (
+            Ok(VersionCheck::NoAnswer),
+            "No se sabe su versión: puede no decir en qué está",
+        ),
+        (
+            Ok(VersionCheck::Older(AgentVersion::new(2, 0, 9))),
+            "2.0.9 · anterior a la 2.1.0: puede no decir en qué está",
+        ),
+        (Err(DetectError::NotInstalled), "No está en el PATH"),
+    ] {
+        let line = AgentLine::in_two(&agent("Codex", found));
+        assert_eq!(
+            (&*line.name, line.note.as_deref()),
+            ("Codex", Some(expected))
+        );
+    }
 
     let fine = || Ok(VersionCheck::Supported(version));
     let none = [agent("Codex", Err(DetectError::NotInstalled))];

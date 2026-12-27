@@ -26,6 +26,10 @@ use super::{NewSession, News, Screen, Stage};
 use crate::pieces::{Mark, news_line, ringed, spoken, text_like};
 use crate::rows::project_names;
 
+/// Los agentes que conoce Termigod. Si no fueran estos, al encontrarlos se movería lo de debajo:
+/// lo mira un test con el núcleo de verdad.
+const AGENTS: usize = 3;
+
 /// Lo que mide de ancho: lo mismo que la paleta y que las preguntas de la ventana. Es una
 /// propuesta, porque el documento no lo dice.
 const WIDTH: Pixels = px(480.);
@@ -221,8 +225,16 @@ impl NewSession {
         let name = Input::new(&self.name)
             .aria_label("Nombre de la tarea")
             .disabled(is_creating);
-        let agents_note = self.shown.agents_note.clone();
+        let agents_note = self.shown.agents_note;
         let agents_note = agents_note.map(|note| quiet("agents-note", Role::Status, note, cx));
+        // El sitio de todos se guarda mientras se buscan: si no, al llegar bajaría lo que hay
+        // debajo, que puede ser justo al ir a pulsarlo.
+        let room = if self.shown.is_searching {
+            let lines = sizes::TEXT.line_height + sizes::TEXT_SMALL.line_height;
+            (lines + sizes::ROW_PADDING_Y * 2.) * AGENTS as f32
+        } else {
+            Pixels::ZERO
+        };
         let branches = self.shown.branches.as_ref().map(|_| {
             let branch = Select::new(&self.branch)
                 .accessibility_label("Sale de la rama")
@@ -254,12 +266,19 @@ impl NewSession {
                     .child(div().debug_selector(|| "name-field".to_owned()).child(name)),
             )
             .child(
-                group(Which::Agents.name(), cx)
-                    .when(!agents.is_empty(), |group| {
-                        let chosen = self.shown.agent;
-                        group.child(self.choice_list(Which::Agents, &agents, chosen, window, cx))
-                    })
-                    .children(agents_note),
+                group(Which::Agents.name(), cx).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .min_h(room)
+                        .when(!agents.is_empty(), |found| {
+                            let chosen = self.shown.agent;
+                            let list = self.choice_list(Which::Agents, &agents, chosen, window, cx);
+                            found.child(list)
+                        })
+                        .children(agents_note),
+                ),
             )
             .child(self.folder_group(window, cx))
             .child(group(Which::Places.name(), cx).child(self.choice_list(

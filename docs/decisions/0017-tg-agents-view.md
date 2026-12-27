@@ -299,3 +299,12 @@ El diseño se escribió antes que el código y otro agente lo criticó. Se sigui
 Descartado: el grupo de botones de radio de GPUI Kit, que no deja poner el anillo del documento; plegar la rama, que sería un pliegue para un solo control; un botón de parar aquí dentro, que ya está en la barra y en el panel; y guardar en el disco lo último que se usó, que pediría una orden nueva.
 
 **Iteraciones de interfaz**: 1, si ninguna comprobación lo devuelve.
+
+## Decisiones (2026-12-27), los agentes ocupan siempre lo mismo en el cuadro
+
+Lo decidió un agente por delegación del usuario. Es lo mismo que en «el botón que se movía», ahora en el cuadro de «nueva sesión»: mientras se buscaban los agentes había una línea, y al llegar la lista bajaban la carpeta, dónde trabaja y los botones. Lo enseñaron dos tests en un runner de Windows, que pulsaron «Elegir…» justo entonces y no abrió nada.
+
+- **Cada agente ocupa siempre dos líneas**: su nombre y, debajo, su versión y lo que haya que saber de él («2.1.358 · sin probar todavía con Termigod»). Con eso sobra la frase de todos juntos, que solo queda en la barra.
+- **Mientras se buscan se guarda el sitio de tres**, que son los que conoce Termigod. Un test con el núcleo de verdad mira que sean esos.
+- **Puede moverse todavía** si a uno le pasa algo que no cabe en una línea, o si no se puede usar ninguno, que entonces se dice debajo. Y al saberse qué hay en la carpeta aparecen la rama y lo que se va a ejecutar, y los botones bajan: hasta entonces «Crear» está apagado.
+- Es una propuesta: la otra opción es poner los agentes al final, donde no empujan nada.

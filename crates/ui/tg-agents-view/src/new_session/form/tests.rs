@@ -278,14 +278,18 @@ fn los_agentes_salen_con_lo_que_les_pasa() {
     let found = known.agents.take();
     let early = shown(&choice(), &known);
     assert_eq!(early.agents.len(), 1);
-    assert_eq!(early.agents[0].line.name, "Claude Code");
+    let line = &early.agents[0].line;
+    let line = (line.name.as_str(), line.note.as_deref());
+    assert_eq!(line, ("Claude Code", Some("El de la última vez")));
     assert_eq!(early.agent, Some(0));
-    assert_eq!(early.agents_note.as_deref(), Some("Buscando agentes…"));
+    assert_eq!(early.agents_note, Some("Buscando agentes…"));
+    assert!(early.is_searching);
     assert!(early.can_create());
     // La primera vez no hay ninguno que enseñar.
     assert!(shown(&Choice::default(), &known).agents.is_empty());
 
     known.agents = found;
+    known.agents.as_mut().unwrap()[0].agent.verified = true;
     known
         .agents
         .as_mut()
@@ -293,15 +297,17 @@ fn los_agentes_salen_con_lo_que_les_pasa() {
         .push(agent("opencode", Err(DetectError::NotInstalled)));
     let later = shown(&choice(), &known);
     let lines = later.agents.iter();
-    let lines = lines.map(|one| (one.line.name.as_str(), one.can_be_chosen));
+    let lines = lines.map(|one| {
+        let note = one.line.note.as_deref().unwrap();
+        (one.line.name.as_str(), note, one.can_be_chosen)
+    });
     let expected = [
-        ("Claude Code 2.1.3", true),
-        ("Codex 2.1.3", true),
-        ("opencode", false),
+        ("Claude Code", "2.1.3", true),
+        ("Codex", "2.1.3 · sin probar todavía con Termigod", true),
+        ("opencode", "No está en el PATH", false),
     ];
     assert_eq!(lines.collect::<Vec<_>>(), expected);
-    let note = "Sin probar todavía con Termigod: Claude Code y Codex.";
-    assert_eq!(later.agents_note.as_deref(), Some(note));
+    assert_eq!((later.agents_note, later.is_searching), (None, false));
     assert_eq!(known.first_agent(), Some(agent_id("claude-code")));
 
     known.agents = Some(vec![agent("Codex", Err(DetectError::NotInstalled))]);

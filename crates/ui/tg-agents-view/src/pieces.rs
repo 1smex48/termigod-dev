@@ -7,7 +7,7 @@ use gpui::{
     Styled as _, Window, div,
 };
 use gpui_component::live_region::LiveRegion;
-use tg_core::session::{DetectError, FoundAgent, VersionCheck};
+use tg_core::session::{AgentVersion, DetectError, FoundAgent, VersionCheck};
 use tg_ui::names::{self, capitalized, one_line, quoted};
 use tg_ui::sizes::TextSize;
 use tg_ui::{Tone, sizes};
@@ -129,13 +129,38 @@ pub(crate) enum Mark {
 impl AgentLine {
     pub(crate) fn of(agent: &FoundAgent) -> Self {
         let name = names::name(&agent.agent.name);
+        let (mark, version, note) = Self::parts(agent);
+        Self {
+            mark,
+            name: version.map_or_else(|| name.clone(), |version| format!("{name} {version}")),
+            note: note.as_deref().map(capitalized),
+        }
+    }
+
+    /// Lo mismo, con la versión debajo: siempre dos líneas, para que ocupe igual esté como esté.
+    /// Y dice también si no se ha probado, que en [`agents_note`] va de todos juntos.
+    pub(crate) fn in_two(agent: &FoundAgent) -> Self {
+        let (mark, version, note) = Self::parts(agent);
+        let is_untested = mark == Mark::Fine && !agent.agent.verified;
+        let untested = is_untested.then(|| "sin probar todavía con Termigod".to_owned());
+        let version = version.map(|version| version.to_string());
+        let parts: Vec<_> = [version, note, untested].into_iter().flatten().collect();
+        Self {
+            mark,
+            name: names::name(&agent.agent.name),
+            note: Some(capitalized(&parts.join(" · "))),
+        }
+    }
+
+    /// Su dibujo, su versión y qué hay que saber de él.
+    fn parts(agent: &FoundAgent) -> (Mark, Option<AgentVersion>, Option<String>) {
         let minimum = agent.agent.minimum_version;
-        let unknown = "No se sabe su versión: puede no decir en qué está";
-        let (mark, version, note) = match &agent.found {
+        let unknown = "no se sabe su versión: puede no decir en qué está";
+        match &agent.found {
             Ok(installed) => match installed.version {
                 VersionCheck::Supported(version) => (Mark::Fine, Some(version), None),
                 VersionCheck::Older(version) => {
-                    let note = format!("Anterior a la {minimum}: puede no decir en qué está");
+                    let note = format!("anterior a la {minimum}: puede no decir en qué está");
                     (Mark::Doubtful, Some(version), Some(note))
                 }
                 VersionCheck::Unreadable | VersionCheck::NoAnswer => {
@@ -149,14 +174,8 @@ impl AgentLine {
                         Mark::Wrong
                     }
                 };
-                let note = capitalized(&one_line(&error.to_string()));
-                (mark, None, Some(note))
+                (mark, None, Some(one_line(&error.to_string())))
             }
-        };
-        Self {
-            mark,
-            name: version.map_or_else(|| name.clone(), |version| format!("{name} {version}")),
-            note,
         }
     }
 }

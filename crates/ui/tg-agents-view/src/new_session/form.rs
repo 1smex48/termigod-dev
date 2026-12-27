@@ -16,7 +16,7 @@ use tg_settings::{LoadedSettings, ProgramName};
 use tg_types::SessionId;
 use tg_ui::names::{name, one_line, quoted};
 
-use crate::pieces::{AgentLine, Mark, agents_note, told};
+use crate::pieces::{AgentLine, Mark, told};
 use crate::rows::folder_name;
 
 /// Dónde trabaja una sesión.
@@ -377,8 +377,10 @@ pub(crate) struct Shown {
     pub(crate) name_hint: String,
     pub(crate) agents: Vec<AgentOption>,
     pub(crate) agent: Option<usize>,
+    /// Si todavía no se sabe qué agentes hay.
+    pub(crate) is_searching: bool,
     /// Lo que hay que saber de todos juntos.
-    pub(crate) agents_note: Option<String>,
+    pub(crate) agents_note: Option<&'static str>,
     pub(crate) folder_note: Option<FolderNote>,
     /// Si se puede volver a mirar la carpeta, porque ahora no ha ido bien.
     pub(crate) can_look_again: bool,
@@ -413,7 +415,8 @@ impl Shown {
         Self {
             name_hint: name_hint(&choice.folder),
             agent: agents.iter().position(is_agent),
-            agents_note: all_agents_note(known),
+            is_searching: known.agents.is_none() && !known.is_down,
+            agents_note: agents_note(known),
             agents,
             can_look_again: folder_note.as_ref().is_some_and(|note| !is_fine(note)),
             folder_note,
@@ -455,7 +458,7 @@ fn agents(choice: &Choice, known: &Known) -> Vec<AgentOption> {
             line: AgentLine {
                 mark: Mark::Fine,
                 name: known.agent_name(id),
-                note: None,
+                note: Some("El de la última vez".to_owned()),
             },
             can_be_chosen: true,
         });
@@ -463,22 +466,18 @@ fn agents(choice: &Choice, known: &Known) -> Vec<AgentOption> {
     };
     let agents = agents.iter().map(|one| AgentOption {
         id: one.agent.id.clone(),
-        line: AgentLine::of(one),
+        line: AgentLine::in_two(one),
         can_be_chosen: one.found.is_ok(),
     });
     agents.collect()
 }
 
-fn all_agents_note(known: &Known) -> Option<String> {
+fn agents_note(known: &Known) -> Option<&'static str> {
+    let none = "No se puede usar ninguno. Instala uno y vuelve a abrir este cuadro; si no sale, \
+                cierra Termigod y vuelve a abrirlo.";
     match &known.agents {
-        None if known.is_down => None,
-        None => Some("Buscando agentes…".to_owned()),
-        Some(_) if known.first_agent().is_none() => Some(
-            "No se puede usar ninguno. Instala uno y vuelve a abrir este cuadro; si no sale, \
-             cierra Termigod y vuelve a abrirlo."
-                .to_owned(),
-        ),
-        Some(agents) => agents_note(agents),
+        None => (!known.is_down).then_some("Buscando agentes…"),
+        Some(_) => known.first_agent().is_none().then_some(none),
     }
 }
 
