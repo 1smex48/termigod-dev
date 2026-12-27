@@ -288,7 +288,7 @@ pub struct GhosttyBackend {
     /// `ESC c` vuelve a ellos.
     has_colors: bool,
     /// El siguiente fotograma sale de un estado de render nuevo: desde el anterior, el
-    /// modo 2027 cambió, o pudo cambiar, o se borró hacia arriba (`CSI 1 J`).
+    /// modo 2027 cambió, o pudo cambiar.
     fresh_render: bool,
     /// El último fotograma entregado, completo.
     delivered: Option<Frame>,
@@ -1062,7 +1062,7 @@ impl GhosttyBackend {
                 ..
             })
             | Some(Found::SoftReset)
-            | Some(Found::RestoreModes | Found::EraseAbove) => self.fresh_render = true,
+            | Some(Found::RestoreModes) => self.fresh_render = true,
             Some(Found::FullReset) => {
                 self.win32_input = false;
                 self.fresh_render = true;
@@ -1263,17 +1263,10 @@ impl GhosttyBackend {
         // (2026-12-17)», punto 2): con el modo 2027 apagado, o si cambió
         // desde el fotograma anterior, se lee de un estado de render nuevo.
         let fresh = self.fresh_render || !self.mode(scan::GRAPHEME_CLUSTER)?;
-        let suspicious = self.read_screen(&mut base, &mut changed, fresh, !same_size || fresh)?;
-        // Con la vista subida, la fila que sigue a la última no se ve, y no se
-        // sabe si cambió.
-        let cut =
-            !fresh && scrolled_to.is_some() && base.rows.last().is_some_and(ends_in_spacer_head);
-        if suspicious || cut {
-            // Una fila cambiada sigue a otra que acaba en el hueco de un
-            // carácter ancho que pasó abajo (`SpacerHead`). libghostty puede
-            // quitar ese hueco sin marcar como cambiada la fila de arriba
-            // (medido en P9), y el estado de render guardado la enseñaría
-            // vieja: se vuelve a leer todo de uno nuevo.
+        self.read_screen(&mut base, &mut changed, fresh, !same_size || fresh)?;
+        if !fresh && self.has_stale_edge(&base)? {
+            // El estado de render guardado la enseñaría vieja: se vuelve a leer
+            // todo de uno nuevo.
             self.read_screen(&mut base, &mut changed, true, true)?;
         }
 
@@ -1315,18 +1308,13 @@ impl GhosttyBackend {
     /// Pone al día el estado de render (uno nuevo si `fresh`) y copia en
     /// `base` las filas que cambiaron, apuntándolas en `changed`. Lee todas
     /// si `all`, y si no, las que la biblioteca marca como cambiadas.
-    ///
-    /// Devuelve si alguna fila leída sigue a una que acaba en
-    /// [`CellWidth::SpacerHead`](tg_vt::CellWidth::SpacerHead) en lo ya
-    /// entregado, que es cuando la de arriba pudo cambiar sin que la
-    /// biblioteca lo diga. Con `all` no hace falta mirarlo.
     fn read_screen(
         &mut self,
         base: &mut Frame,
         changed: &mut [bool],
         fresh: bool,
         all: bool,
-    ) -> tg_vt::Result<bool> {
+    ) -> tg_vt::Result<()> {
         if fresh {
             self.render = RenderStateHandle::new()?;
             self.fresh_render = false;
@@ -1335,7 +1323,6 @@ impl GhosttyBackend {
         let code =
             unsafe { ffi::ghostty_render_state_update(self.render.raw(), self.terminal.raw()) };
         check(code, "poner al día el estado de render")?;
-        let mut suspicious = false;
         render::read_rows(
             &self.render,
             &self.rows_iter,
@@ -1345,12 +1332,6 @@ impl GhosttyBackend {
             all,
             |row| {
                 let y = usize::from(row.y);
-                if !all
-                    && let Some(above) = y.checked_sub(1).and_then(|above| base.rows.get(above))
-                    && ends_in_spacer_head(above)
-                {
-                    suspicious = true;
-                }
                 if let Some(slot) = base.rows.get_mut(y)
                     && *slot != row
                 {
@@ -1363,8 +1344,41 @@ impl GhosttyBackend {
         )?;
         // SAFETY: el estado de render está vivo.
         let code = unsafe { ffi::ghostty_render_state_clean(self.render.raw()) };
-        check(code, "marcar el estado de render como leído")?;
-        Ok(suspicious)
+        check(code, "marcar el estado de render como leído")
+    }
+
+    /// Si el final de alguna fila de `base` ya no es el que tiene el terminal.
+    ///
+    /// Es lo único de una fila que la biblioteca cambia sin marcarla, con el modo
+    /// 2027 encendido (medido comparando cada fotograma parcial con uno leído
+    /// entero; nota 0004, «Decisiones (2026-12-27), lo que enseñaron los trabajos
+    /// nocturnos»), y siempre quitándolo:
+    ///
+    /// - que siga en la de abajo: `CSI J` y `CSI 1 J` se lo quitan también a las que
+    ///   ya estaban en blanco;
+    /// - el hueco de un carácter ancho que pasó abajo
+    ///   ([`CellWidth::SpacerHead`]): se va al pisar ese carácter. Una fila que acaba
+    ///   en él sigue siempre en la de abajo (medido igual).
+    ///
+    /// Se le pregunta al terminal, y no al estado de render, que copia solo las
+    /// filas marcadas; y solo por las filas que siguen en la de abajo. No depende de
+    /// qué secuencia lo quitó.
+    fn has_stale_edge(&self, base: &Frame) -> tg_vt::Result<bool> {
+        let last = self.size.cols() - 1;
+        for row in base.rows.iter().filter(|row| row.wrapped) {
+            let edge = self.grid_ref(
+                ffi::POINT_TAG_VIEWPORT,
+                last,
+                u32::from(row.y),
+                "buscar el final de una fila",
+            )?;
+            if !row_flag(&edge, ffi::ROW_DATA_WRAP)?
+                || (ends_in_spacer_head(row) && !is_spacer_head(&edge)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Una referencia a la celda `(x, y)`, con `y` desde donde dice `tag`: la

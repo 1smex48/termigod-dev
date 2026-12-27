@@ -79,9 +79,6 @@ pub(crate) enum Found {
     RestoreModes,
     /// Terminó una marca de prompt.
     PromptMark,
-    /// `CSI 1 J`, que borra desde arriba hasta el cursor. A las filas que ya estaban en
-    /// blanco les quita que sigan en la de abajo sin marcarlas como cambiadas (medido).
-    EraseAbove,
     /// Borrado del historial: `CSI 3 J`, y también `CSI ? 3 J`, que en
     /// libghostty hace lo mismo (medido).
     ClearHistory,
@@ -127,11 +124,9 @@ impl Found {
             | Self::ClearHistory
             | Self::ScrollUp
             | Self::AllowColumns => true,
-            Self::SoftReset
-            | Self::PromptMark
-            | Self::EraseAbove
-            | Self::Repeat { .. }
-            | Self::ResentMode { .. } => false,
+            Self::SoftReset | Self::PromptMark | Self::Repeat { .. } | Self::ResentMode { .. } => {
+                false
+            }
         }
     }
 }
@@ -475,7 +470,6 @@ impl Scanner {
             }
             (None | Some(b'?'), None, b'J') if !self.malformed => match self.only_param() {
                 Some(2 | 22) => self.hit(end, Found::ScrollUp, hits),
-                Some(1) => self.hit(end, Found::EraseAbove, hits),
                 Some(3) => self.hit(end, Found::ClearHistory, hits),
                 _ => {}
             },
@@ -665,11 +659,9 @@ mod tests {
         for clear in [&b"\x1b[?3J"[..], b"\x1b[3;J", b"\x1b[03J", b"\x1b[?3;J"] {
             assert_eq!(scan_all(&[clear]), [Found::ClearHistory]);
         }
-        for above in [&b"\x1b[1J"[..], b"\x1b[?1J", b"\x1b[1;J"] {
-            assert_eq!(scan_all(&[above]), [Found::EraseAbove]);
-        }
         for ignored in [
             &b"\x1b[J"[..],
+            b"\x1b[1J",
             b"\x1b[3;1J",
             b"\x1b[;3J",
             b"\x1b[3;;J",

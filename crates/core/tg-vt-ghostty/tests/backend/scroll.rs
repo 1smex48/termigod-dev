@@ -100,6 +100,23 @@ fn el_hueco_del_final_se_quita_aunque_la_fila_que_cambia_quede_por_debajo() {
     assert_eq!(last(&seen), CellWidth::Narrow);
 }
 
+#[test]
+fn una_fila_que_deja_de_seguir_abajo_se_nota_tambien_con_la_vista_subida() {
+    // `CSI ? 1 J` deja `aa` en blanco y siguiendo en la de abajo, y `CSI 1 J` se lo
+    // quita sin marcarla. Con la vista dos filas más arriba es la tercera que se ve, y
+    // la tercera de la pantalla, `cc`, sigue en la de abajo todo el rato: no es esa la
+    // que hay que mirar.
+    let mut backend = ready(2, 4);
+    feed(&mut backend, b"1\r\n2\r\naab\r\nccd\x1b[2;2H\x1b[?1J");
+    backend.scroll(Scroll::By(-2)).unwrap();
+    let mut seen = full(&mut backend);
+    let wrapped = |frame: &Frame| frame.rows.iter().map(|row| row.wrapped).collect::<Vec<_>>();
+    assert_eq!(wrapped(&seen), [false, false, true, false]);
+    feed(&mut backend, b"\x1b[1J");
+    refresh(&mut backend, &mut seen);
+    assert_eq!(wrapped(&seen), [false; 4]);
+}
+
 /// Las 90 letras de una línea que a 20 columnas ocupa cinco filas, cada una
 /// distinta de las que tiene cerca.
 fn long_line() -> String {

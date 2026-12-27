@@ -2,6 +2,8 @@
 //! (2026-12-17)», punto 2): con el modo 2027 apagado, libghostty no marca
 //! como cambiada la celda a la que se le añade un carácter que se combina
 //! con el anterior, y un estado de render que se reutiliza la enseña vieja.
+//! Tampoco marca una fila que deja de seguir en la de abajo si ya estaba en
+//! blanco.
 //!
 //! Cada caso da los bytes en dos trozos y pide un fotograma entre los dos,
 //! que es lo que deja ver el fallo; el fotograma final tiene que ser el de
@@ -152,6 +154,10 @@ fn partials_add_up(cols: u16, chunks: &[&[u8]]) -> Frame {
     }
     let mut whole = ready(cols, 4);
     feed(&mut whole, &chunks.concat());
+    let chunks: Vec<String> = chunks
+        .iter()
+        .map(|c| c.escape_ascii().to_string())
+        .collect();
     assert_eq!(seen, full(&mut whole), "{chunks:?}");
     seen
 }
@@ -167,6 +173,107 @@ fn borrar_hacia_arriba_unas_filas_ya_en_blanco_les_quita_que_siguen_abajo() {
         // Con `?` solo borra lo que no está protegido, y deja las filas como estaban.
         let wrapped = frame.rows.iter().any(|row| row.wrapped);
         assert_eq!(wrapped, erase.contains('?'), "{erase:?}");
+    }
+}
+
+/// Lo mismo con `CSI J` y las filas de debajo del cursor. `CSI ? 2 J` las deja en
+/// blanco y siguiendo en la de abajo. Lo encontró el trabajo nocturno.
+#[test]
+fn borrar_hacia_abajo_unas_filas_ya_en_blanco_les_quita_que_siguen_abajo() {
+    for erase in ["\x1b[J", "\x1b[0J", "\x1b[;J"] {
+        let blank = b"aabbc\x1b[?2J\x1b[H";
+        let before = partials_add_up(2, &[&blank[..]]);
+        assert!(before.rows[1].wrapped, "{erase:?}");
+        let after = partials_add_up(2, &[&blank[..], erase.as_bytes()]);
+        assert!(after.rows.iter().all(|row| !row.wrapped), "{erase:?}");
+    }
+}
+
+/// Todo lo que borra, mueve o escribe filas, sobre pantallas con filas partidas: en
+/// blanco, llenas o acabadas en el hueco de un carácter ancho. Lo que cambie sin que la
+/// biblioteca lo marque tiene que salir igual en el fotograma siguiente.
+#[test]
+fn ninguna_secuencia_deja_atrasada_una_fila_partida() {
+    // Lo que hay en la pantalla, de 3 columnas y 4 filas.
+    let screens = [
+        // Partidas y en blanco.
+        "aaabbbc\x1b[?2J",
+        "aaabbbcccd\x1b[?2J",
+        "aaab\x1b[H\x1b[3@",
+        "aaab\x1b[4Sb",
+        // Partidas y con algo.
+        "aaabbbc",
+        "aaabbbcccddde",
+        // Con un carácter ancho que no cupo.
+        "aa漢b漢漢",
+        "aa漢\x1b[H\x1b[2X",
+        // Con enlaces, color y texto protegido.
+        "\x1b]8;;https://e.com\x07aaab\x1b]8;;\x07\x1b[41mbbc\x1b[m",
+        "\x1bVaaab\x1bWbbc\x1b[?2J",
+    ];
+    let places = ["\x1b[H", "\x1b[2;2H", "\x1b[3;3H", "\x1b[4;1H"];
+    let sequences = [
+        "\x1b[J",
+        "\x1b[1J",
+        "\x1b[2J",
+        "\x1b[3J",
+        "\x1b[22J",
+        "\x1b[?J",
+        "\x1b[?1J",
+        "\x1b[?2J",
+        "\x1b[K",
+        "\x1b[1K",
+        "\x1b[2K",
+        "\x1b[?K",
+        "\x1b[?2K",
+        "\x1b[X",
+        "\x1b[9X",
+        "\x1b[P",
+        "\x1b[9P",
+        "\x1b[@",
+        "\x1b[9@",
+        "\x1b[L",
+        "\x1b[9L",
+        "\x1b[M",
+        "\x1b[9M",
+        "\x1b[S",
+        "\x1b[9S",
+        "\x1b[T",
+        "\x1b[9T",
+        "\x1b[2;3r\x1b[2H\x1b[L",
+        "\x1b[2;3r\x1b[2H\x1b[M",
+        "\x1b[2;3r\x1b[S",
+        "\x1b[?69h\x1b[1;2s\x1b[S",
+        "\x1b[?69h\x1b[2;3s\x1b[2;2H\x1b[M",
+        "\x1b[?1049h",
+        "\x1b[?47h\x1b[J\x1b[?47l",
+        "\x1b#8",
+        "\x1bc",
+        "\x1b[!p",
+        "\x1b[4hz",
+        "\x1b[9b",
+        "\x1bM",
+        "\x1bD",
+        "\x1bE",
+        "\n",
+        "\r\n",
+        "\t",
+        "\x08",
+        "z",
+        "漢",
+        "zzz",
+        "zzzz",
+        "\u{301}",
+        "\u{94d}ष",
+        "\x1b]133;A\x07",
+    ];
+    for screen in screens {
+        for place in places {
+            for sequence in sequences {
+                let start = format!("{screen}{place}");
+                partials_add_up(3, &[start.as_bytes(), sequence.as_bytes()]);
+            }
+        }
     }
 }
 
