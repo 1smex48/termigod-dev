@@ -470,3 +470,21 @@ Ninguna de estas cosas está en `docs/identidad-visual.md`, salvo el icono, que 
 | El nombre de la sesión, en el aviso | Solo el del agente |
 
 **Iteraciones**: 1 de la ventana y 2 del icono; la segunda, por sus medidas a 36 píxeles.
+
+## Decisiones (2026-12-27), el cuadro de «nueva sesión», en la ventana
+
+Lo decidió un agente por delegación del usuario. Es lo que el punto 36 dejó por conectar.
+
+### 45. Cómo está conectado
+
+- **Lo que ocupa la ventana es `Front`**, en `src/window.rs`: los paneles y, encima, el cuadro, que es de `tg-agents-view` y cerrado no ocupa nada (nota 0017, punto 12). Va guardado pintado: lo que escriba un agente debajo no lo repinta.
+- **La constante `NEW_SESSION` del punto 36 ya no está**, ni la ventana sin cuadro: la barra, la paleta y su atajo abren siempre el mismo.
+- **Ir a una sesión ya no cierra diálogos de GPUI Kit**, porque en la app no hay ninguno. Si el cuadro está abierto y el foco se va a otro sitio, como al pulsar un aviso, se quita él solo.
+- **Lo que mide `--perf-log` incluye el cuadro**: mide todo lo que hay en la ventana.
+
+### 46. Lo que se probó y lo que no
+
+- **Se abre desde los tres sitios**: el botón de la primera pantalla con el ratón y con el teclado, y el atajo. Mientras está, los atajos de la ventana no hacen nada, y al cerrarlo vuelven a llegar.
+- **De principio a fin en la app**: el botón, la carpeta, el nombre e Intro; se crea la sesión con el `fake-agent`, se va a su panel, el cuadro ya no está y el Intro siguiente es para el agente. En ese test no hay git, así que la sesión va en la carpeta del proyecto; con git y en su propia carpeta lo prueba `tg-agents-view`.
+- **No se ha visto todavía en una ventana de verdad**, ni el cuadro del sistema con el que se elige la carpeta. Es de P50.
+- **Con el botón de la barra apagado**, que es cuando no hay ningún agente que se pueda usar, el atajo y la paleta sí abren el cuadro, que dice por qué no se puede.

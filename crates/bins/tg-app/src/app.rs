@@ -132,14 +132,7 @@ fn launch(files: Files, log: Log, failed: &Failed, cx: &mut App) -> Result<(), S
     let alerts = Alerts::start(cx);
     let open = {
         let (log, failed, alerts) = (log.clone(), Rc::clone(failed), alerts.clone());
-        move |surface, cx: &mut App| match window::open(
-            core,
-            surface,
-            &alerts,
-            window::NEW_SESSION,
-            log,
-            cx,
-        ) {
+        move |surface, cx: &mut App| match window::open(core, surface, &alerts, log, cx) {
             Ok(tell) => Some(tell),
             Err(error) => {
                 give_up(&format!("{NOT_STARTED}{error}"), &failed, cx);
