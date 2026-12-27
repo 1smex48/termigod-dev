@@ -3,7 +3,7 @@
 - **Fecha:** 2026-12-24, corregida el 2026-12-25 con lo que encontró su revisión
 - **Estado:** decidida el 2026-12-24 por un agente, por delegación del usuario; ver «Decisiones (2026-12-24)» y, lo que cambió con la revisión, «Decisiones (2026-12-25)». Es el paquete P18 de `docs/plan-hito-1.md` (líneas 256 a 261). El crate `crates/core/tg-core` está escrito; todavía no lo usa nadie: lo usará `tg-app` con las vistas (P21 a P24).
 - **Código citado:** `tg-core`, el que llega con esta nota, por archivo; los números de línea de los documentos son del commit `4997592`.
-- **Medido con:** Windows 11 x64 (10.0.26100), 24 hilos de CPU, Rust 1.100.1, tokio 1.55.0, libghostty-vt 1.0.2 y el par de ConPTY 1.25.261109001, el 2026-12-24. **En Linux y macOS no se ha ejecutado nada**: solo se sabe que compila y pasa clippy.
+- **Medido con:** Windows 11 x64 (10.0.26100), 24 hilos de CPU, Rust 1.100.1, tokio 1.55.0, libghostty-vt 1.0.2 y el par de ConPTY 1.25.261109001, el 2026-12-24. En Linux y macOS, solo en el CI: ahí pasan sus tests, y no se ha medido nada.
 
 ## Contexto
 

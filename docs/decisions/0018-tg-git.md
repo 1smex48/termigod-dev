@@ -3,7 +3,7 @@
 - **Fecha:** 2026-12-26
 - **Estado:** decidida el 2026-12-26 por un agente, por delegación del usuario; ver «Decisiones (2026-12-26)». Es el paquete P32 de `docs/plan-hito-2.md` (líneas 219 a 228). El crate `crates/core/tg-git` está escrito; todavía no lo usa nadie: lo usarán `tg-worktree` (P33) y `tg-sessions` (P40).
 - **Por qué la 0018:** el plan tiene ya guardadas la 0015 para P34, la 0016 para P40 y la 0017 para las vistas.
-- **Medido con:** Windows 11 x64 (10.0.26100), 24 hilos de CPU, Rust 1.100.1 y git 2.55.0.windows.5, el 2026-12-26. **En Linux y macOS no se ha ejecutado nada**: pasa clippy para los dos con la receta de la nota 0003 (paquete P15), y falta el CI.
+- **Medido con:** Windows 11 x64 (10.0.26100), 24 hilos de CPU, Rust 1.100.1 y git 2.55.0.windows.5, el 2026-12-26. En Linux y macOS, solo en el CI, desde el 2026-12-27: en verde en los cuatro runners *[ejecución 52136246653]*.
 
 ## Resumen
 
@@ -158,4 +158,4 @@ Lo de esta sección lo decidió también un agente por delegación del usuario. 
 - **Que no se pide nada al remoto vale desde la 2.38**, que es la mínima. `GIT_NO_LAZY_FETCH` está en la 2.56.1 y en la 2.39.5, y no en la 2.38.0; `GIT_ALLOW_PROTOCOL` sí está en esa *[leído en su código]*, y con cualquiera de las dos, sola, la 2.55 no baja nada *[medido]*. La 2.38 no llega a decir que el clon es parcial, sino que no se deja usar el transporte: se da el mismo aviso con los dos textos.
 - **En macOS, dos tests hacían un clon parcial y no le faltaba ningún archivo.** No es que git los bajara después: lleva la misma versión que en Linux, y `no_se_pide_nada_al_remoto` pasó en esa misma ejecución. Lo que queda es que `git clone --filter` los trajera ya *[deducido]*, y **no se sabe por qué**: Termigod no clona. Los tests montan ahora el clon a mano, sin esos archivos, y comprueban además que no se ha bajado nada. Si vuelven a fallar en macOS, el mensaje dice cuál de las dos cosas es.
 - **`escribir_tiene_su_propio_plazo` contaba con que a git no le diera tiempo a acabar.** Ahora pasa por un filtro del usuario que tarda diez segundos: de sobra para que se corte, y mucho menos que el plazo de las consultas. Si se escribiera con ese, el worktree se crearía y el test lo notaría *[medido, cambiándolo a propósito]*.
-- **Sin comprobar**: todo esto se ha ejecutado solo en Windows. Los dos tests que fallaban en Linux y en macOS, `ni_por_un_enlace` y el de la tubería, los tiene que confirmar el CI.
+- **Sin comprobar**: todo esto se ha ejecutado solo en Windows. Los dos tests que fallaban en Linux y en macOS, `ni_por_un_enlace` y el de la tubería, los confirmó el CI ese mismo día *[ejecución 52131328747]*.
