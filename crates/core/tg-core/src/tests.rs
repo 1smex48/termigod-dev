@@ -92,6 +92,14 @@ impl Control {
         self.failing.lock().unwrap().push(what);
     }
 
+    /// Y desde ahora, no.
+    fn mend(&self, what: &str) {
+        self.failing
+            .lock()
+            .unwrap()
+            .retain(|failing| *failing != what);
+    }
+
     fn is_failing(&self, what: &str) -> bool {
         self.failing.lock().unwrap().contains(&what)
     }

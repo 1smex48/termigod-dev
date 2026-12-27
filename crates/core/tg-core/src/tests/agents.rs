@@ -69,6 +69,10 @@ impl Machine for FakeMachine {
     }
 
     fn ask_version(&self, _: &Path) -> Option<String> {
+        let begin = Instant::now();
+        while self.0.is_failing("contestar") && begin.elapsed() < LIMIT {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         None
     }
 }
@@ -1017,9 +1021,14 @@ fn la_raiz_de_los_worktrees_puede_no_depender_de_los_ajustes() {
 #[test]
 fn los_agentes_se_buscan_una_vez_para_todos() {
     let mut world = World::new();
+    // Si acabara antes de que lleguen las tres, la siguiente sería otra búsqueda.
+    world.bench.control.fail("contestar");
     for _ in 0..3 {
         world.send(SessionCommand::FindAgents);
     }
+    world.settle();
+    assert_eq!(world.others, []);
+    world.bench.control.mend("contestar");
     world.until("los agentes", |world| !world.others.is_empty());
     world.settle();
     let [Event::Agents(found)] = &world.others[..] else {
