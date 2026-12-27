@@ -1519,10 +1519,11 @@ Es el «job de entrada aleatoria» del punto 6 de «Decisiones (2026-12-17)». L
 
 Lo decidió un agente por delegación del usuario.
 
-**`cargo xtask build-ghostty` baja también las dependencias de Ghostty**, con `curl`, con su tamaño y su SHA-256 fijados, y se las da a Zig con `zig fetch`. Hasta ahora las bajaba Zig al compilar.
+**`cargo xtask build-ghostty` baja también las dependencias de Ghostty**, con `curl`, con su tamaño y su SHA-256 fijados, y se las da a Zig ya en el disco. Hasta ahora las bajaba Zig al compilar.
 
 - **Qué pasaba.** El 2026-12-27, al compilar sin caché en `ubuntu-24.04` y en `macos-15`, `zig build` se cayó en los dos al cabo de minuto y medio, con `General protection exception` y con `Segmentation fault at address 0xaaaaaaaaaaaaaaaa`, y nada más. El 2026-12-20 el mismo Zig había compilado el mismo commit sin problemas.
 - **La causa.** `translate_c`, una de las dependencias, pide otra, `aro`, con git a Codeberg. Desde los runners, la parte de git de Codeberg tardaba 30 segundos en contestar un 504 o cortaba a medias, y Zig 0.17.0 no sabe acabar bien cuando le falla una descarga. *[Medido con `curl` desde los dos sistemas; que Zig se caiga por eso está deducido: sin pedir nada a Codeberg no se cae.]*
 - **No era** el servidor de Ghostty, que contesta a `curl` en 0,2 segundos desde los tres sistemas, ni que hubiera varias descargas a la vez: con `-j1` también se caía.
-- **`aro` va la primera** y con la copia que guarda Ghostty en su propio servidor. Su `hash` es el mismo, así que cuando Zig busca la de `translate_c` ya la tiene.
+- **La lista es la del propio Ghostty**, `deps/libghostty-vt.txt`: cinco archivos, los cinco en su servidor, también una copia de `aro` con el mismo `hash`. `aro` va la primera, y así cuando Zig busca la de `translate_c` ya la tiene.
+- **Se añaden a un proyecto vacío** (`zig init` y `zig fetch --save`), que se borra después. Sin proyecto, Zig 0.17.0 guarda cada archivo una carpeta más adentro, y al compilar dice que su `hash` no es el que se esperaba *[visto en el CI; es la incidencia 37053 de Zig, https://codeberg.org/ziglang/zig/issues/37053]*. Ghostty tiene su guion para compilar sin red, pero usa `--system`, que cambia cómo se enlazan las bibliotecas.
 - **Lo que se gana, además**: todo lo que se ejecuta al compilar está ahora fijado aquí con su SHA-256, y sale de tres hosts conocidos. Si a la lista le faltara una dependencia, al cambiar de commit por ejemplo, Zig la bajaría él, como antes.

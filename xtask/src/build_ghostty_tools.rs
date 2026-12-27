@@ -123,14 +123,26 @@ impl BuildTools for SystemBuildTools {
         curl_download(url, limit, &DEPENDENCY_HOSTS)
     }
 
+    fn zig_init(&mut self, zig: &Path, project: &Path, global_cache: &Path) -> Result<(), String> {
+        let arguments = ["init".into(), "-m".into()];
+        let mut command =
+            zig_project_command(zig, project, &arguments, global_cache, environment_names());
+        run_captured(&mut command, "crear un proyecto de Zig").map(drop)
+    }
+
     fn zig_fetch(
         &mut self,
         zig: &Path,
+        project: &Path,
+        name: &str,
         archive: &Path,
         global_cache: &Path,
-    ) -> Result<String, String> {
-        let mut command = zig_fetch_command(zig, archive, global_cache, environment_names());
-        run_captured(&mut command, "guardar una dependencia de Ghostty")
+    ) -> Result<(), String> {
+        let save = format!("--save={name}").into();
+        let arguments = ["fetch".into(), save, archive.into()];
+        let mut command =
+            zig_project_command(zig, project, &arguments, global_cache, environment_names());
+        run_captured(&mut command, "guardar una dependencia de Ghostty").map(drop)
     }
 
     fn zig_build(&mut self, build: &ZigBuild) -> Result<(), String> {
@@ -204,16 +216,16 @@ fn zig_version_command(zig: &Path, present: impl IntoIterator<Item = OsString>) 
     command
 }
 
-/// `zig fetch` de un archivo que ya está en el disco: lo guarda en la caché
-/// global y escribe su hash.
-fn zig_fetch_command(
+/// Una orden de Zig en la carpeta de un proyecto, con esa caché global.
+fn zig_project_command(
     zig: &Path,
-    archive: &Path,
+    project: &Path,
+    arguments: &[OsString],
     global_cache: &Path,
     present: impl IntoIterator<Item = OsString>,
 ) -> Command {
     let mut command = Command::new(zig);
-    command.arg("fetch").arg(archive);
+    command.args(arguments).current_dir(project);
     clean_environment(&mut command, present, "ZIG_");
     command.env("ZIG_GLOBAL_CACHE_DIR", global_cache);
     command
@@ -369,12 +381,14 @@ mod tests {
     }
 
     #[test]
-    fn zig_fetch_guarda_el_archivo_en_la_cache_global() {
-        let zig = Path::new("zig/zig");
-        let command = zig_fetch_command(zig, Path::new("a.tar.gz"), Path::new("caché"), present());
+    fn zig_se_lanza_en_su_proyecto_con_la_cache_global() {
+        let [zig, project, cache] = ["zig/zig", "proyecto", "caché"].map(Path::new);
+        let asked = ["fetch", "--save=d0", "a.tar.gz"].map(OsString::from);
+        let command = zig_project_command(zig, project, &asked, cache, present());
 
         assert_eq!(command.get_program(), OsStr::new("zig/zig"));
-        assert_eq!(arguments(&command), ["fetch", "a.tar.gz"]);
+        assert_eq!(arguments(&command), ["fetch", "--save=d0", "a.tar.gz"]);
+        assert_eq!(command.get_current_dir(), Some(project));
         let mut found = environment(&command);
         found.sort();
         assert_eq!(

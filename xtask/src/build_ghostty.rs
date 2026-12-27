@@ -42,11 +42,11 @@
 //!    ser ese commit. Su `LICENSE` tiene que ser la fijada.
 //! 5. Se bajan con `curl` las cinco dependencias que usa (ver
 //!    `dependencies`), con su tamaño y su SHA-256 fijados, y se le dan a Zig
-//!    ya en el disco; el hash que les calcula él tiene que ser también el
-//!    fijado. Podría bajarlas él, pero una la pide con git a Codeberg, y si
-//!    Codeberg no contesta Zig se cae sin decir por qué (nota 0004,
-//!    «Decisiones (2026-12-27), las dependencias de Ghostty»). Después se
-//!    compila con `zig build` (ver `build_arguments`).
+//!    ya en el disco (ver `store_dependencies`); el hash que les calcula él
+//!    tiene que ser también el fijado. Podría bajarlas él, pero una la pide
+//!    con git a Codeberg, y si Codeberg no contesta Zig se cae sin decir por
+//!    qué (nota 0004, «Decisiones (2026-12-27), las dependencias de
+//!    Ghostty»). Después se compila con `zig build` (ver `build_arguments`).
 //! 6. Lo compilado se comprueba: cada cabecera con su SHA-256 fijado y
 //!    ninguna de más, y la biblioteca, que tiene que empezar como un archivo
 //!    `ar`.
@@ -58,10 +58,9 @@
 //! A diferencia de `fetch-native`, este comando ejecuta lo que baja: Zig, el
 //! `build.zig` de Ghostty y sus dependencias, que Zig comprueba además con los
 //! hashes que fija su `build.zig.zon`. Si a esa lista le faltara una, la
-//! bajaría él.
-//! Por eso solo se lanza en los runners de CI de Linux y de macOS: en la
-//! máquina del usuario, que es Windows, no hace nada (nota 0004, punto 7 de
-//! «Decisiones (2026-12-17)»).
+//! bajaría él. Por eso solo se lanza en los runners de CI de Linux y de macOS:
+//! en la máquina del usuario, que es Windows, no hace nada (nota 0004, punto 7
+//! de «Decisiones (2026-12-17)»).
 //!
 //! Una segunda ejecución mira lo instalado (ver `state`): si está como debe,
 //! no baja ni lanza nada. `build-ghostty --check` hace solo esa comprobación,
@@ -136,8 +135,9 @@ impl Dependency {
     }
 }
 
-/// Las que usa libghostty-vt en `SOURCE_COMMIT`: `uucode`, de su
-/// `build.zig.zon`, y las de `pkg/translate-c`, `pkg/highway` y `pkg/wuffs`.
+/// Las que usa libghostty-vt en `SOURCE_COMMIT`, que son las de su
+/// `deps/libghostty-vt.txt`: `uucode`, de su `build.zig.zon`, y las de
+/// `pkg/translate-c`, `pkg/highway` y `pkg/wuffs`.
 /// `aro` es de `translate_c`, que la pide con git a Codeberg; aquí va la copia
 /// que guarda Ghostty, con el mismo `hash`, y **va antes que ella**, para que
 /// Zig ya la tenga cuando la busque. Las direcciones y los `hash` son los de
@@ -207,6 +207,7 @@ const WORK_SUFFIX: &str = ".tmp";
 const ZIG_FOLDER: &str = "zig";
 const SOURCE_FOLDER: &str = "fuente";
 const DEPENDENCIES_FOLDER: &str = "dependencias";
+const DEPENDENCIES_PROJECT: &str = "proyecto";
 const PREFIX_FOLDER: &str = "instalado";
 const LOCAL_CACHE: &str = "zig-cache-local";
 const STAGING: &str = "contenido";
@@ -446,14 +447,20 @@ pub trait BuildTools {
     /// Como `download`, para una dependencia de Ghostty.
     fn download_dependency(&mut self, url: &str, limit: u64) -> Result<Vec<u8>, String>;
 
-    /// Guarda en la caché global de Zig, `global_cache`, la dependencia de
-    /// `archive`, y devuelve lo que escribe `zig fetch`: el hash que le da.
+    /// Crea en `project`, una carpeta vacía, un proyecto de Zig sin nada
+    /// (`zig init`).
+    fn zig_init(&mut self, zig: &Path, project: &Path, global_cache: &Path) -> Result<(), String>;
+
+    /// Añade a `project` la dependencia de `archive`, con el nombre `name`.
+    /// Con eso Zig la guarda en su caché global, `global_cache`.
     fn zig_fetch(
         &mut self,
         zig: &Path,
+        project: &Path,
+        name: &str,
         archive: &Path,
         global_cache: &Path,
-    ) -> Result<String, String>;
+    ) -> Result<(), String>;
 
     /// Lanza `zig build` y espera a que acabe.
     fn zig_build(&mut self, build: &ZigBuild) -> Result<(), String>;
@@ -914,7 +921,7 @@ fn install(root: &Path, recipe: &Recipe, tools: &mut dyn BuildTools) -> Result<(
 
     let prefix = work.path.join(PREFIX_FOLDER);
     let global_cache = root.join(ZIG_CACHE);
-    fetch_dependencies(&work, recipe, &program, &global_cache, tools)?;
+    store_dependencies(&work, recipe, &program, &global_cache, tools)?;
     let local_cache = work.path.join(LOCAL_CACHE);
     let arguments = build_arguments(recipe);
     println!("  zig build {} --prefix …", arguments.join(" "));
@@ -995,14 +1002,23 @@ fn check_archive(
 
 /// Baja las dependencias de `recipe` y se las da a Zig, que las guarda en
 /// `global_cache` y no las tiene que pedir al compilar.
-fn fetch_dependencies(
+///
+/// Se añaden a un proyecto vacío, que se borra con la carpeta de trabajo,
+/// porque sin proyecto `zig fetch` las guarda mal: Zig 0.17.0 las mete una
+/// carpeta más adentro, y al compilar no las da por buenas (incidencia 37053
+/// de Zig).
+fn store_dependencies(
     work: &Work,
     recipe: &Recipe,
     zig: &Path,
     global_cache: &Path,
     tools: &mut dyn BuildTools,
 ) -> Result<(), String> {
-    for dependency in &recipe.dependencies {
+    let project = work.path.join(DEPENDENCIES_PROJECT);
+    fs::create_dir(&project)
+        .map_err(|error| format!("no se pudo crear {}: {error}", project.display()))?;
+    tools.zig_init(zig, &project, global_cache)?;
+    for (index, dependency) in recipe.dependencies.iter().enumerate() {
         let Dependency {
             url,
             size,
@@ -1014,11 +1030,15 @@ fn fetch_dependencies(
         check_archive("la dependencia fijada", url, *size, sha256, &bytes)?;
         let to = format!("{DEPENDENCIES_FOLDER}/{}", dependency.file_name());
         write_file(&work.path, &to, &bytes)?;
-        let found = tools.zig_fetch(zig, &native::join(&work.path, &to), global_cache)?;
-        if found.trim() != *hash {
+        // Con el nombre que le pone Zig. Si no está, le ha dado otro.
+        let stored = global_cache.join("p").join(format!("{hash}.tar.gz"));
+        // Uno de antes puede ser de los que se guardaban mal.
+        native::remove(&stored)?;
+        let archive = native::join(&work.path, &to);
+        tools.zig_fetch(zig, &project, &format!("d{index}"), &archive, global_cache)?;
+        if !fs::symlink_metadata(&stored).is_ok_and(|data| data.is_file()) {
             return Err(format!(
-                "Zig le da a lo descargado de {url} el hash `{}` y se esperaba `{hash}`",
-                visible(found.trim())
+                "Zig no le da a lo descargado de {url} el hash que se esperaba, `{hash}`"
             ));
         }
     }
@@ -1442,9 +1462,9 @@ mod tests {
         head: Option<String>,
         /// Lo que trae git.
         source: Vec<(String, Vec<u8>)>,
-        /// Lo que dice `zig fetch`, y cada archivo que se le da, con la caché.
+        /// El hash que le da `zig fetch` a la dependencia, y con qué se le llama.
         dependency_hash: String,
-        dependencies: Vec<(PathBuf, PathBuf)>,
+        dependencies: Vec<(PathBuf, String, PathBuf, PathBuf)>,
         /// Lo que deja `zig build` en el prefijo.
         built: Vec<(String, Vec<u8>)>,
         /// La herramienta que falla, si alguna.
@@ -1462,7 +1482,7 @@ mod tests {
             served.insert(ZIG_URL.to_owned(), ZIG_BYTES.to_vec());
             served.insert(DEPENDENCY_URL.to_owned(), DEPENDENCY_BYTES.to_vec());
             Self {
-                dependency_hash: format!("{DEPENDENCY_HASH}\n"),
+                dependency_hash: DEPENDENCY_HASH.to_owned(),
                 dependencies: Vec::new(),
                 served,
                 listing: good_listing(),
@@ -1570,18 +1590,34 @@ mod tests {
             Ok(self.served.get(url).cloned().unwrap_or_default())
         }
 
+        fn zig_init(&mut self, zig: &Path, project: &Path, _: &Path) -> Result<(), String> {
+            self.call("zig_init")?;
+            assert!(zig.is_file(), "{}", zig.display());
+            assert_eq!(fs::read_dir(project).unwrap().count(), 0);
+            Ok(())
+        }
+
         fn zig_fetch(
             &mut self,
             zig: &Path,
+            project: &Path,
+            name: &str,
             archive: &Path,
             cache: &Path,
-        ) -> Result<String, String> {
+        ) -> Result<(), String> {
             self.call("zig_fetch")?;
             assert!(zig.is_file(), "{}", zig.display());
             assert_eq!(fs::read(archive).unwrap(), DEPENDENCY_BYTES);
-            self.dependencies
-                .push((archive.to_path_buf(), cache.to_path_buf()));
-            Ok(self.dependency_hash.clone())
+            let stored = format!("p/{}.tar.gz", self.dependency_hash);
+            assert!(!native::join(cache, &stored).exists());
+            write_file(cache, &stored, b"guardada").unwrap();
+            self.dependencies.push((
+                project.to_path_buf(),
+                name.to_owned(),
+                archive.to_path_buf(),
+                cache.to_path_buf(),
+            ));
+            Ok(())
         }
 
         fn zig_build(&mut self, build: &ZigBuild) -> Result<(), String> {
@@ -1620,7 +1656,17 @@ mod tests {
         fn download_dependency(&mut self, _: &str, _: u64) -> Result<Vec<u8>, String> {
             self.refuse("download_dependency")
         }
-        fn zig_fetch(&mut self, _: &Path, _: &Path, _: &Path) -> Result<String, String> {
+        fn zig_init(&mut self, _: &Path, _: &Path, _: &Path) -> Result<(), String> {
+            self.refuse("zig_init")
+        }
+        fn zig_fetch(
+            &mut self,
+            _: &Path,
+            _: &Path,
+            _: &str,
+            _: &Path,
+            _: &Path,
+        ) -> Result<(), String> {
             self.refuse("zig_fetch")
         }
         fn tar_list(&mut self, _: &Path) -> Result<TarListing, String> {
@@ -1644,7 +1690,8 @@ mod tests {
     }
 
     /// Todo lo que hay bajo `folder`, con `/`, ordenado; las carpetas, con
-    /// una barra al final. Vacío si `folder` no existe.
+    /// una barra al final. Vacío si `folder` no existe. Sin la caché de Zig,
+    /// que se queda vaya bien o mal: lo que guarda va por su hash.
     fn tree(folder: &Path) -> Vec<String> {
         fn walk(folder: &Path, prefix: &str, found: &mut Vec<String>) {
             let Ok(entries) = fs::read_dir(folder) else {
@@ -1663,6 +1710,7 @@ mod tests {
         }
         let mut found = Vec::new();
         walk(folder, "", &mut found);
+        found.retain(|name| !name.starts_with(ZIG_CACHE));
         found.sort();
         found
     }
@@ -1682,13 +1730,14 @@ mod tests {
     ];
 
     /// Las llamadas de una compilación entera, en orden.
-    const ALL_CALLS: [&str; 9] = [
+    const ALL_CALLS: [&str; 10] = [
         "download",
         "tar_list",
         "tar_extract",
         "zig_version",
         "git_fetch",
         "git_head",
+        "zig_init",
         "download_dependency",
         "zig_fetch",
         "zig_build",
@@ -1768,6 +1817,8 @@ mod tests {
         assert_eq!(
             tools.dependencies,
             [(
+                work.join("proyecto"),
+                "d0".to_owned(),
                 work.join("dependencias").join("pieza-0123.tar.gz"),
                 root.join("zig-cache")
             )]
@@ -1795,7 +1846,7 @@ mod tests {
             );
             assert!(error.contains(&expected), "{label}: {error}");
             // Zig no llega a verla.
-            assert_eq!(tools.calls, ALL_CALLS[..7], "{label}");
+            assert_eq!(tools.calls, ALL_CALLS[..8], "{label}");
             assert!(tree(&root).is_empty(), "{label}: {:?}", tree(&root));
         }
 
@@ -1803,14 +1854,12 @@ mod tests {
         // código, y al compilar la bajaría él.
         let (_folder, root) = empty_root("pieza-otra");
         let mut tools = FakeTools::good();
-        tools.dependency_hash = "pieza-0.2.0-def\n".to_owned();
+        tools.dependency_hash = "pieza-0.2.0-def".to_owned();
 
         let error = build(&root, &sample(), &mut tools).unwrap_err();
 
-        assert!(error.contains("`pieza-0.2.0-def`"), "{error}");
         assert!(error.contains(DEPENDENCY_HASH), "{error}");
-        assert_eq!(tools.calls, ALL_CALLS[..8]);
-        assert!(tree(&root).is_empty(), "{:?}", tree(&root));
+        assert_eq!(tools.calls, ALL_CALLS[..9]);
     }
 
     #[test]
