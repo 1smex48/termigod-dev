@@ -19,7 +19,10 @@ pub(crate) struct Tree {
 impl Tree {
     pub(crate) fn spawn(mut command: Command) -> io::Result<Self> {
         // Sin ventana: la app no tiene consola, y Windows abriría una para él. Y
-        // suspendido, para que no lance nada antes de estar en su job.
+        // suspendido, para que no lance nada antes de estar en su job. Si a este
+        // proceso lo matan entre las dos cosas se queda así. Uno de un terminal nace
+        // ya dentro, y aquí la biblioteca estándar todavía no deja
+        // (`CommandExt::spawn_with_attributes`, sin estabilizar en la 1.100).
         command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
         let job = Job::new(ClosePolicy::KillTree).map_err(into_io)?;
         let mut child = command.spawn()?;

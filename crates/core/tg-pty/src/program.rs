@@ -24,7 +24,9 @@ const DYING: Duration = Duration::from_secs(2);
 /// Nada de lo suyo le sobrevive: al acabar, al matarlo y al soltarlo mueren también
 /// los programas que haya dejado en marcha. Lo que se escapa en Linux y macOS es lo
 /// que, cuando el programa acaba solo, está ya en otro grupo de procesos, y lo que
-/// pidió su propia sesión y se quedó sin padre. En Windows no se escapa nada.
+/// pidió su propia sesión y se quedó sin padre. En Windows no se escapa nada, salvo
+/// que a este proceso lo maten justo mientras lo lanza: el programa puede quedarse
+/// entonces parado para siempre, sin haber hecho nada.
 ///
 /// ```no_run
 /// let mut command = std::process::Command::new("/usr/bin/git");

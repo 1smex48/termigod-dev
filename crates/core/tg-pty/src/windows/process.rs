@@ -1,5 +1,5 @@
-//! El programa: nace suspendido, pegado al pseudoterminal, y echa a andar
-//! cuando está ya en su job.
+//! El programa: nace suspendido, pegado al pseudoterminal y dentro de su job, y
+//! echa a andar cuando está todo lo demás.
 
 use std::ffi::c_void;
 use std::io;
@@ -9,19 +9,19 @@ use std::process::ExitStatus;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 
-use windows_sys::Win32::Foundation::{ERROR_DIRECTORY, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{ERROR_DIRECTORY, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
-    ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::SPAWN;
 use super::command::Command;
 use super::console::PseudoConsole;
-use super::job::KILLED;
+use super::job::{Job, KILLED};
 use crate::{Error, ExitWaiter, Result};
 
 /// Un proceso. Mientras exista este handle, Windows no le da su identificador
@@ -106,8 +106,12 @@ pub(super) struct Suspended {
 }
 
 impl Suspended {
-    pub(super) fn create(command: &mut Command, console: &PseudoConsole) -> Result<Self> {
-        let mut attributes = AttributeList::with_console(console)?;
+    pub(super) fn create(
+        command: &mut Command,
+        console: &PseudoConsole,
+        job: &Job,
+    ) -> Result<Self> {
+        let mut attributes = AttributeList::new(console, job)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         // Con el flag y los tres handles a cero, Windows le da los del
@@ -118,9 +122,9 @@ impl Suspended {
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: los cuatro textos de `command` acaban en cero (el entorno,
         // en dos) y la línea se puede escribir. `startup` dice su tamaño
-        // extendido, como piden los flags; la lista de atributos y el
-        // pseudoterminal siguen vivos durante la llamada, e `info` recibe el
-        // resultado. No se hereda ningún handle.
+        // extendido, como piden los flags; la lista de atributos, el
+        // pseudoterminal y el job siguen vivos durante la llamada, e `info`
+        // recibe el resultado. No se hereda ningún handle.
         let created = unsafe {
             CreateProcessW(
                 command.program.as_ptr(),
@@ -185,62 +189,97 @@ impl Drop for Suspended {
     }
 }
 
-/// La lista de atributos de `CreateProcessW`, con uno solo: el pseudoterminal.
+/// Cuántos lleva [`AttributeList`].
+const ATTRIBUTES: u32 = 2;
+
+/// La lista de atributos de `CreateProcessW`: el pseudoterminal y el job en los
+/// que nace.
 struct AttributeList<'a> {
     /// En `usize`, para que esté alineada.
     buffer: Vec<usize>,
-    /// Guarda su `HPCON`, que tiene que seguir abierto.
-    _console: &'a PseudoConsole,
+    /// La lista guarda dónde está esto, y no una copia.
+    _jobs: Vec<HANDLE>,
+    /// Los dueños de los dos handles, que tienen que seguir abiertos.
+    _owners: (&'a PseudoConsole, &'a Job),
 }
 
 impl<'a> AttributeList<'a> {
-    fn with_console(console: &'a PseudoConsole) -> Result<Self> {
-        let failed = || {
-            Error::system(
-                SPAWN,
-                "no se pudo pegar al pseudoterminal",
-                &io::Error::last_os_error(),
-            )
-        };
+    fn new(console: &'a PseudoConsole, job: &'a Job) -> Result<Self> {
         let mut size = 0;
         // SAFETY: con la lista nula solo dice en `size` cuánto ocupa. Falla
         // siempre, y es lo que tiene que pasar.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
+        unsafe { InitializeProcThreadAttributeList(null_mut(), ATTRIBUTES, 0, &mut size) };
         let mut buffer = vec![0usize; size.div_ceil(size_of::<usize>())];
         // SAFETY: `buffer` mide al menos lo que se acaba de pedir.
         let ready = unsafe {
-            InitializeProcThreadAttributeList(buffer.as_mut_ptr().cast(), 1, 0, &mut size)
+            InitializeProcThreadAttributeList(buffer.as_mut_ptr().cast(), ATTRIBUTES, 0, &mut size)
         };
         if ready == 0 {
-            return Err(failed());
+            return Err(failed("preparar cómo nace"));
         }
+        let jobs = vec![job.raw()];
+        let jobs_at = jobs.as_ptr();
         let mut list = Self {
             buffer,
-            _console: console,
+            _jobs: jobs,
+            _owners: (console, job),
         };
-        // SAFETY: la lista está preparada para un atributo. El valor de este es
-        // el propio `HPCON`, no un puntero a él, y `_console` lo mantiene
-        // abierto mientras viva la lista.
-        let updated = unsafe {
-            UpdateProcThreadAttribute(
-                list.raw(),
-                0,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+        // SAFETY: el valor de este es el propio `HPCON`, no un puntero a él, y
+        // `_owners` lo mantiene abierto mientras viva la lista.
+        unsafe {
+            list.set(
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
                 console.raw() as *const c_void,
                 size_of_val(&console.raw()),
+            )
+        }
+        .ok_or_else(|| failed("pegar al pseudoterminal"))?;
+        // SAFETY: el valor es la dirección de los handles, y solo hay uno. Los
+        // guarda `_jobs`, que no cambia y se suelta después de la lista.
+        unsafe {
+            list.set(
+                PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                jobs_at.cast(),
+                size_of::<HANDLE>(),
+            )
+        }
+        .ok_or_else(|| failed("meter en su job"))?;
+        Ok(list)
+    }
+
+    /// Pone uno. `None` si Windows no quiere, y entonces dice por qué el último
+    /// error.
+    ///
+    /// # Safety
+    ///
+    /// `value` y `size` son los que pide `attribute`, y lo que haya en `value`
+    /// vive tanto como la lista.
+    unsafe fn set(&mut self, attribute: u32, value: *const c_void, size: usize) -> Option<()> {
+        // SAFETY: la lista está preparada, con sitio para los que se ponen. Lo
+        // demás lo promete quien llama.
+        let updated = unsafe {
+            UpdateProcThreadAttribute(
+                self.raw(),
+                0,
+                attribute as usize,
+                value,
+                size,
                 null_mut(),
                 null(),
             )
         };
-        if updated == 0 {
-            return Err(failed());
-        }
-        Ok(list)
+        (updated != 0).then_some(())
     }
 
     fn raw(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.buffer.as_mut_ptr().cast()
     }
+}
+
+/// El error de no poder crear el programa, por lo último que ha dicho Windows.
+fn failed(action: &str) -> Error {
+    let error = io::Error::last_os_error();
+    Error::system(SPAWN, format!("no se pudo {action}"), &error)
 }
 
 impl Drop for AttributeList<'_> {

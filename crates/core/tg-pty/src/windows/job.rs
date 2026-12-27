@@ -4,6 +4,7 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{from_ref, null};
 
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -52,7 +53,13 @@ impl Job {
         Ok(job)
     }
 
-    /// Mete un proceso. Lo que lance desde entonces nace dentro.
+    /// Su handle, para que un programa nazca dentro: ver
+    /// [`Suspended::create`](super::process::Suspended::create).
+    pub(super) fn raw(&self) -> HANDLE {
+        self.0.as_raw_handle()
+    }
+
+    /// Mete un proceso que ya existe. Lo que lance desde entonces nace dentro.
     pub(super) fn assign(&self, process: BorrowedHandle<'_>) -> Result<()> {
         // SAFETY: los dos handles están abiertos.
         let assigned =
