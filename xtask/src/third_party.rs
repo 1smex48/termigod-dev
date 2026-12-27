@@ -7,7 +7,8 @@
 //! lo que activan todos los crates del repositorio (medido el 2026-12-25: 101 paquetes de
 //! más en 366). Entran también las macros y lo que solo usan ellas, que no acaban en el
 //! programa: sobran, pero no hacen daño. De fuera de cargo, la biblioteca estándar de Rust,
-//! libghostty-vt y, en Windows, el par de ConPTY y lo que pone el instalador.
+//! libghostty-vt, las dos familias de letra y, en Windows, el par de ConPTY y lo que pone el
+//! instalador.
 //!
 //! **De dónde salen los textos.** De los archivos que trae cada paquete, en la copia que
 //! cargo ha compilado: los que se llaman como una licencia o un aviso, también en sus
@@ -51,6 +52,18 @@ const FILES: [&str; 6] = [
     "NOTICE",
     "UNLICENSE",
 ];
+/// Las letras que van con la app: cómo se llaman, con su versión, su carpeta dentro de [`FONTS`]
+/// y de dónde salen.
+const FAMILIES: [(&str, &str, &str); 2] = [
+    (
+        "IBM Plex Sans 3.006",
+        "ibm-plex-sans",
+        "https://github.com/IBM/plex",
+    ),
+    ("Lilex 2.630", "lilex", "https://github.com/mishamyrt/Lilex"),
+];
+/// Dónde están, cada una con su `OFL.txt`.
+const FONTS: &str = "crates/ui/tg-ui/assets/fonts";
 /// Las carpetas de un paquete, en su raíz, que cargo no compila para quien lo usa.
 const NOT_COMPILED: [&str; 3] = ["tests", "examples", "benches"];
 /// Cómo acaban los archivos que se llaman como una licencia y no lo son, como `copying.rs`.
@@ -466,7 +479,7 @@ fn unescape(html: &str) -> Result<String, String> {
 }
 
 /// Lo que no son paquetes, y que `cargo tree` no nombra: la biblioteca estándar, las bibliotecas
-/// nativas y lo que añade el instalador.
+/// nativas, las letras y lo que añade el instalador.
 fn other_components(root: &Path, target: &str) -> Result<Vec<Component>, String> {
     let library = native::libghostty_vt();
     let folder = native::directory(root).join(library.folder);
@@ -480,6 +493,15 @@ fn other_components(root: &Path, target: &str) -> Result<Vec<Component>, String>
             incomplete: true,
         },
     ];
+    for (name, folder, home) in FAMILIES {
+        components.push(Component {
+            name: name.to_owned(),
+            license: "OFL-1.1".to_owned(),
+            home: home.to_owned(),
+            texts: vec![read(&root.join(FONTS).join(folder).join("OFL.txt"))?],
+            incomplete: false,
+        });
+    }
     if target.contains("windows") {
         // Su paquete no trae el texto, solo que es MIT y de quién.
         components.push(Component {
@@ -560,7 +582,7 @@ mod tests {
     #[test]
     fn lo_que_va_en_binario_dice_que_le_faltan_los_avisos_de_dentro() {
         let folder = TempFolder::new("third-party-nativas");
-        ghostty(folder.path());
+        licenses(folder.path());
         for (target, expected) in [
             (
                 "x86_64-pc-windows-msvc",
@@ -569,21 +591,77 @@ mod tests {
             ("x86_64-unknown-linux-gnu", &["libghostty-vt "]),
         ] {
             let found = other_components(folder.path(), target).unwrap();
-            // La primera es la biblioteca estándar, que sí los trae.
-            assert!(!found[0].incomplete, "{}", found[0].name);
-            assert_eq!(found.len(), 1 + expected.len());
-            for (component, name) in found[1..].iter().zip(expected) {
+            assert!(found.iter().all(|component| !component.texts.is_empty()));
+            let (missing, complete): (Vec<_>, Vec<_>) =
+                found.iter().partition(|component| component.incomplete);
+            assert_eq!(missing.len(), expected.len());
+            for (component, name) in missing.iter().zip(expected) {
                 assert!(component.name.starts_with(name), "{}", component.name);
-                assert!(component.incomplete && !component.texts.is_empty());
             }
+            // La biblioteca estándar y las letras sí los traen.
+            assert_eq!(complete.len(), 1 + FAMILIES.len());
         }
     }
 
-    /// Lo que lee de libghostty-vt, en el repositorio `root`.
-    fn ghostty(root: &Path) {
+    /// Lo que lee del repositorio `root`: las licencias de libghostty-vt y de las letras.
+    fn licenses(root: &Path) {
         let library = native::directory(root).join(native::libghostty_vt().folder);
         fs::create_dir_all(&library).unwrap();
         fs::write(library.join("LICENSE"), "De Ghostty\n").unwrap();
+        for (name, folder, _) in FAMILIES {
+            let folder = root.join(FONTS).join(folder);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("OFL.txt"), format!("De {name}\n")).unwrap();
+        }
+    }
+
+    /// Con las del repositorio: van en todos los sistemas, con la versión que llevan dentro.
+    #[test]
+    fn las_letras_llevan_su_licencia_y_su_version() {
+        let folder = TempFolder::new("third-party-letras");
+        licenses(folder.path());
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(FONTS);
+        for (_, name, _) in FAMILIES {
+            let license = Path::new(name).join("OFL.txt");
+            let to = folder.path().join(FONTS).join(&license);
+            fs::copy(repository.join(license), to).unwrap();
+        }
+        for target in ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"] {
+            let found = other_components(folder.path(), target).unwrap();
+            let fonts: Vec<_> = found
+                .iter()
+                .filter(|one| one.license == "OFL-1.1")
+                .collect();
+            assert_eq!(fonts.len(), 2, "{target}");
+            for (font, owner) in fonts.iter().zip(["IBM Corp.", "The Lilex Project Authors"]) {
+                let [text] = &font.texts[..] else {
+                    panic!("{} no lleva un texto", font.name);
+                };
+                assert!(text.starts_with("Copyright ") && text.contains(owner));
+                assert!(text.contains("SIL OPEN FONT LICENSE Version 1.1"));
+            }
+        }
+        for (name, folder, _) in FAMILIES {
+            let (_, version) = name.rsplit_once(' ').unwrap();
+            // Así va dentro del archivo: en UTF-16, con el byte alto delante.
+            let version = format!("Version {version}");
+            let version: Vec<_> = version.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let files = fs::read_dir(repository.join(folder)).unwrap();
+            let files = files.map(|file| file.unwrap().path());
+            let fonts: Vec<_> = files
+                .filter(|file| file.extension().unwrap() == "ttf")
+                .collect();
+            assert_eq!(fonts.len(), 4, "{folder}");
+            for font in fonts {
+                let bytes = fs::read(&font).unwrap();
+                let mut parts = bytes.windows(version.len());
+                assert!(
+                    parts.any(|part| part == version),
+                    "{} no es {name}",
+                    font.display()
+                );
+            }
+        }
     }
 
     /// Un documento como el del toolchain, con lo que hay en él.
@@ -843,11 +921,11 @@ De uno, &#34;tal cual&#34;
     #[test]
     fn cargo_real_mientras_falten_avisos_dist_no_hace_nada_que_se_pueda_repartir() {
         let workspace = workspace("third-party-dist", "MIT OR Apache-2.0");
-        ghostty(workspace.root());
+        licenses(workspace.root());
         let names = ["libghostty-vt ", "ConPTY ", "Velopack "];
 
         let licenses = collect(&cargo(), workspace.root(), "x86_64-pc-windows-msvc").unwrap();
-        assert_eq!(licenses.counts, [2, 4]);
+        assert_eq!(licenses.counts, [2, 6]);
         assert_eq!(licenses.missing.len(), names.len());
         for (missing, name) in licenses.missing.iter().zip(names) {
             assert!(missing.starts_with(name), "{missing}");

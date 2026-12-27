@@ -7,6 +7,7 @@
 //! |---|---|
 //! | `termigod.exe` | `target/release/`, ya compilado |
 //! | `ghostty-vt.dll`, `conpty/conpty.dll`, `conpty/OpenConsole.exe` | De ahí también, con el SHA-256 que fija `native.rs` |
+//! | `fonts/`: las dos familias de letra, cada una con su `OFL.txt` | De ahí también, con el SHA-256 de `SHA256SUMS`, en `crates/ui/tg-ui/assets/fonts/` |
 //! | `LICENSE` | La raíz del repositorio |
 //! | `LICENCIAS-DE-TERCEROS.txt` | Se hace cada vez, con `third_party.rs` |
 //! | `NO-REPARTIR.txt` | Solo con `--for-testing` |
@@ -54,8 +55,12 @@ const LIBRARIES: [(&str, &str); 3] = [
     ("conpty/OpenConsole.exe", "OpenConsole.exe"),
 ];
 
+/// Las letras y sus licencias: una línea por archivo, con su SHA-256, dos espacios y su nombre.
+/// `build.rs`, en `tg-app`, las copia a `fonts/`, y `tg-ui` las carga de ahí.
+const FONTS: &str = include_str!("../../crates/ui/tg-ui/assets/fonts/SHA256SUMS");
+
 /// Un archivo del paquete, visto desde su carpeta y con `/`, y el SHA-256 que tiene que dar.
-type Pinned = (&'static str, &'static str);
+type Pinned = (String, &'static str);
 
 pub fn run(cargo: &OsStr, root: &Path, args: &[OsString]) -> Result<(), String> {
     let for_testing = match args {
@@ -70,7 +75,7 @@ pub fn run(cargo: &OsStr, root: &Path, args: &[OsString]) -> Result<(), String> 
     // Lo de antes ya no vale, salga esto bien o mal.
     clear(root)?;
     let licenses = third_party::collect(cargo, root, TARGET)?;
-    let app = assemble(root, &libraries()?, &licenses, for_testing)?;
+    let app = assemble(root, &pinned()?, &licenses, for_testing)?;
     println!("dist: {} está completo y comprobado", app.display());
     if for_testing {
         println!("dist: es para probar y no se puede repartir: lo dice {NOT_TO_SHARE}, dentro");
@@ -88,18 +93,21 @@ pub fn app(root: &Path) -> PathBuf {
     directory(root).join("app")
 }
 
-/// Las bibliotecas nativas del paquete, con los hashes de `native.rs`.
-pub fn libraries() -> Result<Vec<Pinned>, String> {
+/// Lo que tiene su hash fijado: las bibliotecas nativas, en `native.rs`, y las letras.
+pub fn pinned() -> Result<Vec<Pinned>, String> {
     let all = native::libraries();
     let files: Vec<_> = all.iter().flat_map(|library| &library.files).collect();
-    LIBRARIES
-        .iter()
-        .map(|(to, name)| {
-            let file = files.iter().find(|file| file.to == *name);
-            file.map(|file| (*to, file.sha256))
-                .ok_or_else(|| format!("native.rs no fija el hash de {name}"))
-        })
-        .collect()
+    let libraries = LIBRARIES.iter().map(|(to, name)| {
+        let file = files.iter().find(|file| file.to == *name);
+        file.map(|file| ((*to).to_owned(), file.sha256))
+            .ok_or_else(|| format!("native.rs no fija el hash de {name}"))
+    });
+    let fonts = FONTS.lines().map(|line| {
+        line.split_once("  ")
+            .map(|(hash, name)| (format!("fonts/{name}"), hash))
+            .ok_or_else(|| format!("SHA256SUMS tiene una línea que no se entiende: {line}"))
+    });
+    libraries.chain(fonts).collect()
 }
 
 /// Quita lo que dejó la vez anterior. Primero le cambia el nombre, que se hace entero o no se
@@ -124,7 +132,7 @@ fn clear(root: &Path) -> Result<(), String> {
 /// Hace el paquete, donde ya no hay ninguno, lo comprueba y dice dónde está.
 fn assemble(
     root: &Path,
-    libraries: &[Pinned],
+    pinned: &[Pinned],
     licenses: &Licenses,
     for_testing: bool,
 ) -> Result<PathBuf, String> {
@@ -137,8 +145,8 @@ fn assemble(
         ));
     }
     let work = folder.join("app.tmp");
-    let result = fill(&work, root, libraries, licenses, for_testing)
-        .and_then(|()| check(&work, libraries))
+    let result = fill(&work, root, pinned, licenses, for_testing)
+        .and_then(|()| check(&work, pinned))
         .and_then(|()| native::rename(&work, &app));
     if let Err(error) = result {
         return Err(match native::remove(&folder) {
@@ -153,12 +161,13 @@ fn assemble(
 fn fill(
     work: &Path,
     root: &Path,
-    libraries: &[Pinned],
+    pinned: &[Pinned],
     licenses: &Licenses,
     for_testing: bool,
 ) -> Result<(), String> {
     let release = root.join("target").join("release");
-    let compiled = libraries.iter().map(|(name, _)| *name).chain([PROGRAM]);
+    let compiled = pinned.iter().map(|(name, _)| name.as_str());
+    let compiled = compiled.chain([PROGRAM]);
     for name in compiled {
         let from = native::join(&release, name);
         let bytes = native::read_regular(&from).map_err(|problem| {
@@ -201,12 +210,14 @@ fn warning(missing: &[String]) -> String {
     text
 }
 
-/// Comprueba que en `app` está todo lo del paquete y nada más, y que las bibliotecas nativas
-/// son las fijadas. Dice todos los problemas a la vez.
-pub fn check(app: &Path, libraries: &[Pinned]) -> Result<(), String> {
+/// Comprueba que en `app` está todo lo del paquete y nada más, y que lo que tiene su hash
+/// fijado lo da. Dice todos los problemas a la vez.
+pub fn check(app: &Path, pinned: &[Pinned]) -> Result<(), String> {
     let mut problems = Vec::new();
     let fixed = [PROGRAM, LICENSE, LICENSES].map(|name| (name, None));
-    let pinned = libraries.iter().map(|(name, hash)| (*name, Some(*hash)));
+    let pinned = pinned
+        .iter()
+        .map(|(name, hash)| (name.as_str(), Some(*hash)));
     let mut names = BTreeSet::from([NOT_TO_SHARE]);
     for (name, hash) in fixed.into_iter().chain(pinned) {
         names.insert(name);
@@ -239,9 +250,9 @@ mod tests {
     use super::*;
     use crate::testing::{TempFolder, cargo, link_folder};
 
-    /// Unas bibliotecas de mentira, con los SHA-256 de lo que llevan dentro: «uno», «dos» y
-    /// «tres».
-    const FAKE: [Pinned; 3] = [
+    /// Tres bibliotecas y una letra de mentira, con los SHA-256 de lo que llevan dentro: «uno»,
+    /// «dos», «tres» y «cuatro».
+    const FAKE: [(&str, &str); 4] = [
         (
             "ghostty-vt.dll",
             "bf0ec3694e122e067d9964a38ec7d8415781df4b24f442ad767b4621fb98f8c5",
@@ -254,7 +265,15 @@ mod tests {
             "conpty/OpenConsole.exe",
             "3d5f1d095f03cbeab065f280e5c42801aa0122b683af43b458dfa65fa438b5e8",
         ),
+        (
+            "fonts/lilex/Lilex-Bold.ttf",
+            "0b701c8a16939e2de83ebd55cb55edda407e2dac6fae7c0c627f822effef004f",
+        ),
     ];
+
+    fn fake() -> Vec<Pinned> {
+        FAKE.map(|(name, hash)| (name.to_owned(), hash)).into()
+    }
 
     /// Un repositorio con la app ya compilada, y con cosas al lado que no van en el paquete.
     fn compiled(label: &str) -> TempFolder {
@@ -267,6 +286,8 @@ mod tests {
             ("target/release/conpty/conpty.dll", "dos"),
             ("target/release/conpty/OpenConsole.exe", "tres"),
             ("target/release/conpty/otra.dll", "no va"),
+            ("target/release/fonts/lilex/Lilex-Bold.ttf", "cuatro"),
+            ("target/release/fonts/lilex/Lilex-Thin.ttf", "no va"),
         ] {
             write(root.path(), file, text.as_bytes()).unwrap();
         }
@@ -279,7 +300,7 @@ mod tests {
 
     fn make(root: &TempFolder) -> Result<PathBuf, String> {
         clear(root.path())?;
-        assemble(root.path(), &FAKE, &licenses(&[]), false)
+        assemble(root.path(), &fake(), &licenses(&[]), false)
     }
 
     /// Los archivos que hay en una carpeta, por orden y con lo que llevan dentro.
@@ -302,11 +323,12 @@ mod tests {
         found
     }
 
-    const COMPLETE: [(&str, &str); 6] = [
+    const COMPLETE: [(&str, &str); 7] = [
         ("LICENCIAS-DE-TERCEROS.txt", "las de otros"),
         ("LICENSE", "la nuestra"),
         ("conpty/OpenConsole.exe", "tres"),
         ("conpty/conpty.dll", "dos"),
+        ("fonts/lilex/Lilex-Bold.ttf", "cuatro"),
         ("ghostty-vt.dll", "uno"),
         ("termigod.exe", "programa"),
     ];
@@ -317,12 +339,12 @@ mod tests {
     }
 
     #[test]
-    fn van_los_seis_archivos_y_nada_mas() {
+    fn va_lo_del_paquete_y_nada_mas() {
         let root = compiled("dist-completo");
         let folder = make(&root).unwrap();
         assert_eq!(folder, root.path().join("target").join("dist").join("app"));
         assert_eq!(contents(&folder), complete());
-        assert_eq!(check(&folder, &FAKE), Ok(()));
+        assert_eq!(check(&folder, &fake()), Ok(()));
     }
 
     #[test]
@@ -398,6 +420,7 @@ mod tests {
             "target/release/termigod.exe",
             "target/release/ghostty-vt.dll",
             "target/release/conpty/OpenConsole.exe",
+            "target/release/fonts/lilex/Lilex-Bold.ttf",
             "LICENSE",
         ]
         .into_iter()
@@ -414,13 +437,15 @@ mod tests {
     }
 
     #[test]
-    fn una_biblioteca_que_no_es_la_fijada_no_entra() {
-        let root = compiled("dist-hash");
-        write(root.path(), "target/release/conpty/conpty.dll", b"otra").unwrap();
-        let error = make(&root).unwrap_err();
-        assert!(error.contains("SHA-256 de `conpty/conpty.dll`"), "{error}");
-        assert!(error.contains(FAKE[1].1), "{error}");
-        assert!(!directory(root.path()).exists());
+    fn una_biblioteca_o_una_letra_que_no_es_la_fijada_no_entra() {
+        for (name, hash) in FAKE {
+            let root = compiled("dist-hash");
+            write(&root.path().join("target/release"), name, b"otra").unwrap();
+            let error = make(&root).unwrap_err();
+            assert!(error.contains(&format!("SHA-256 de `{name}`")), "{error}");
+            assert!(error.contains(hash), "{error}");
+            assert!(!directory(root.path()).exists());
+        }
     }
 
     /// Entre juntarlo y hacer el instalador puede cambiar.
@@ -433,7 +458,7 @@ mod tests {
         write(&folder, "ghostty-vt.dll", b"cambiada").unwrap();
         write(&folder, "LICENCIAS-DE-TERCEROS.txt", b"").unwrap();
         fs::remove_file(folder.join("termigod.exe")).unwrap();
-        let error = check(&folder, &FAKE).unwrap_err();
+        let error = check(&folder, &fake()).unwrap_err();
         for problem in [
             "sobra `conpty/de-mas.dll`",
             "sobra la carpeta `otra`",
@@ -444,30 +469,47 @@ mod tests {
             assert!(error.contains(problem), "{problem}: {error}");
         }
         assert_eq!(error.lines().count(), 6, "{error}");
-        assert!(check(&root.path().join("no-existe"), &FAKE).is_err());
+        assert!(check(&root.path().join("no-existe"), &fake()).is_err());
     }
 
     #[test]
     fn si_faltan_licencias_solo_se_hace_para_probar_y_lo_dice_dentro() {
         let root = compiled("dist-licencias");
         let missing = licenses(&["una biblioteca", "otra"]);
-        let error = assemble(root.path(), &FAKE, &missing, false).unwrap_err();
+        let error = assemble(root.path(), &fake(), &missing, false).unwrap_err();
         assert!(error.contains("dentro una biblioteca, otra"), "{error}");
         assert!(error.contains("--for-testing"), "{error}");
         assert!(!directory(root.path()).exists());
 
-        let folder = assemble(root.path(), &FAKE, &missing, true).unwrap();
+        let folder = assemble(root.path(), &fake(), &missing, true).unwrap();
         let mark = fs::read_to_string(folder.join("NO-REPARTIR.txt")).unwrap();
         assert!(mark.contains("No se puede repartir."), "{mark}");
         assert!(mark.ends_with("\n- una biblioteca\n- otra\n"), "{mark}");
         assert_eq!(contents(&folder).len(), COMPLETE.len() + 1);
     }
 
+    /// Las bibliotecas que fija `native.rs`, y las dos letras con su licencia. Las letras, además,
+    /// son las que hay en el repositorio.
     #[test]
-    fn las_bibliotecas_son_las_que_fija_native() {
-        let names = libraries().unwrap().into_iter().map(|(name, _)| name);
-        assert!(names.eq(FAKE.map(|(name, _)| name)));
-        assert_eq!(LIBRARIES.map(|(to, _)| to), FAKE.map(|(name, _)| name));
+    fn lo_fijado_son_las_bibliotecas_y_las_letras() {
+        let pinned = pinned().unwrap();
+        let names: Vec<_> = pinned.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names[..3], FAKE.map(|(name, _)| name)[..3]);
+        for (family, letters) in [("ibm-plex-sans", "IBMPlexSans"), ("lilex", "Lilex")] {
+            assert!(
+                names.contains(&&*format!("fonts/{family}/OFL.txt")),
+                "{names:?}"
+            );
+            let start = format!("fonts/{family}/{letters}-");
+            let count = names.iter().filter(|name| name.starts_with(&start)).count();
+            assert_eq!(count, 4, "{names:?}");
+        }
+        assert_eq!(names.len(), 13);
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/ui/tg-ui/assets");
+        for (name, hash) in &pinned[3..] {
+            let bytes = fs::read(assets.join(name)).unwrap();
+            assert_eq!(sha256_hex(&bytes), *hash, "{name}");
+        }
     }
 
     #[test]

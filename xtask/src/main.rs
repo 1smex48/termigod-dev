@@ -112,14 +112,16 @@ Comandos:
   third-party PLATAFORMA ARCHIVO
                                  Escribe en ARCHIVO las licencias de lo que la app lleva
                                  dentro en esa plataforma, como x86_64-pc-windows-msvc. Las
-                                 lee de los paquetes que ha bajado cargo, del toolchain y de
-                                 target/native/. `check` no lo ejecuta.
+                                 lee de los paquetes que ha bajado cargo, del toolchain, de
+                                 target/native/ y de la carpeta de las fuentes. `check` no lo
+                                 ejecuta.
   dist [--for-testing]           Junta en target/dist/app/ lo que se instala en Windows: la app
-                                 ya compilada con --release, sus bibliotecas, comprobadas con
-                                 los hashes fijados, y las licencias. Mientras falte alguna
-                                 licencia se niega, salvo con --for-testing, que deja escrito
-                                 dentro que no se puede repartir. En otros sistemas no hace
-                                 nada. `check` no lo ejecuta.
+                                 ya compilada con --release, sus bibliotecas y sus fuentes,
+                                 comprobadas con los hashes fijados, y las licencias.
+                                 Mientras falte alguna licencia se niega, salvo con
+                                 --for-testing, que deja escrito dentro que no se puede
+                                 repartir. En otros sistemas no hace nada. `check` no lo
+                                 ejecuta.
   installer                      Hace el instalador de Windows con lo que dejó `dist`, sin
                                  firmar, en target/dist/installer/. Baja vpk, de Velopack, a
                                  target/vpk/ (147 MB), lo comprueba y lo ejecuta. Necesita red,

@@ -84,7 +84,7 @@ pub fn run(root: &Path, args: &[OsString]) -> Result<(), String> {
         return Ok(());
     }
     let app = dist::app(root);
-    dist::check(&app, &dist::libraries()?)
+    dist::check(&app, &dist::pinned()?)
         .map_err(|error| format!("{error}\nHaz antes el paquete con `cargo xtask dist`"))?;
     let version = version_of(&app.join(dist::PROGRAM))?;
     let download = |url: &str, size| SystemTools.download(url, size);
