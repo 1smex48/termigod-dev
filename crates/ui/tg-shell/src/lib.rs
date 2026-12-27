@@ -5,7 +5,9 @@
 //! - [`Panels`] dice quién hace la vista de cada panel. Un panel, un [`Panel`], sigue
 //!   siendo la misma entidad al cambiar de disposición y volver.
 //! - [`TerminalPanel`] es el panel de un terminal: lo abre, lo enseña con
-//!   [`TerminalView`](tg_terminal_view::TerminalView) y dice cómo ha acabado.
+//!   [`TerminalView`](tg_terminal_view::TerminalView) y dice cómo ha acabado. Es también el de
+//!   una sesión de agente, que no abre nada: enseña el terminal que le da el núcleo. A una se
+//!   va con [`Shell::go_to_session`], y con cuál está el usuario lo cuenta [`SessionFocused`].
 //!
 //! Lo que se puede hacer con el teclado está en una sola lista, `ACTIONS`, en
 //! `src/actions.rs`, y la paleta las enseña y las busca por su nombre. Los atajos del
@@ -36,5 +38,5 @@ mod testing;
 mod tree;
 
 pub use panel::{Panel, Panels};
-pub use shell::Shell;
+pub use shell::{SessionFocused, Shell};
 pub use terminal::TerminalPanel;

@@ -14,6 +14,16 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
+    /// La que eligió el usuario, o la que se hizo para él. A diferencia de la que dice un
+    /// programa, vale para abrir otro terminal sea cual sea.
+    pub(crate) fn chosen(path: PathBuf) -> Self {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        Self {
+            name: name.to_string_lossy().into_owned(),
+            path: Some(path),
+        }
+    }
+
     /// Lee lo que trae [`TermEvent::Cwd`](tg_vt::TermEvent::Cwd): la dirección de OSC 7,
     /// como `file://equipo/C:/con%20espacio`, o la ruta suelta de OSC 9;9. `None` si no
     /// dice ninguna carpeta.

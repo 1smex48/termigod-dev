@@ -154,10 +154,10 @@ impl Shell {
         self.layouts.can_reset(Some(here))
     }
 
-    /// Si hay algo seleccionado.
+    /// Si hay algo seleccionado que se pueda leer.
     pub(crate) fn can_copy(&self, here: PanelSpec, cx: &App) -> bool {
         let terminal = self.panels.get(here).and_then(|handle| handle.terminal());
-        terminal.is_some_and(|terminal| terminal.read(cx).has_selection(cx))
+        terminal.is_some_and(|terminal| terminal.read(cx).can_copy(cx))
     }
 
     pub(crate) fn can_paste(&self, here: PanelSpec, cx: &App) -> bool {

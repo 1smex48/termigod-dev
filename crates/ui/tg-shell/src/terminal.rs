@@ -1,4 +1,5 @@
-//! El panel de un terminal: abre el suyo, lo enseña y dice cómo ha acabado.
+//! El panel de un terminal: abre el suyo, lo enseña y dice cómo ha acabado. El de una sesión
+//! de agente es el mismo, sin abrir ni cerrar nada: ver `src/terminal/session.rs`.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -6,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
@@ -15,15 +17,19 @@ use gpui_component::IconName;
 use tg_core::{Command, CoreHandle, Error, OpenTerminal, ProgramExit, Request, TermUpdate};
 use tg_settings::Settings;
 use tg_terminal_view::TerminalView;
-use tg_types::{PanelId, TerminalId};
+use tg_types::{PanelKind, PanelSpec, TerminalId};
 use tg_ui::{Theme, motion, sizes};
 use tg_vt::{Frame, FrameError, TermEvent, TextSpan};
 
 use crate::folder::Folder;
-use crate::{Panel, grid, notice};
+use crate::{Panel, grid, keys, notice};
 
+mod session;
 #[cfg(test)]
 pub(crate) mod tests;
+
+use session::Seat;
+pub(crate) use session::Wish;
 
 /// Lo que tiene que durar un programa para que su panel se cierre solo al acabar bien. Con
 /// menos, casi seguro que no ha llegado a servir para nada: un shell mal puesto. Si el
@@ -47,13 +53,19 @@ const SETTLED: Duration = Duration::from_secs(2);
 /// Abre su terminal la primera vez que se pinta, que es cuando sabe lo que mide, y lo
 /// cierra cuando deja de existir. No escucha al núcleo: los eventos, los ajustes y en qué
 /// carpeta empieza se los da [`Shell`](crate::Shell).
+///
+/// El de una sesión no abre ni cierra nada: enseña el terminal que diga la foto del núcleo, y
+/// lo que se puede hacer cuando no hay agente.
 pub struct TerminalPanel {
     core: Arc<CoreHandle>,
     send: Rc<dyn Fn(Command)>,
     settings: Settings,
     /// El foco del panel mientras no hay vista a la que dárselo.
     focus: FocusHandle,
-    /// `None` hasta que el panel sabe lo que mide.
+    /// La sesión que enseña, si es de una.
+    seat: Option<Seat>,
+    /// `None` hasta que el panel sabe lo que mide. En el de una sesión, mientras no haya
+    /// ninguna pantalla suya que enseñar.
     program: Option<Program>,
     /// Dónde está el programa, o dónde empezará.
     folder: Option<Folder>,
@@ -136,33 +148,41 @@ pub(crate) struct Finished {
 impl EventEmitter<Finished> for TerminalPanel {}
 
 impl TerminalPanel {
-    /// Quién hace los paneles de terminal, para [`Panels::with`](crate::Panels::with).
+    /// Quién hace los paneles de terminal y los de sesión, para
+    /// [`Panels::with`](crate::Panels::with).
     pub fn factory(
         core: Arc<CoreHandle>,
-    ) -> impl Fn(PanelId, &mut Window, &mut App) -> Entity<Self> + 'static {
-        move |_, _, cx| {
+    ) -> impl Fn(PanelSpec, &mut Window, &mut App) -> Entity<Self> + 'static {
+        move |spec, _, cx| {
             let sender = Arc::clone(&core);
             let send = move |command| sender.send(command);
-            cx.new(|cx| Self::with_sender(Arc::clone(&core), send, cx))
+            cx.new(|cx| Self::with_sender(spec, Arc::clone(&core), send, cx))
         }
     }
 
     /// Las órdenes del panel van a `send`. Las de la vista, siempre a `core`.
     pub(crate) fn with_sender(
+        spec: PanelSpec,
         core: Arc<CoreHandle>,
         send: impl Fn(Command) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|panel, _| panel.close_program()).detach();
+        let seat = match spec.kind {
+            PanelKind::Session(session) => Some(Seat::new(session)),
+            PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents => None,
+        };
+        let title = seat.as_ref().map_or_else(|| "Terminal".into(), Seat::title);
         Self {
             core,
             send: Rc::new(send),
             settings: Settings::default(),
             focus: cx.focus_handle(),
+            seat,
             program: None,
             folder: None,
             shell: None,
-            title: cx.new(|_| "Terminal".into()),
+            title: cx.new(|_| title),
             title_pause: None,
             place: Rc::default(),
         }
@@ -190,6 +210,10 @@ impl TerminalPanel {
         shell: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
+        // El de la paleta sale debajo de una sesión sin agente.
+        if self.seat.is_some() && self.settings.keybindings != settings.keybindings {
+            cx.notify();
+        }
         self.settings = settings.clone();
         self.shell = shell;
         if let Some(program) = &self.program {
@@ -203,14 +227,33 @@ impl TerminalPanel {
         self.program.as_ref().map(|program| program.terminal)
     }
 
-    /// Si hay algo seleccionado en su pantalla.
-    pub(crate) fn has_selection(&self, cx: &App) -> bool {
-        let program = self.program.as_ref();
+    /// Si ese terminal es suyo: el que se ve o, en una sesión, el que dice la foto.
+    pub(crate) fn owns(&self, terminal: TerminalId) -> bool {
+        let named = self.seat.as_ref().and_then(|seat| seat.known.terminal);
+        self.terminal() == Some(terminal) || named == Some(terminal)
+    }
+
+    /// Si es un terminal que se abrirá en cuanto se pinte con sitio.
+    pub(crate) fn is_unopened(&self) -> bool {
+        self.seat.is_none() && self.program.is_none()
+    }
+
+    /// Si hay algo seleccionado en su pantalla, y se puede leer. El texto lo da el núcleo, y el
+    /// terminal de una sesión que se ha parado está cerrado.
+    pub(crate) fn can_copy(&self, cx: &App) -> bool {
+        let is_open = self
+            .seat
+            .as_ref()
+            .is_none_or(|seat| seat.known.terminal.is_some());
+        let program = self.program.as_ref().filter(|_| is_open);
         program.is_some_and(|program| program.view.read(cx).has_selection())
     }
 
     /// Si hay un programa en marcha, o abriéndose.
     pub(crate) fn is_running(&self) -> bool {
+        if let Some(seat) = &self.seat {
+            return seat.known.is_alive;
+        }
         let program = self.program.as_ref();
         program.is_some_and(|program| program.end.is_none())
     }
@@ -222,8 +265,12 @@ impl TerminalPanel {
         Some((program.view.clone(), self.place.get()))
     }
 
-    /// Dónde está el programa, si es una carpeta en la que se puede abrir otro.
+    /// Dónde está el programa, si es una carpeta en la que se puede abrir otro. La de una
+    /// sesión es la suya, y no la que diga su agente.
     pub(crate) fn folder(&self) -> Option<Folder> {
+        if let Some(seat) = &self.seat {
+            return seat.known.folder.clone().map(Folder::chosen);
+        }
         self.folder.clone().filter(|folder| folder.path.is_some())
     }
 
@@ -257,30 +304,53 @@ impl TerminalPanel {
                     cwd: cwd.clone(),
                     shell: None,
                 }));
-                let (core, settings) = (Arc::clone(&panel.core), &panel.settings);
-                let view = cx.new(|cx| {
-                    TerminalView::new(terminal, Frame::blank(size), core, settings, window, cx)
-                });
-                if panel.focus.is_focused(window) {
-                    view.focus_handle(cx).focus(window, cx);
+                panel.put_view(terminal, Frame::blank(size), window, cx);
+                if let Some(program) = &mut panel.program {
+                    program.cwd = cwd;
                 }
-                panel.program = Some(Program {
-                    terminal,
-                    view,
-                    cwd,
-                    opened: None,
-                    typed: false,
-                    failure: None,
-                    end: None,
-                });
-                cx.notify();
             });
         }
     }
 
+    /// Pone la vista de `terminal`, en lugar de la que hubiera. Si el foco lo tenía ella, o el
+    /// panel, se lo queda la nueva.
+    fn put_view(
+        &mut self,
+        terminal: TerminalId,
+        screen: Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let had_focus = self.target(cx).is_focused(window) || self.focus.is_focused(window);
+        let (core, settings) = (Arc::clone(&self.core), &self.settings);
+        let view = cx.new(|cx| TerminalView::new(terminal, screen, core, settings, window, cx));
+        if had_focus {
+            view.focus_handle(cx).focus(window, cx);
+        }
+        self.program = Some(Program {
+            terminal,
+            view,
+            cwd: None,
+            opened: None,
+            typed: false,
+            failure: None,
+            end: None,
+        });
+        cx.notify();
+    }
+
     /// Está abierto, y se ve así. Llega otra vez si [`Shell`](crate::Shell) se vuelve a
-    /// suscribir.
-    pub(crate) fn opened(&mut self, screen: Frame, cx: &mut Context<Self>) {
+    /// suscribir y, en una sesión, cada vez que se vuelve a ver.
+    pub(crate) fn opened(
+        &mut self,
+        terminal: TerminalId,
+        screen: Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.seat.is_some() {
+            return self.opened_session(terminal, screen, window, cx);
+        }
         let now = cx.background_executor().now();
         let Some(program) = &mut self.program else {
             return;
@@ -301,6 +371,10 @@ impl TerminalPanel {
         let Some(program) = &mut self.program else {
             return Ok(());
         };
+        if self.seat.is_some() {
+            // Ni la carpeta que diga el agente, ni cómo ha acabado: eso lo dice la foto.
+            return (program.view).update(cx, |view, cx| view.apply(update, cx));
+        }
         for event in &update.events {
             if let TermEvent::Cwd(text) = event
                 && let Some(folder) = Folder::parse(text)
@@ -338,6 +412,13 @@ impl TerminalPanel {
         let Some(program) = &self.program else {
             return false;
         };
+        if self.seat.is_some() {
+            // Lo demás de una sesión lo dice la foto, o un aviso.
+            if let Request::ReadText(_) = error.request {
+                program.view.update(cx, |view, _| view.read_failed());
+            }
+            return false;
+        }
         let end = match error.request {
             // Puede ser por la carpeta, que es de otro equipo o ya no está. Sin ella se
             // abre en la del usuario, y si tampoco, es por otra cosa.
@@ -394,14 +475,17 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// El de una sesión no se cierra con su panel: ella sigue.
     fn close_program(&self) {
-        if let Some(terminal) = self.terminal() {
+        if let Some(terminal) = self.terminal().filter(|_| self.seat.is_none()) {
             (self.send)(Command::Close { terminal });
         }
     }
 
     /// Con el programa acabado, Intro abre otro. Uno por pulsación: si también se muere
     /// nada más nacer, dejar la tecla apretada no los abre en bucle.
+    ///
+    /// En una sesión acabada no hace nada: relanzar un agente se pide a propósito.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ended = (self.program.as_ref()).is_some_and(|program| program.end.is_some());
         let key = &event.keystroke;
@@ -411,8 +495,12 @@ impl TerminalPanel {
         }
     }
 
-    /// El título que toca: el que pone el programa; si no, la carpeta; y si no, el shell.
+    /// El título que toca: el que pone el programa; si no, la carpeta; y si no, el shell. El de
+    /// una sesión es su nombre, y nunca el que ponga el agente.
     fn wanted_title(&self, cx: &App) -> SharedString {
+        if let Some(seat) = &self.seat {
+            return seat.title();
+        }
         let program = self.program.as_ref();
         let program = program.map(|program| given(&program.view.read(cx).frame().title));
         let folder = self.folder.as_ref().map(|folder| folder.name.as_str());
@@ -444,8 +532,10 @@ impl TerminalPanel {
     fn set_title(&mut self, cx: &mut Context<Self>) {
         let title = self.wanted_title(cx);
         self.title.update(cx, |shown, cx| {
-            *shown = title;
-            cx.notify();
+            if *shown != title {
+                *shown = title;
+                cx.notify();
+            }
         });
     }
 
@@ -527,7 +617,14 @@ impl Render for TerminalPanel {
                 }
             }))
             .on_key_down(cx.listener(Self::on_key_down));
+        let is_over = self.seat.as_ref().is_some_and(|seat| !seat.known.is_alive);
+        let panel = panel.when(is_over, |panel| {
+            panel.key_context(keys::ENDED_SESSION_CONTEXT)
+        });
         let Some(program) = &self.program else {
+            if self.seat.is_some() {
+                return panel.children(self.session_center(cx));
+            }
             let this = cx.entity();
             let measure = canvas(
                 move |bounds, window, cx| {
@@ -549,5 +646,6 @@ impl Render for TerminalPanel {
         panel
             .child(view)
             .children(end.map(|end| Self::strip(program, end, cx)))
+            .children(self.session_strip(cx))
     }
 }

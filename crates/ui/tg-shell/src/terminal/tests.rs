@@ -8,9 +8,10 @@ use gpui::{
     Bounds, Keystroke, Modifiers, MouseButton, PlatformInput, TestAppContext, VisualTestContext,
     point, px, size,
 };
-use tg_core::Event;
+use gpui_component::Root;
+use tg_core::{Event, SessionCommand};
 use tg_settings::{Binding, LoadedSettings};
-use tg_types::{Axis, LayoutNode, LayoutSpec, PanelKind, PanelSpec, Surface, preset};
+use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, Surface, preset};
 use tg_vt::{CellPixels, CellPos, GridSize};
 
 use super::*;
@@ -19,6 +20,7 @@ use crate::testing::{column, keys, repeat, row, spec, stopped_core, tabs, termin
 use crate::{Panels, Shell};
 
 type Sent = Rc<RefCell<Vec<Command>>>;
+type Orders = Rc<RefCell<Vec<SessionCommand>>>;
 
 /// Lo que miran los tests de los otros módulos.
 impl TerminalPanel {
@@ -44,6 +46,8 @@ impl TerminalPanel {
 struct Host {
     shell: Entity<Shell>,
     above: Pixels,
+    /// Algo a lo que se va con el tabulador, como una fila de la barra de sesiones.
+    stop: FocusHandle,
 }
 
 impl Render for Host {
@@ -53,7 +57,7 @@ impl Render for Host {
             .flex()
             .flex_col()
             .size_full()
-            .child(div().flex_none().h(self.above))
+            .child(div().flex_none().h(self.above).track_focus(&self.stop))
             .child(shell)
     }
 }
@@ -61,7 +65,9 @@ impl Render for Host {
 pub(crate) struct Bench<'a> {
     host: Entity<Host>,
     pub(crate) shell: Entity<Shell>,
+    /// Las órdenes, menos las de las sesiones.
     sent: Sent,
+    orders: Orders,
     /// Lo que ya se ha mirado de `sent`.
     seen: usize,
     pub(crate) cx: &'a mut VisualTestContext,
@@ -113,27 +119,37 @@ impl<'a> Bench<'a> {
     pub(crate) fn new(cx: &'a mut TestAppContext, layout: LayoutSpec) -> Self {
         cx.update(tg_ui::init);
         let sent = Sent::default();
+        let orders = Orders::default();
         let core = stopped_core();
-        let (host, cx) = cx.add_window_view(|window, cx| {
+        // Dentro de la raíz del kit, como en la app: Tab y Mayús+Tab son cosa suya.
+        let mut host = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
             let log = Rc::clone(&sent);
-            let panels = Panels::new().with(PanelKind::Terminal, move |_, _, cx| {
+            let panels = Panels::new().with(PanelKind::Terminal, move |spec, _, cx| {
                 let log = Rc::clone(&log);
                 let send = move |command| log.borrow_mut().push(command);
-                cx.new(|cx| TerminalPanel::with_sender(Arc::clone(&core), send, cx))
+                cx.new(|cx| TerminalPanel::with_sender(spec, Arc::clone(&core), send, cx))
             });
-            let log = Rc::clone(&sent);
-            let send = move |command| log.borrow_mut().push(command);
+            let (log, orders) = (Rc::clone(&sent), Rc::clone(&orders));
+            let send = move |command| match command {
+                Command::Session(order) => orders.borrow_mut().push(order),
+                command => log.borrow_mut().push(command),
+            };
             let surface = Surface::TerminalFirst;
-            Host {
-                shell: cx.new(|cx| Shell::with_sender(send, surface, panels, window, cx)),
-                above: px(0.),
-            }
+            let shell = cx.new(|cx| Shell::with_sender(send, surface, panels, window, cx));
+            let above = px(0.);
+            let stop = cx.focus_handle().tab_stop(true);
+            let made = cx.new(|_| Host { shell, above, stop });
+            host = Some(made.clone());
+            Root::new(made, window, cx)
         });
+        let host = host.unwrap();
         let shell = host.read_with(cx, |host, _| host.shell.clone());
         let mut bench = Self {
             host,
             shell,
             sent,
+            orders,
             seen: 0,
             cx,
         };
@@ -184,6 +200,12 @@ impl<'a> Bench<'a> {
         let new = sent[self.seen..].to_vec();
         self.seen = sent.len();
         new
+    }
+
+    /// Lo que se ha mandado de las sesiones desde la última vez.
+    pub(crate) fn orders(&mut self) -> Vec<SessionCommand> {
+        self.cx.run_until_parked();
+        std::mem::take(&mut self.orders.borrow_mut())
     }
 
     /// Los que se han pedido abrir desde la última vez.

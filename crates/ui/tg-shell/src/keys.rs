@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     Action, App, FocusHandle, InvalidKeystrokeError, KeyBinding, KeyBindingContextPredicate,
-    KeyContext, KeybindingKeystroke, Keymap, NoAction, OperatingSystem, Window,
+    KeyContext, KeybindingKeystroke, Keymap, NoAction, OperatingSystem, Unbind, Window,
 };
 use tg_settings::{Binding, ComboKey, ComboModifiers, KeyCombo, Keybindings};
 
@@ -24,6 +24,9 @@ pub(crate) const PALETTE_CONTEXT: &str = "Palette";
 /// El de un campo de texto de GPUI Kit.
 const FIELD_CONTEXT: &str = "Input";
 
+/// El del panel de una sesión sin agente.
+pub(crate) const ENDED_SESSION_CONTEXT: &str = "EndedSession";
+
 /// Pone los atajos de serie con los de `user` por encima, en lugar de los que hubiera
 /// puesto antes esta función. Los de los demás se quedan como están. Devuelve lo que haya
 /// que decirle al usuario de los suyos.
@@ -31,7 +34,9 @@ const FIELD_CONTEXT: &str = "Input";
 /// Con [`Binding::Unbound`] la tecla deja de ser un atajo y le llega al terminal. Uno con
 /// una acción que no existe es como si no estuviera: el de serie sigue.
 ///
-/// Los que valen van otra vez para el campo de la paleta ([`in_palette`]).
+/// Los que valen van otra vez para el campo de la paleta ([`in_palette`]). Y en una sesión sin
+/// agente, Tab y Mayús+Tab no hacen nada: la raíz de GPUI Kit se llevaría el foco a otra
+/// parte de la ventana a mitad de lo que se estuviera escribiendo.
 pub(crate) fn bind(user: &Keybindings, cx: &mut App) -> Vec<String> {
     let named = |name: &'static str| KeyBindingContextPredicate::Identifier(name.into());
     let window = Rc::new(named(CONTEXT));
@@ -39,11 +44,13 @@ pub(crate) fn bind(user: &Keybindings, cx: &mut App) -> Vec<String> {
         Box::new(named(PALETTE_CONTEXT)),
         Box::new(named(FIELD_CONTEXT)),
     ));
+    let ended = Rc::new(named(ENDED_SESSION_CONTEXT));
     let others = cx.key_bindings();
     let mut bindings: Vec<KeyBinding> = (others.borrow().bindings())
         .filter(|binding| {
             let context = binding.predicate();
-            context.as_ref() != Some(&window) && context.as_ref() != Some(&palette)
+            let is_ours = |ours| context.as_ref() == Some(ours);
+            ![&window, &palette, &ended].into_iter().any(is_ours)
         })
         .cloned()
         .collect();
@@ -79,6 +86,12 @@ pub(crate) fn bind(user: &Keybindings, cx: &mut App) -> Vec<String> {
     let again = in_palette(&ours, &palette, cx);
     bindings.extend(ours.into_iter().map(|(_, binding)| binding));
     bindings.extend(again);
+    let still = [("tab", "root::Tab"), ("shift-tab", "root::TabPrev")];
+    bindings.extend(still.into_iter().filter_map(|(keys, action)| {
+        let (action, context) = (Box::new(Unbind(action.into())), Some(Rc::clone(&ended)));
+        // Que valen lo mira un test.
+        KeyBinding::load(keys, action, context, false, None, cx).ok()
+    }));
 
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
@@ -166,6 +179,26 @@ pub(crate) fn shown(
     cx: &App,
 ) -> Option<String> {
     let binding = window.highest_precedence_binding_for_action_in(action, from)?;
+    let os = cx.platform_info().os;
+    let strokes = binding.keystrokes().iter().map(|one| readable(one, os));
+    Some(strokes.collect::<Vec<_>>().join(" "))
+}
+
+/// El atajo que hace `action` en toda la ventana, lo tenga quien lo tenga el foco, como se lee
+/// en este sistema. A diferencia de [`shown`], no hace falta que se haya pintado nada.
+pub(crate) fn in_window(action: &dyn Action, cx: &App) -> Option<String> {
+    let mut window = KeyContext::default();
+    window.add(CONTEXT);
+    let window = [window];
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let mut bindings = keymap.bindings().rev();
+    let binding = bindings.find(|binding| {
+        let is_it = |one: &KeyBinding| one.action().partial_eq(action);
+        let (found, _) = keymap.bindings_for_input(binding.keystrokes(), &window);
+        // No vale si el usuario le ha dado la tecla a otra acción, o la ha quitado.
+        is_it(binding) && found.first().is_some_and(is_it)
+    })?;
     let os = cx.platform_info().os;
     let strokes = binding.keystrokes().iter().map(|one| readable(one, os));
     Some(strokes.collect::<Vec<_>>().join(" "))

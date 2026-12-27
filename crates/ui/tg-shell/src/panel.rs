@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, Render, Role, SharedString, Styled as _, WeakEntity, Window, div,
 };
 use gpui_component::dock::{BasePanelView, PanelId as DockPanelId, PanelState, TabGroup};
-use tg_types::{PanelId, PanelKind, PanelSpec};
+use tg_types::{PanelKind, PanelSpec};
 use tg_ui::{Theme, sizes};
 
 use crate::convert;
@@ -52,14 +52,24 @@ impl<P: Panel> AnyPanel for Entity<P> {
     }
 }
 
-type Factory = Box<dyn Fn(PanelId, &mut Window, &mut App) -> Box<dyn AnyPanel>>;
+type Factory = Box<dyn Fn(PanelSpec, &mut Window, &mut App) -> Box<dyn AnyPanel>>;
+
+/// Con qué clase de panel se trata: el de una sesión es un terminal más. Lo hace quien hace
+/// los terminales, y entre ellos se heredan el foco y el sitio.
+pub(crate) fn class(kind: PanelKind) -> PanelKind {
+    match kind {
+        PanelKind::Terminal | PanelKind::Session(_) => PanelKind::Terminal,
+        PanelKind::Editor | PanelKind::Agents => kind,
+    }
+}
 
 /// Quién hace la vista de cada panel, por su tipo.
 ///
 /// Un tipo sin nadie que lo haga sale como una zona vacía: hoy, el editor y los
-/// agentes. Los terminales los hace [`TerminalPanel::factory`].
+/// agentes. Los terminales, y las sesiones, los hace [`TerminalPanel::factory`].
 #[derive(Default)]
 pub struct Panels {
+    /// Por su clase ([`class`]).
     factories: HashMap<PanelKind, Factory>,
     /// Las vistas de los paneles de las disposiciones que ya se han puesto, mientras sigan
     /// en alguna de las tres, aunque no sea la que se ve. Por eso un panel es siempre la
@@ -73,9 +83,11 @@ impl Panels {
         Self::default()
     }
 
-    /// Los paneles de tipo `kind` los hace `make`. Se le llama una vez por panel, la
-    /// primera vez que se pone una disposición que lo lleva, y mientras tanto no puede usar
-    /// el [`Shell`](crate::Shell).
+    /// Los paneles de tipo `kind` los hace `make`, que recibe cuál es. Los de una sesión los
+    /// hace quien hace los terminales: es el mismo panel.
+    ///
+    /// Se le llama una vez por panel, la primera vez que se pone una disposición que lo
+    /// lleva, y mientras tanto no puede usar el [`Shell`](crate::Shell).
     ///
     /// También con uno que está detrás de otra pestaña: ese se hace sin pintarlo, así que
     /// no sabe lo que mide hasta que se elige.
@@ -83,10 +95,10 @@ impl Panels {
     pub fn with<P: Panel>(
         mut self,
         kind: PanelKind,
-        make: impl Fn(PanelId, &mut Window, &mut App) -> Entity<P> + 'static,
+        make: impl Fn(PanelSpec, &mut Window, &mut App) -> Entity<P> + 'static,
     ) -> Self {
-        let make: Factory = Box::new(move |id, window, cx| Box::new(make(id, window, cx)));
-        self.factories.insert(kind, make);
+        let make: Factory = Box::new(move |spec, window, cx| Box::new(make(spec, window, cx)));
+        self.factories.insert(class(kind), make);
         self
     }
 
@@ -102,8 +114,8 @@ impl Panels {
             if self.live.contains_key(&spec) {
                 continue;
             }
-            let panel = match self.factories.get(&spec.kind) {
-                Some(make) => make(spec.id, window, cx),
+            let panel = match self.factories.get(&class(spec.kind)) {
+                Some(make) => make(spec, window, cx),
                 None => Box::new(cx.new(|cx| EmptyPanel::new(spec.kind, cx))),
             };
             let terminal = panel.view().downcast::<TerminalPanel>().ok();

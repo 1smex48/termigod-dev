@@ -127,8 +127,8 @@ mod tests {
         let made = Rc::new(RefCell::new(Vec::new()));
         let panels = Panels::new().with(PanelKind::Terminal, {
             let made = Rc::clone(&made);
-            move |id, _, cx| {
-                made.borrow_mut().push(id);
+            move |panel, _, cx| {
+                made.borrow_mut().push(panel.id);
                 cx.new(|cx| Plain(cx.focus_handle()))
             }
         });

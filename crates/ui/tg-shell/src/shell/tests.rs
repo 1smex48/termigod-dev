@@ -160,8 +160,7 @@ impl<'a> Bench<'a> {
             let mut panels = Panels::new();
             for kind in [PanelKind::Terminal, PanelKind::Editor, PanelKind::Agents] {
                 let log = Rc::clone(&log);
-                panels = panels.with(kind, move |id, _, cx| {
-                    let panel = PanelSpec::new(id, kind);
+                panels = panels.with(kind, move |panel, _, cx| {
                     let fake = cx.new(|cx| Fake {
                         panel,
                         focus: cx.focus_handle(),
@@ -263,8 +262,9 @@ impl<'a> Bench<'a> {
         sent.into_iter()
             .filter_map(|command| match command {
                 Command::SaveLayout { surface, layout } => Some((surface, layout)),
-                // La que se ve se apunta siempre al cambiar: tiene su test.
-                Command::SaveSurface { .. } => None,
+                // La que se ve se apunta siempre al cambiar, y de las sesiones se dice siempre
+                // cuáles se ven: tienen sus tests.
+                Command::SaveSurface { .. } | Command::Session(_) => None,
                 other => panic!("{other:?}"),
             })
             .collect()
@@ -460,8 +460,8 @@ fn ida_y_vuelta_por_el_dock(cx: &mut TestAppContext) {
     }
 }
 
-/// Abrir la ventana no quita de lo guardado los paneles de sesión: salen como zonas
-/// vacías, y no se guarda nada hasta que se mueve algo.
+/// Abrir la ventana no quita de lo guardado los paneles de sesión, que hace quien hace los
+/// terminales, y no se guarda nada hasta que se mueve algo.
 #[gpui::test]
 fn los_paneles_de_sesion_no_se_pierden(cx: &mut TestAppContext) {
     let layouts = [
@@ -470,11 +470,11 @@ fn los_paneles_de_sesion_no_se_pierden(cx: &mut TestAppContext) {
             (1, LayoutNode::tabs(0, [session(6, 8)])),
             (1, LayoutNode::tabs(0, [EDITOR])),
         ]),
-        // Sin ningún panel de otra cosa, y dos de la misma sesión.
-        LayoutNode::tabs(0, [session(8, 7)]),
+        // Sin ningún panel de otra cosa. El de una sesión es el mismo en las tres.
+        LayoutNode::tabs(0, [session(5, 7)]),
         column([
-            (1, LayoutNode::tabs(0, [session(9, 7)])),
-            (1, LayoutNode::tabs(0, [session(10, 7)])),
+            (1, LayoutNode::tabs(0, [session(5, 7)])),
+            (1, LayoutNode::tabs(0, [session(10, 9)])),
         ]),
     ]
     .map(spec);
@@ -494,7 +494,7 @@ fn los_paneles_de_sesion_no_se_pierden(cx: &mut TestAppContext) {
     bench.show(Surface::ALL[0]);
     let moved = session(6, 8);
     let title = bench.update(|shell, _, cx| shell.panels.get(moved).unwrap().title(cx));
-    assert_eq!(title, "Sesión");
+    assert_eq!(title, "Panel 6");
     let (from, to) = (bench.title(moved), bench.body(TERMINAL).center());
     bench.drag(from, to);
     let after = spec(row([
@@ -1416,7 +1416,9 @@ fn lo_que_se_hace_con_los_ajustes(cx: &mut TestAppContext) {
     let mut bench = Bench::preset(cx, Surface::TerminalFirst);
     let detects = |bench: &mut Bench, text: &str| {
         bench.event(Event::Settings(Arc::new(read_settings(text))));
-        let sent = std::mem::take(&mut *bench.log.sent.borrow_mut());
+        let mut sent = std::mem::take(&mut *bench.log.sent.borrow_mut());
+        // Con otra letra cambia lo que miden las sesiones: tiene su test.
+        sent.retain(|command| !matches!(command, Command::Session(_)));
         assert!(sent.iter().all(|command| *command == Command::DetectShells));
         sent.len()
     };

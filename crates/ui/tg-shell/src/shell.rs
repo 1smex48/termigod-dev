@@ -21,19 +21,23 @@ use tg_ui::{Theme, motion, sizes};
 use crate::actions::{ACTIONS, Entry, PALETTE};
 use crate::layouts::Layouts;
 use crate::movement::{Fade, Passage};
+use crate::notice::capitalized;
 use crate::panel::Panels;
 use crate::skin::{Dragged, Entering, Skin};
-use crate::terminal::{Finished, TerminalPanel};
+use crate::terminal::{Finished, TerminalPanel, Wish};
 use crate::tree::{self, Place, Side};
 use crate::{convert, keys, notice};
 
 mod leaving;
 mod palette;
+mod sessions;
 #[cfg(test)]
 mod tests;
 
 use leaving::{Gone, Leaving};
 use palette::Open;
+use sessions::Followed;
+pub use sessions::SessionFocused;
 
 /// Los paneles de una ventana, en la disposición de una de las tres superficies.
 ///
@@ -44,6 +48,10 @@ use palette::Open;
 /// Es la única suscripción al núcleo de su ventana: aplica los ajustes, pone los atajos y
 /// reparte a cada [`TerminalPanel`] lo suyo. El tema no se lo pasa al núcleo, que es de
 /// toda la app: eso lo hace quien la arranca, con [`tg_ui::observe_theme`].
+///
+/// De las sesiones de agentes le dice al núcleo cuáles se ven y con qué tamaño nacen, y le pide
+/// que reanude las que estaban en marcha en cuanto sabe lo que mide. Con cuál está el usuario lo
+/// cuenta con [`SessionFocused`].
 pub struct Shell {
     area: Entity<DockArea>,
     layouts: Layouts,
@@ -69,6 +77,7 @@ pub struct Shell {
     asked: Option<&'static Entry>,
     /// La tecla que ha abierto o cerrado la paleta, mientras puede seguir apretada.
     held_key: Option<String>,
+    sessions: Followed,
     /// Cómo se llama el shell que se abre si los ajustes no dicen otro.
     first_shell: Option<SharedString>,
     /// Ya se ha preguntado qué shells hay.
@@ -76,7 +85,7 @@ pub struct Shell {
     core: Option<Arc<CoreHandle>>,
     send: Box<dyn Fn(Command)>,
     events: Option<Task<()>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 5],
 }
 
 /// Algo que ha ido mal y sigue así.
@@ -151,6 +160,12 @@ impl Shell {
             // Si la ventana ya no está, los atajos dan igual.
             _ = this.update(cx, |shell, cx| shell.bind_keys(cx));
         });
+        // Una sesión que se ve con la ventana delante está vista; con la ventana escondida, no
+        // se ve ninguna.
+        let front = cx.observe_window_activation(window, Self::follow);
+        let visible = cx.observe_window_visibility(window, |shell, _, window, cx| {
+            shell.follow(window, cx);
+        });
         let mut shell = Self {
             area,
             layouts: Layouts::new(surface),
@@ -167,12 +182,13 @@ impl Shell {
             key_problems: Vec::new(),
             asked: None,
             held_key: None,
+            sessions: Followed::default(),
             first_shell: None,
             asked_shells: false,
             core: None,
             send: Box::new(send),
             events: None,
-            _subscriptions: [changed, lost, layout],
+            _subscriptions: [changed, lost, layout, front, visible],
         };
         // Los de serie, hasta que se sepan los del usuario.
         shell.bind_keys(cx);
@@ -225,11 +241,12 @@ impl Shell {
     }
 
     /// Cierra un panel: se quita de las tres disposiciones y se suelta su vista. Si es un
-    /// terminal, se cierra, con lo que tenga en marcha y sin preguntar.
+    /// terminal, se cierra, con lo que tenga en marcha y sin preguntar. Si es de una sesión,
+    /// ella sigue como esté.
     ///
     /// Si era el único de una, esa pasa a tener uno nuevo, del tipo que su superficie
     /// pone delante. El foco se queda donde estaba, o pasa a otro cercano si lo tenía el que
-    /// se cierra: a uno de su tipo, si lo hay.
+    /// se cierra: a uno de su clase, si lo hay.
     pub fn close(&mut self, panel: PanelSpec, window: &mut Window, cx: &mut Context<Self>) {
         let Some(before) = self.layouts.current().cloned() else {
             return;
@@ -299,7 +316,7 @@ impl Shell {
     /// Si es un terminal que se abrirá en cuanto se pinte con sitio.
     fn is_unopened(&self, panel: PanelSpec, cx: &App) -> bool {
         let terminal = self.panels.get(panel).and_then(|handle| handle.terminal());
-        terminal.is_some_and(|terminal| terminal.read(cx).terminal().is_none())
+        terminal.is_some_and(|terminal| terminal.read(cx).is_unopened())
     }
 
     /// Hace una acción de la lista.
@@ -366,22 +383,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(beside), Some(spec)) = (self.here(window, cx), self.layouts.current()) else {
+        let Some(beside) = self.here(window, cx) else {
             return;
         };
-        let spec = spec.clone();
         let new = PanelSpec::new(self.layouts.new_id(), PanelKind::Terminal);
-        let spec = match tree::with(&spec, new, beside, place) {
-            Ok(spec) => spec,
-            Err(error) => return self.does_not_fit(&error, cx),
-        };
         let folder = self.panels.get(beside).and_then(|handle| handle.terminal());
         let folder = folder.and_then(|terminal| terminal.read(cx).folder());
-        let commands = self.layouts.change(spec);
-        self.send(commands);
-        self.dismiss(About::Undone, cx);
-        self.arrive(new, cx);
-        self.apply(window, cx);
+        if !self.put(new, beside, place, window, cx) {
+            return;
+        }
         if let Some(terminal) = self.panels.get(new).and_then(|handle| handle.terminal()) {
             let (settings, shell) = (&self.settings.settings, self.shell_name());
             terminal.update(cx, |terminal, cx| {
@@ -389,6 +399,34 @@ impl Shell {
             });
         }
         self.focus(Some(new), window, cx);
+    }
+
+    /// Pone `new` en la disposición que se ve, donde diga `place` visto desde `beside`. Dice si
+    /// se ha puesto: si no cabe, avisa.
+    fn put(
+        &mut self,
+        new: PanelSpec,
+        beside: PanelSpec,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(spec) = self.layouts.current() else {
+            return false;
+        };
+        let spec = match tree::with(spec, new, beside, place) {
+            Ok(spec) => spec,
+            Err(error) => {
+                self.does_not_fit(&error, cx);
+                return false;
+            }
+        };
+        let commands = self.layouts.change(spec);
+        self.send(commands);
+        self.dismiss(About::Undone, cx);
+        self.arrive(new, cx);
+        self.apply(window, cx);
+        true
     }
 
     /// `panel` se acaba de abrir: lo de dentro entra deslizándose.
@@ -413,15 +451,22 @@ impl Shell {
         let (Some(here), Some(spec)) = (self.here(window, cx), self.layouts.current()) else {
             return;
         };
-        let next = tree::turn(spec, here, forward);
-        let Some(panel) = next.and_then(|next| self.panels.get(next)) else {
+        if let Some(next) = tree::turn(spec, here, forward) {
+            self.bring(next, window, cx);
+        }
+    }
+
+    /// Enseña un panel de la disposición que se ve, aunque lo tape otra pestaña, y le da el
+    /// foco.
+    fn bring(&mut self, panel: PanelSpec, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(handle) = self.panels.get(panel) else {
             return;
         };
-        let id = panel.panel_id(cx);
+        let id = handle.panel_id(cx);
         // La elige el dock, como al pulsarla: el subrayado se desliza, y avisa para que se
-        // guarde.
+        // guarde. Si ya es la que se ve, no hace nada.
         (self.area).update(cx, |area, cx| area.select_panel(id, window, cx));
-        self.focus(next, window, cx);
+        self.focus(Some(panel), window, cx);
     }
 
     /// Lleva el foco al panel que hay a ese lado del que lo tiene.
@@ -469,6 +514,7 @@ impl Shell {
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
         cx.notify();
+        self.follow(window, cx);
     }
 
     /// Un terminal nuevo, que todavía no se ha pintado.
@@ -482,7 +528,16 @@ impl Shell {
         let (settings, shell) = (&self.settings.settings, self.shell_name());
         terminal.update(cx, |terminal, cx| {
             terminal.start_in(settings, shell, None, cx);
+            terminal.follow(self.sessions.photo(), window, cx);
         });
+        cx.subscribe_in(
+            terminal,
+            window,
+            move |shell, _, wish: &Wish, window, cx| {
+                shell.grant(panel, *wish, window, cx);
+            },
+        )
+        .detach();
         cx.subscribe_in(
             terminal,
             window,
@@ -509,7 +564,15 @@ impl Shell {
     /// avisa.
     fn on_dock_painted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let measured = self.area.read(cx).bounds().size;
-        if std::mem::replace(&mut self.measured, measured) != measured {
+        let is_resized = std::mem::replace(&mut self.measured, measured) != measured;
+        // Que cambie el foco no lo dice nadie, pero GPUI repinta la ventana entera.
+        let focused = self.focused(window, cx);
+        let is_moved = std::mem::replace(&mut self.sessions.focused, focused) != focused;
+        if is_resized || is_moved {
+            // Se está pintando, y ahora no se puede avisar de nada.
+            cx.defer_in(window, Self::follow);
+        }
+        if is_resized {
             // Una división que está dentro de otra se puede enterar un fotograma más tarde,
             // y no hay más, una dentro de otra, que niveles.
             self.settling = LayoutSpec::MAX_DEPTH;
@@ -523,7 +586,7 @@ impl Shell {
             return;
         };
         let state = self.area.read(cx).dump(cx);
-        if convert::to_spec(&state, Some(spec)).as_ref() != Ok(spec) {
+        if !convert::is_as_told(&state, spec) {
             cx.defer_in(window, Self::apply);
         }
     }
@@ -538,6 +601,8 @@ impl Shell {
         match convert::to_spec(&state, Some(&before)) {
             Ok(after) => {
                 let moved = !tree::same_shape(&before, &after);
+                // La zona de los agentes no se queda más estrecha que su mínimo.
+                let is_as_told = convert::is_as_told(&state, &after);
                 let commands = self.layouts.change(after);
                 self.send(commands);
                 if moved {
@@ -547,6 +612,10 @@ impl Shell {
                     // tamaño saltaría a otras. Se le vuelven a dar.
                     self.apply(window, cx);
                     self.focus(self.dragged.take(), window, cx);
+                } else if is_as_told {
+                    self.follow(window, cx);
+                } else {
+                    self.apply(window, cx);
                 }
             }
             // Lo que no cabe no se podría guardar, y al reabrir faltaría: se deshace.
@@ -568,14 +637,18 @@ impl Shell {
                 self.layouts.answered(surface, true);
                 self.dismiss(About::Stored(surface), cx);
             }
-            Event::Settings(loaded) => self.on_settings(loaded, cx),
+            Event::Settings(loaded) => {
+                self.on_settings(loaded, cx);
+                // Con otra letra, una sesión nueva mide otra cosa.
+                self.follow(window, cx);
+            }
             Event::Shells(shells) => {
                 self.first_shell = shells.into_iter().next().map(|shell| shell.name.into());
                 self.tell_terminals(cx);
             }
             Event::Opened { terminal, screen } => {
                 if let Some(panel) = self.terminal(terminal, cx) {
-                    panel.update(cx, |panel, cx| panel.opened(screen, cx));
+                    panel.update(cx, |panel, cx| panel.opened(terminal, screen, window, cx));
                 }
             }
             Event::Updated { terminal, update } => {
@@ -600,12 +673,15 @@ impl Shell {
             Event::Lost(_) => {
                 let commands = self.layouts.lost();
                 self.send(commands);
+                self.stop_waiting(window, cx);
             }
-            // `LoadSurface` la manda otro, y al pararse el núcleo se cierra la ventana.
-            Event::SurfaceLoaded { .. } | Event::Stopped => {}
-            // Todavía no los pide nadie: las sesiones son de P45 y P46, y elegir la pantalla
-            // principal, de P47 (`docs/plan-hito-2.md`).
-            Event::Sessions(_)
+            Event::Sessions(photo) => self.on_sessions(photo, window, cx),
+            // Al pararse el núcleo se cierra la ventana.
+            Event::Stopped => self.forget_sessions(),
+            // `LoadSurface` la manda otro.
+            Event::SurfaceLoaded { .. }
+            // Son respuestas a lo que pide la barra de sesiones, y a elegir la pantalla
+            // principal, que es de P47 (`docs/plan-hito-2.md`).
             | Event::SessionCreated { .. }
             | Event::WouldLose { .. }
             | Event::Agents(_)
@@ -617,9 +693,7 @@ impl Shell {
     /// El panel de ese terminal, si es de esta ventana.
     fn terminal(&self, terminal: TerminalId, cx: &App) -> Option<Entity<TerminalPanel>> {
         let mut panels = self.panels.terminals();
-        panels
-            .find(|panel| panel.read(cx).terminal() == Some(terminal))
-            .cloned()
+        panels.find(|panel| panel.read(cx).owns(terminal)).cloned()
     }
 
     fn on_settings(&mut self, loaded: Arc<LoadedSettings>, cx: &mut Context<Self>) {
@@ -691,6 +765,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.layouts.loaded(surface, layout) {
+            let commands = self.layouts.drop_repeated_sessions();
+            self.send(commands);
             self.apply(window, cx);
             self.focus_front(window, cx);
         }
@@ -709,13 +785,21 @@ impl Shell {
             }
             // Una ya estaba leída, y la otra la pide quien abre la ventana.
             Request::LoadLayout(_) | Request::LoadSurface => {}
+            request if request.session().is_some() || request == Request::LoadSessions => {
+                if self.on_session_error(error, window, cx) {
+                    self.tell(error, cx);
+                }
+            }
             request => {
                 if let Some(terminal) = request.terminal() {
                     // Uno que ya no está es una orden que se ha cruzado con su cierre.
                     let Some(panel) = self.terminal(terminal, cx) else {
                         return;
                     };
-                    if panel.update(cx, |panel, cx| panel.failed(error, cx)) || error.gone {
+                    let is_told = panel.update(cx, |panel, cx| panel.failed(error, cx));
+                    // Copiar es lo único que se echa de menos de uno cerrado: el de una sesión
+                    // que se ha parado se sigue viendo.
+                    if is_told || (error.gone && !matches!(request, Request::ReadText(_))) {
                         return;
                     }
                 }
@@ -874,14 +958,6 @@ impl Shell {
             .text_color(quiet.blend(lit.opacity(hover)))
             .child(Icon::new(IconName::Close).with_size(sizes::ICON_SMALL))
     }
-}
-
-/// El texto, con su primera letra en mayúscula.
-fn capitalized(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }
 
 impl Render for Shell {

@@ -6,6 +6,8 @@ use tg_types::{
     TabGroup,
 };
 
+use crate::panel::class;
+
 /// El total que se reparten los pesos que se calculan: con uno así, lo que se redondea
 /// en una ventana de 4K es menos de medio píxel.
 const WEIGHTS_TOTAL: f64 = 10_000.;
@@ -95,13 +97,26 @@ fn shown_in(node: &LayoutNode) -> impl Iterator<Item = PanelSpec> {
 }
 
 /// El panel que se lleva el foco al poner la disposición de `surface`: el primero a la
-/// vista del tipo que esa superficie pone delante, y si no hay, el primero a la vista.
+/// vista de la clase que esa superficie pone delante, y si no hay, el primero a la vista.
 ///
 /// Uno tapado por otra pestaña no se saca: la disposición vuelve como se dejó.
 pub(crate) fn front(spec: &LayoutSpec, surface: Surface) -> Option<PanelSpec> {
     shown(spec)
-        .find(|panel| panel.kind == surface.front())
+        .find(|panel| class(panel.kind) == surface.front())
         .or_else(|| shown(spec).next())
+}
+
+/// Dónde se abre el panel de una sesión, y visto desde cuál: en una pestaña junto al que
+/// tiene el foco, si es de una sesión o un terminal; si no, junto a la primera sesión a la
+/// vista, o junto al primer terminal; y si no hay ninguno, a la derecha del último panel.
+pub(crate) fn home(spec: &LayoutSpec, focused: Option<PanelSpec>) -> Option<(PanelSpec, Place)> {
+    let is_kin = |panel: &PanelSpec| class(panel.kind) == PanelKind::Terminal;
+    let is_session = |panel: &PanelSpec| matches!(panel.kind, PanelKind::Session(_));
+    let beside = (focused.filter(is_kin))
+        .or_else(|| shown(spec).find(is_session))
+        .or_else(|| shown(spec).find(is_kin));
+    let last = || Some((shown(spec).last()?, Place::Right));
+    beside.map(|beside| (beside, Place::Tab)).or_else(last)
 }
 
 /// Si las dos tienen los mismos paneles en los mismos sitios, aunque no midan lo mismo ni
@@ -127,7 +142,7 @@ pub(crate) fn same_shape(a: &LayoutSpec, b: &LayoutSpec) -> bool {
 /// La disposición sin ese panel. `None` si era el único.
 ///
 /// Si se va con él su grupo, lo que ocupaba es para el que tenga al lado en su división,
-/// si en él se ve un panel de su tipo: el de antes o, si no, el de después. Los demás no se
+/// si en él se ve un panel de su clase: el de antes o, si no, el de después. Los demás no se
 /// mueven, y así cerrar lo que se acaba de abrir al dividir lo deja todo como estaba. Si no
 /// hay ninguno, se lo reparten los de la división, en la proporción que tenían.
 pub(crate) fn without(spec: &LayoutSpec, panel: PanelSpec) -> Option<LayoutSpec> {
@@ -163,11 +178,12 @@ pub(crate) fn without(spec: &LayoutSpec, panel: PanelSpec) -> Option<LayoutSpec>
             }
         }
     }
-    /// Le da `weight` al hijo de antes de `next` o a él, si se ve en ellos uno de ese tipo.
+    /// Le da `weight` al hijo de antes de `next` o a él, si se ve en ellos uno de esa clase.
     fn give(children: &mut [SplitChild], next: usize, weight: u16, kind: PanelKind) {
         let is_kin = |at: &usize| {
             let child = children.get(*at);
-            child.is_some_and(|child| shown_in(&child.node).any(|one| one.kind == kind))
+            let is_kin = |one: PanelSpec| class(one.kind) == class(kind);
+            child.is_some_and(|child| shown_in(&child.node).any(is_kin))
         };
         let before = next.checked_sub(1).filter(is_kin);
         let Some(heir) = before.or_else(|| Some(next).filter(is_kin)) else {
@@ -334,8 +350,8 @@ pub(crate) fn turn(spec: &LayoutSpec, panel: PanelSpec, forward: bool) -> Option
 }
 
 /// Una disposición con la forma de `shape` y los paneles de `known`: en el sitio de cada
-/// panel de `shape` van, en pestañas, todos los de su tipo. El de un tipo del que no hay
-/// ninguno lo da `missing`. A la vista queda `front`, si está, y si no, el primero.
+/// panel de `shape` van, en pestañas, todos los de su clase. El de una clase de la que no
+/// hay ninguno lo da `missing`. A la vista queda `front`, si está, y si no, el primero.
 pub(crate) fn fill(
     shape: &LayoutSpec,
     known: &[PanelSpec],
@@ -360,7 +376,8 @@ pub(crate) fn fill(
                 let mut panels = Vec::new();
                 for PanelSpec { kind, .. } in &old.panels {
                     let before = panels.len();
-                    panels.extend(known.extract_if(.., |panel| panel.kind == *kind));
+                    let is_kin = |panel: &mut PanelSpec| class(panel.kind) == class(*kind);
+                    panels.extend(known.extract_if(.., is_kin));
                     if panels.len() == before {
                         panels.push(missing(*kind));
                     }
@@ -375,7 +392,7 @@ pub(crate) fn fill(
 }
 
 /// A quién le toca el foco cuando se cierra `closed`, que estaba en `before`: al que queda
-/// a la vista en su grupo. Si no queda grupo, al más cercano de su tipo en el orden de
+/// a la vista en su grupo. Si no queda grupo, al más cercano de su clase en el orden de
 /// [`groups`]: al cerrar un terminal se sigue escribiendo en otro. Si no hay ninguno, al
 /// más cercano sin más. Entre dos igual de cerca, al de antes, que es desde el que se abren
 /// los nuevos.
@@ -394,7 +411,7 @@ pub(crate) fn heir(
     let far = |(at, panel): &(usize, PanelSpec)| {
         let is_after = *at >= index;
         let between = if is_after { at - index } else { index - at - 1 };
-        (panel.kind != closed.kind, between, is_after)
+        (class(panel.kind) != class(closed.kind), between, is_after)
     };
     let heir = shown(after).enumerate().min_by_key(far);
     heir.map(|(_, panel)| panel)
@@ -406,7 +423,7 @@ mod tests {
     use tg_types::{PanelId, PanelKind, preset};
 
     use super::*;
-    use crate::testing::{Random, column, row, spec, tabs, terminal};
+    use crate::testing::{Random, column, row, session, spec, tabs, terminal};
 
     fn panel(id: u64, kind: PanelKind) -> PanelSpec {
         PanelSpec::new(PanelId::new(id), kind)
@@ -770,6 +787,75 @@ mod tests {
             ],
         );
         assert_eq!(now, spec(expected));
+    }
+
+    /// Una sesión cuenta como un terminal: hereda y deja en herencia el foco y el sitio, se
+    /// lo lleva al poner una disposición, y vuelve a la de fábrica con los terminales.
+    #[test]
+    fn una_sesion_cuenta_como_un_terminal() {
+        let alone = |panel| LayoutNode::tabs(0, [panel]);
+        let before = spec(row([
+            (1, one(1, Editor)),
+            (1, tabs(0, [2])),
+            (1, alone(session(3, 7))),
+            (1, one(4, Agents)),
+        ]));
+        for (closed, heir_of) in [(session(3, 7), terminal(2)), (terminal(2), session(3, 7))] {
+            let after = without(&before, closed).unwrap();
+            assert_eq!(heir(&before, &after, closed), Some(heir_of));
+            let rest = spec(row([
+                (2500, one(1, Editor)),
+                (5000, alone(heir_of)),
+                (2500, one(4, Agents)),
+            ]));
+            assert_eq!(after, rest);
+        }
+
+        let only = spec(row([(1, one(1, Editor)), (1, alone(session(3, 7)))]));
+        assert_eq!(front(&only, Surface::TerminalFirst), Some(session(3, 7)));
+
+        let known = [session(8, 7), panel(9, Editor), terminal(1), session(5, 6)];
+        let agents = panel(20, Agents);
+        let front = Some(session(5, 6));
+        let now = fill(&preset(Surface::TerminalFirst), &known, front, |_| agents);
+        let together = LayoutNode::tabs(2, [session(8, 7), terminal(1), session(5, 6)]);
+        let expected = spec(row([
+            (18, alone(agents)),
+            (52, together),
+            (30, one(9, Editor)),
+        ]));
+        assert_eq!(now, Ok(expected));
+    }
+
+    #[test]
+    fn una_sesion_se_abre_junto_a_las_suyas() {
+        let sessions = |active| LayoutNode::tabs(active, [terminal(3), session(4, 7)]);
+        let mixed = |active| {
+            spec(row([
+                (1, one(1, Agents)),
+                (1, tabs(0, [2])),
+                (1, sessions(active)),
+                (1, one(5, Editor)),
+            ]))
+        };
+        let editor = panel(5, Editor);
+        for (active, focused, beside) in [
+            (1, Some(terminal(2)), terminal(2)),
+            (1, Some(session(4, 7)), session(4, 7)),
+            // Desde la zona de los agentes, el editor o ningún sitio: con las otras sesiones.
+            (1, Some(panel(1, Agents)), session(4, 7)),
+            (1, Some(editor), session(4, 7)),
+            (1, None, session(4, 7)),
+            // Una tapada no cuenta: con el primer terminal que se vea.
+            (0, None, terminal(2)),
+        ] {
+            let found = home(&mixed(active), focused);
+            assert_eq!(found, Some((beside, Place::Tab)), "{active} {focused:?}");
+        }
+        let without = spec(row([(1, one(1, Agents)), (1, one(5, Editor))]));
+        for focused in [None, Some(panel(1, Agents))] {
+            assert_eq!(home(&without, focused), Some((editor, Place::Right)));
+        }
     }
 
     /// Poner un panel en cualquier disposición, donde sea: están los de antes, en el mismo

@@ -8,8 +8,12 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use gpui::{App, KeyDownEvent, Keystroke, PlatformInput, Window};
+use tg_core::session::{Access, AgentId, Can, GitInfo, Phase, SessionInfo, Sessions, Stopped};
 use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme, WorktreesRoot};
-use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId};
+use tg_types::{
+    Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, SessionState,
+    TerminalId,
+};
 use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
 
 use crate::actions::ACTIONS;
@@ -109,9 +113,81 @@ pub(crate) fn terminal(id: u64) -> PanelSpec {
 }
 
 /// El panel `id`, de la sesión `session`.
-pub(crate) fn session(id: u64, session: u64) -> PanelSpec {
+pub(crate) const fn session(id: u64, session: u64) -> PanelSpec {
     let kind = PanelKind::Session(SessionId::new(session));
     PanelSpec::new(PanelId::new(id), kind)
+}
+
+/// La sesión `id` en esa fase, con lo que el núcleo deja hacer en ella. En marcha y acabada
+/// tiene terminal, que lleva el número de la sesión.
+pub(crate) fn info(id: u64, phase: Phase) -> SessionInfo {
+    let is_ended = matches!(phase, Phase::Agent(SessionState::Ended { .. }));
+    let can = match &phase {
+        Phase::Creating | Phase::Starting => Can {
+            stop: true,
+            ..Can::default()
+        },
+        Phase::Agent(_) if !is_ended => Can {
+            stop: true,
+            archive: true,
+            ..Can::default()
+        },
+        Phase::Stopped(Stopped::Interrupted) => Can {
+            remove: true,
+            ..Can::default()
+        },
+        Phase::Agent(_) | Phase::Stopped(_) => Can {
+            resume: true,
+            archive: true,
+            remove: true,
+            ..Can::default()
+        },
+    };
+    let folder = if cfg!(windows) {
+        r"C:\a\tarea"
+    } else {
+        "/a/tarea"
+    };
+    SessionInfo {
+        id: SessionId::new(id),
+        name: format!("Tarea {id}"),
+        agent: AgentId::new("claude-code").unwrap(),
+        agent_name: "Claude Code".to_owned(),
+        project: folder.into(),
+        folder: Some(folder.into()),
+        own_folder: false,
+        is_working: phase == Phase::Agent(SessionState::Working),
+        terminal: matches!(phase, Phase::Agent(_)).then_some(TerminalId::new(id)),
+        phase,
+        since: None,
+        archived: false,
+        opening: None,
+        version: None,
+        git: GitInfo::default(),
+        can,
+    }
+}
+
+/// Una sesión con su agente en ese estado.
+pub(crate) fn agent(id: u64, state: SessionState) -> SessionInfo {
+    info(id, Phase::Agent(state))
+}
+
+/// La foto de estas sesiones, que son de esta app.
+pub(crate) fn photo(list: impl Into<Vec<SessionInfo>>) -> Sessions {
+    let list = list.into();
+    let waits = |session: &&SessionInfo| {
+        matches!(
+            session.phase,
+            Phase::Agent(SessionState::NeedsAnswer { .. })
+        )
+    };
+    Sessions {
+        access: Access::Own,
+        waiting: list.iter().filter(waits).map(|one| one.id).collect(),
+        list,
+        ..Sessions::default()
+    }
 }
 
 /// Un grupo de terminales.

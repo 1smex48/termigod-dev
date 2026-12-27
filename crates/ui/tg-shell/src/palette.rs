@@ -30,8 +30,8 @@ use crate::{keys, search};
 #[cfg(test)]
 mod tests;
 
-/// Lo que mide de ancho. Es una propuesta: `docs/identidad-visual.md` no lo dice.
-const WIDTH: Pixels = px(480.);
+/// Lo que mide de ancho, y como mucho lo que dice un panel sin pantalla. Es una propuesta: `docs/identidad-visual.md` no lo dice.
+pub(crate) const WIDTH: Pixels = px(480.);
 
 /// Las filas que se ven a la vez. Las demás, desplazando la lista. También es una propuesta.
 const ROWS: f32 = 10.;

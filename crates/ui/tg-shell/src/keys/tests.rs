@@ -48,6 +48,9 @@ const TYPING: &[&str] = &["Root", "Shell", "Terminal running"];
 /// Con el foco en el campo de la paleta.
 const SEARCHING: &[&str] = &["Root", "Shell", "Palette", "Input"];
 
+/// Los que dejan quietos Tab y Mayús+Tab en una sesión sin agente.
+const STILL: usize = 2;
+
 /// Los que van también para la paleta, cada uno con el que tapa lo del campo.
 fn in_palette_too() -> usize {
     2 * ACTIONS.iter().filter(|entry| !entry.by_view).count()
@@ -154,7 +157,7 @@ fn los_de_serie_y_los_del_usuario(cx: &mut TestAppContext) {
         // Al quitarlos vuelven los de serie, y no queda ni rastro.
         let count = |cx: &App| cx.key_bindings().borrow().bindings().len();
         bind(&Keybindings::default(), cx);
-        assert_eq!(count(cx), ACTIONS.len() + in_palette_too());
+        assert_eq!(count(cx), ACTIONS.len() + in_palette_too() + STILL);
         assert_eq!(does(close.keys(), TYPING, cx), ["shell::ClosePanel"]);
         assert_eq!(does("ctrl+alt+f9", TYPING, cx), [""; 0]);
     });
@@ -203,7 +206,7 @@ fn los_de_los_demas_siguen(cx: &mut TestAppContext) {
         }
         assert_eq!(
             cx.key_bindings().borrow().bindings().len(),
-            3 + ACTIONS.len() + in_palette_too() + 1 + 2
+            3 + ACTIONS.len() + in_palette_too() + STILL + 1 + 2
         );
         let quiet = &["Root", "Shell", "Terminal"];
         assert_eq!(does("ctrl+c", quiet, cx), ["tests::FromKit"]);

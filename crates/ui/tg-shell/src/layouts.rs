@@ -4,7 +4,9 @@
 //! mandarle al núcleo.
 
 use tg_core::Command;
-use tg_types::{LayoutError, LayoutNode, LayoutSpec, PanelId, PanelSpec, Surface, preset};
+use tg_types::{
+    LayoutError, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, Surface, preset,
+};
 
 use crate::tree;
 
@@ -106,6 +108,37 @@ impl Layouts {
         self.current().is_some()
     }
 
+    /// Los paneles de las tres, primero los de la que se ve. Uno que está en varias sale
+    /// varias veces.
+    fn all(&self) -> impl Iterator<Item = PanelSpec> {
+        let active = self.active as usize;
+        let others = (0..self.slots.len()).filter(move |slot| *slot != active);
+        let slots = std::iter::once(active).chain(others);
+        let specs = slots.filter_map(|slot| self.slots[slot].spec.as_ref());
+        specs.flat_map(|spec| spec.panels().copied())
+    }
+
+    /// El panel de esa sesión, si está en alguna de las tres.
+    pub(crate) fn panel_of(&self, session: SessionId) -> Option<PanelSpec> {
+        self.all()
+            .find(|panel| panel.kind == PanelKind::Session(session))
+    }
+
+    /// Deja un solo panel por sesión: su terminal no se puede enseñar en dos vistas a la vez.
+    /// Solo puede haber más en un archivo tocado a mano, y hay que llamarla al tener leídas
+    /// las tres.
+    pub(crate) fn drop_repeated_sessions(&mut self) -> Vec<Command> {
+        let mut commands = Vec::new();
+        for panel in self.all().collect::<Vec<_>>() {
+            if let PanelKind::Session(session) = panel.kind
+                && self.panel_of(session).is_some_and(|kept| kept != panel)
+            {
+                commands.extend(self.close(panel));
+            }
+        }
+        commands
+    }
+
     /// Cambia de superficie.
     pub(crate) fn show(&mut self, surface: Surface) -> Vec<Command> {
         self.active = surface;
@@ -176,7 +209,7 @@ impl Layouts {
     /// Devuelve la que se ve a la de fábrica, con todos sus paneles: ver [`tree::fill`].
     /// Con `front` a la vista, si está en ella. No cambia nada si no cabe.
     ///
-    /// Del tipo del que no quede ninguno se pone el de otra superficie, que en las de
+    /// De la clase de la que no quede ninguno se pone el de otra superficie, que en las de
     /// fábrica son los mismos en las tres. Si no hay, o su número ya es de otro panel de
     /// esta, uno nuevo.
     pub(crate) fn reset(&mut self, front: Option<PanelSpec>) -> Result<Vec<Command>, LayoutError> {
@@ -230,10 +263,8 @@ impl Layouts {
 
 #[cfg(test)]
 mod tests {
-    use tg_types::PanelKind;
-
     use super::*;
-    use crate::testing::{row, spec, tabs, terminal};
+    use crate::testing::{row, session, spec, tabs, terminal};
 
     const FRONT: Surface = Surface::TerminalFirst;
 
@@ -383,6 +414,39 @@ mod tests {
             assert!(!kinds.contains(&PanelKind::Editor));
         }
         assert!(layouts.close(editor).is_empty());
+    }
+
+    /// Dos paneles de la misma sesión, en la misma disposición o en dos, son uno. El que se
+    /// queda es el de la que se ve.
+    #[test]
+    fn una_sesion_no_tiene_dos_paneles() {
+        let mut layouts = Layouts::new(Surface::EditorFirst);
+        let one = |panel| LayoutNode::tabs(0, [panel]);
+        let twice = row([
+            (1, one(session(8, 7))),
+            (1, one(session(9, 7))),
+            (1, one(session(5, 6))),
+        ]);
+        layouts.loaded(Surface::EditorFirst, Some(spec(twice)));
+        layouts.loaded(FRONT, Some(spec(one(session(9, 7)))));
+        let both = LayoutNode::tabs(1, [terminal(1), session(10, 7)]);
+        layouts.loaded(Surface::AgentsFirst, Some(spec(both)));
+
+        let commands = layouts.drop_repeated_sessions();
+        assert_eq!(layouts.panel_of(SessionId::new(7)), Some(session(8, 7)));
+        assert_eq!(layouts.panel_of(SessionId::new(6)), Some(session(5, 6)));
+        assert_eq!(layouts.panel_of(SessionId::new(1)), None);
+        let now = |layouts: &Layouts| -> Vec<_> {
+            layouts.current().unwrap().panels().copied().collect()
+        };
+        assert_eq!(now(&layouts), [session(8, 7), session(5, 6)]);
+        layouts.show(Surface::AgentsFirst);
+        assert_eq!(now(&layouts), [terminal(1)]);
+        // Se quedaba sin ninguno.
+        layouts.show(FRONT);
+        assert_eq!(now(&layouts), [terminal(11)]);
+        assert_eq!(commands.len(), 3);
+        assert!(layouts.drop_repeated_sessions().is_empty());
     }
 
     #[test]

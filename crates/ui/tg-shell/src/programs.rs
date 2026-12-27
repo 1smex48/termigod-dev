@@ -31,6 +31,8 @@ use crate::palette::Palette;
 use crate::testing::{LIMIT, core_config, keys, next_event, repeat, row, spec, tabs};
 use crate::{Panels, Shell, TerminalPanel};
 
+mod sessions;
+
 /// La mitad de lo que vive `fake-agent`, para que uno que nadie mata no haga pasar un test
 /// por acabar solo.
 const _: () = assert!(LIMIT.as_millis() * 2 <= LIFETIME_MS as u128);
@@ -136,8 +138,12 @@ impl Drop for Stop {
 impl<'a> Bench<'a> {
     /// Con `layout` en la primera superficie. Vuelve cuando se ven las tres.
     fn open(cx: &'a mut TestAppContext, home: &Home, layout: LayoutSpec) -> Self {
+        Self::open_with(cx, home.config(), layout)
+    }
+
+    fn open_with(cx: &'a mut TestAppContext, config: CoreConfig, layout: LayoutSpec) -> Self {
         cx.update(tg_ui::init);
-        let core = Arc::new(CoreHandle::start(home.config()).unwrap());
+        let core = Arc::new(CoreHandle::start(config).unwrap());
         let events = core.subscribe();
         core.send(Command::SaveLayout {
             surface: Surface::TerminalFirst,
@@ -194,13 +200,16 @@ impl<'a> Bench<'a> {
 
     /// Lo que se ve en todos los paneles, para cuando algo falla.
     fn screens(&mut self) -> String {
-        let panels = self.panels();
+        let mut panels = self.panels();
+        panels.retain(|panel| panel.kind != PanelKind::Agents);
         let screens = panels.iter().map(|panel| {
             let (ended, title) = (self.ended(*panel), self.raw_title(*panel));
-            let text = self.text(*panel);
-            format!("{panel:?} ({ended:?}, {title:?}):\n{text}\n")
+            let (text, says) = (self.text(*panel), self.read(*panel, TerminalPanel::says));
+            format!("{panel:?} ({ended:?}, {says:?}, {title:?}):\n{text}\n")
         });
-        screens.collect()
+        let screens: String = screens.collect();
+        let notices = self.update(|shell, _, _| shell.notice_texts());
+        format!("{notices:?}\n{screens}")
     }
 
     fn release(&mut self, key: &'static str) {
@@ -411,6 +420,9 @@ impl<'a> Bench<'a> {
     }
 }
 
+/// Cómo se llama un `fake-agent`, también cuando hace de agente.
+const NAMES: [&str; 4] = ["fake-agent", "claude", "codex", "opencode"];
+
 /// Si ese `fake-agent` sigue vivo. Mira también el nombre, porque el sistema puede haberle
 /// dado el número a otro.
 fn is_alive(pid: u32) -> bool {
@@ -429,7 +441,7 @@ fn is_alive(pid: u32) -> bool {
     let output = command.output().unwrap();
     let line = String::from_utf8_lossy(&output.stdout);
     // En Unix, uno que ha acabado y que nadie ha recogido todavía sale con Z.
-    !line.starts_with('Z') && line.contains("fake-agent")
+    !line.starts_with('Z') && NAMES.iter().any(|name| line.contains(name))
 }
 
 #[track_caller]
