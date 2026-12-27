@@ -1514,3 +1514,15 @@ Es el «job de entrada aleatoria» del punto 6 de «Decisiones (2026-12-17)». L
 6. **Lo que no ve.** Un error de memoria que no cambie nada de lo que se ve ni mate el proceso: no hay ningún detector de memoria por medio. Ni los colores por defecto ni el tema, que no cambian durante el guion. Y en el trabajo nocturno solo se prueba la biblioteca de Linux, la que compilamos; la DLL de Windows, cuando alguien lo lanza en Windows. La primera vez fue el mismo 2026-12-26, 30 minutos: 116.278 vueltas sin ningún fallo *[medido]*.
 
 **Para revertir** los arreglos, quitar `mend_halves` y `Found::EraseAbove`. Se revisa si cambia la versión de libghostty.
+
+## Decisiones (2026-12-27), las dependencias de Ghostty
+
+Lo decidió un agente por delegación del usuario.
+
+**`cargo xtask build-ghostty` baja también las dependencias de Ghostty**, con `curl`, con su tamaño y su SHA-256 fijados, y se las da a Zig con `zig fetch`. Hasta ahora las bajaba Zig al compilar.
+
+- **Qué pasaba.** El 2026-12-27, al compilar sin caché en `ubuntu-24.04` y en `macos-15`, `zig build` se cayó en los dos al cabo de minuto y medio, con `General protection exception` y con `Segmentation fault at address 0xaaaaaaaaaaaaaaaa`, y nada más. El 2026-12-20 el mismo Zig había compilado el mismo commit sin problemas.
+- **La causa.** `translate_c`, una de las dependencias, pide otra, `aro`, con git a Codeberg. Desde los runners, la parte de git de Codeberg tardaba 30 segundos en contestar un 504 o cortaba a medias, y Zig 0.17.0 no sabe acabar bien cuando le falla una descarga. *[Medido con `curl` desde los dos sistemas; que Zig se caiga por eso está deducido: sin pedir nada a Codeberg no se cae.]*
+- **No era** el servidor de Ghostty, que contesta a `curl` en 0,2 segundos desde los tres sistemas, ni que hubiera varias descargas a la vez: con `-j1` también se caía.
+- **`aro` va la primera** y con la copia que guarda Ghostty en su propio servidor. Su `hash` es el mismo, así que cuando Zig busca la de `translate_c` ya la tiene.
+- **Lo que se gana, además**: todo lo que se ejecuta al compilar está ahora fijado aquí con su SHA-256, y sale de tres hosts conocidos. Si a la lista le faltara una dependencia, al cambiar de commit por ejemplo, Zig la bajaría él, como antes.

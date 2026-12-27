@@ -115,8 +115,7 @@ jobs:
           restore-keys: |
             ghostty-vt-${{ runner.os }}-${{ runner.arch }}-
 
-      # La segunda guarda la caché global de Zig, con lo que Zig bajó de las dependencias de
-      # Ghostty. Solo sirve para compilar, así que ni se baja ni se guarda cuando la biblioteca
+      # La segunda guarda la caché global de Zig, donde están las dependencias de Ghostty. Solo sirve para compilar, así que ni se baja ni se guarda cuando la biblioteca
       # llegó con su clave exacta. Con otra clave recupera la anterior: Zig guarda cada cosa
       # por su hash, así que crece sobre todo al compilar con otro Zig o con otro commit.
       - name: Caché de Zig
@@ -128,10 +127,10 @@ jobs:
           restore-keys: |
             zig-cache-${{ runner.os }}-${{ runner.arch }}-
 
-      # Baja Zig de ziglang.org y el código de Ghostty de github.com, compila y deja la
-      # biblioteca estática en target/native/. Lo que la caché trajo bien no se vuelve a
-      # compilar. Ejecuta lo que baja: Zig, el build.zig de Ghostty y las dependencias de su
-      # build.zig.zon, que Zig baja y comprueba con los hashes de ese archivo.
+      # Baja Zig de ziglang.org, el código de Ghostty de github.com y sus cinco dependencias de
+      # deps.files.ghostty.org, compila y deja la biblioteca estática en target/native/. Lo que
+      # la caché trajo bien no se vuelve a compilar. Ejecuta lo que baja: Zig, el build.zig de
+      # Ghostty y esas dependencias, que Zig comprueba también con sus propios hashes.
       - name: Compilar libghostty-vt
         if: runner.os != 'Windows'
         run: ./target/debug/xtask build-ghostty

@@ -40,7 +40,13 @@
 //! 3. `zig version` tiene que decir la versión fijada.
 //! 4. Se trae con `git` solo el commit fijado de Ghostty, y `HEAD` tiene que
 //!    ser ese commit. Su `LICENSE` tiene que ser la fijada.
-//! 5. Se compila con `zig build` (ver `build_arguments`).
+//! 5. Se bajan con `curl` las cinco dependencias que usa (ver
+//!    `dependencies`), con su tamaño y su SHA-256 fijados, y se le dan a Zig
+//!    ya en el disco; el hash que les calcula él tiene que ser también el
+//!    fijado. Podría bajarlas él, pero una la pide con git a Codeberg, y si
+//!    Codeberg no contesta Zig se cae sin decir por qué (nota 0004,
+//!    «Decisiones (2026-12-27), las dependencias de Ghostty»). Después se
+//!    compila con `zig build` (ver `build_arguments`).
 //! 6. Lo compilado se comprueba: cada cabecera con su SHA-256 fijado y
 //!    ninguna de más, y la biblioteca, que tiene que empezar como un archivo
 //!    `ar`.
@@ -50,8 +56,9 @@
 //!    compilado, se borra siempre.
 //!
 //! A diferencia de `fetch-native`, este comando ejecuta lo que baja: Zig, el
-//! `build.zig` de Ghostty y lo que Zig baja con él, las dependencias de su
-//! `build.zig.zon`, que Zig comprueba con los hashes que fija ese archivo.
+//! `build.zig` de Ghostty y sus dependencias, que Zig comprueba además con los
+//! hashes que fija su `build.zig.zon`. Si a esa lista le faltara una, la
+//! bajaría él.
 //! Por eso solo se lanza en los runners de CI de Linux y de macOS: en la
 //! máquina del usuario, que es Windows, no hace nada (nota 0004, punto 7 de
 //! «Decisiones (2026-12-17)»).
@@ -104,6 +111,74 @@ pub const SOURCE_URL: &str = "https://github.com/ghostty-org/ghostty.git";
 pub const SOURCE_TAG: &str = "vt-1.0.2";
 pub const SOURCE_COMMIT: &str = "573c4a21e02311ae87844af26b6a7a179f82858e";
 
+/// El único host del que se bajan las dependencias de Ghostty.
+pub const DEPENDENCY_HOSTS: [&str; 1] = ["deps.files.ghostty.org"];
+
+/// Una dependencia de Ghostty.
+#[derive(Debug, Clone)]
+pub struct Dependency {
+    /// De dónde se baja. Tiene que pasar `allowed_url_in` con
+    /// `DEPENDENCY_HOSTS`.
+    pub url: &'static str,
+    /// Cuántos bytes tiene. Es también el máximo que se descarga.
+    pub size: u64,
+    /// Su SHA-256, que se comprueba antes de escribirla y de dársela a Zig.
+    pub sha256: &'static str,
+    /// Cómo la nombra Zig, por lo que lleva dentro: es el `hash` del
+    /// `build.zig.zon` que la pide.
+    pub hash: &'static str,
+}
+
+impl Dependency {
+    /// El nombre de su archivo: el de la dirección.
+    fn file_name(&self) -> &'static str {
+        self.url.rsplit('/').next().unwrap_or(self.url)
+    }
+}
+
+/// Las que usa libghostty-vt en `SOURCE_COMMIT`: `uucode`, de su
+/// `build.zig.zon`, y las de `pkg/translate-c`, `pkg/highway` y `pkg/wuffs`.
+/// `aro` es de `translate_c`, que la pide con git a Codeberg; aquí va la copia
+/// que guarda Ghostty, con el mismo `hash`, y **va antes que ella**, para que
+/// Zig ya la tenga cuando la busque. Las direcciones y los `hash` son los de
+/// esos archivos; los tamaños y los SHA-256, de lo que contestó cada dirección
+/// el 2026-12-27. Las demás que nombran son para la app de Ghostty, y Zig no
+/// las pide.
+pub fn dependencies() -> Vec<Dependency> {
+    vec![
+        Dependency {
+            url: "https://deps.files.ghostty.org/aro-d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b.tar.gz",
+            size: 459_925,
+            sha256: "cbe70387fdec7ba9bdaea4c28f1ea4a09a771eec03fd8165bff1f9ae9f604daa",
+            hash: "aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa",
+        },
+        Dependency {
+            url: "https://deps.files.ghostty.org/translate_c-02ff0c523fb92a38939b04d0145c4a9602a74d56.tar.gz",
+            size: 155_199,
+            sha256: "e344433bcce14759529e58ea600e67d7c39846b1775b122f88db7cb4dad58591",
+            hash: "translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5",
+        },
+        Dependency {
+            url: "https://deps.files.ghostty.org/uucode-1fb73433bba5d93366c57f23ff2e9d7939746500.tar.gz",
+            size: 2_237_452,
+            sha256: "9e574f5b72c07f426eb31e2604860f22ba0fc5f9ccb44ef44e3212a5e9001828",
+            hash: "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv",
+        },
+        Dependency {
+            url: "https://deps.files.ghostty.org/highway-66486a10623fa0d72fe91260f96c892e41aceb06.tar.gz",
+            size: 3_563_730,
+            sha256: "87d4f8893ef4e08f224973608ffebf94268a81380ba79c12e8841968c80aa212",
+            hash: "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE",
+        },
+        Dependency {
+            url: "https://deps.files.ghostty.org/wuffs-7411f488fe2e2c205c3d3b3d28638b7356522930.tar.gz",
+            size: 771_698,
+            sha256: "17877d346f7988651d6c62e45b2e3b05c86809a6442c5e34612374b2a9719a1c",
+            hash: "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI",
+        },
+    ]
+}
+
 /// El modo de compilación: el de Paneflow, y el que da la DLL oficial más
 /// rápida (nota 0004, punto 6 de «Decisiones (2026-12-17)»).
 pub const OPTIMIZE: &str = "ReleaseFast";
@@ -131,6 +206,7 @@ const VERSION_FILE: &str = "VERSION.txt";
 const WORK_SUFFIX: &str = ".tmp";
 const ZIG_FOLDER: &str = "zig";
 const SOURCE_FOLDER: &str = "fuente";
+const DEPENDENCIES_FOLDER: &str = "dependencias";
 const PREFIX_FOLDER: &str = "instalado";
 const LOCAL_CACHE: &str = "zig-cache-local";
 const STAGING: &str = "contenido";
@@ -241,6 +317,8 @@ pub struct Recipe {
     pub source_url: &'static str,
     pub tag: &'static str,
     pub commit: &'static str,
+    /// Lo que hay que tener bajado para compilar ese commit.
+    pub dependencies: Vec<Dependency>,
     pub target: &'static str,
     /// La carpeta de las cabeceras: en lo compilado no puede haber más que
     /// las fijadas.
@@ -281,6 +359,7 @@ pub fn recipe(system: &System) -> Recipe {
         source_url: SOURCE_URL,
         tag: SOURCE_TAG,
         commit: SOURCE_COMMIT,
+        dependencies: dependencies(),
         target: system.target,
         headers: HEADERS,
         pinned,
@@ -363,6 +442,18 @@ pub trait BuildTools {
 
     /// El commit de `HEAD` del repositorio de `repository`.
     fn git_head(&mut self, repository: &Path) -> Result<String, String>;
+
+    /// Como `download`, para una dependencia de Ghostty.
+    fn download_dependency(&mut self, url: &str, limit: u64) -> Result<Vec<u8>, String>;
+
+    /// Guarda en la caché global de Zig, `global_cache`, la dependencia de
+    /// `archive`, y devuelve lo que escribe `zig fetch`: el hash que le da.
+    fn zig_fetch(
+        &mut self,
+        zig: &Path,
+        archive: &Path,
+        global_cache: &Path,
+    ) -> Result<String, String>;
 
     /// Lanza `zig build` y espera a que acabe.
     fn zig_build(&mut self, build: &ZigBuild) -> Result<(), String>;
@@ -746,6 +837,9 @@ fn install(root: &Path, recipe: &Recipe, tools: &mut dyn BuildTools) -> Result<(
     let zig = &recipe.zig;
     allowed_url_in(zig.url, &ZIG_HOSTS)?;
     allowed_url_in(recipe.source_url, &SOURCE_HOSTS)?;
+    for dependency in &recipe.dependencies {
+        allowed_url_in(dependency.url, &DEPENDENCY_HOSTS)?;
+    }
     if !is_commit(recipe.commit) {
         return Err(format!(
             "`{}` no es el SHA-1 completo de un commit",
@@ -756,7 +850,7 @@ fn install(root: &Path, recipe: &Recipe, tools: &mut dyn BuildTools) -> Result<(
     println!("  se pide {} ({} bytes)", zig.url, zig.size);
     let bytes = tools.download(zig.url, zig.size)?;
     // Antes de escribirlo en el disco y de abrirlo.
-    check_zig_archive(zig, &bytes)?;
+    check_archive("el Zig fijado", zig.url, zig.size, zig.sha256, &bytes)?;
     println!(
         "  el tamaño y el SHA-256 de Zig {} son los fijados",
         recipe.zig_version
@@ -820,6 +914,7 @@ fn install(root: &Path, recipe: &Recipe, tools: &mut dyn BuildTools) -> Result<(
 
     let prefix = work.path.join(PREFIX_FOLDER);
     let global_cache = root.join(ZIG_CACHE);
+    fetch_dependencies(&work, recipe, &program, &global_cache, tools)?;
     let local_cache = work.path.join(LOCAL_CACHE);
     let arguments = build_arguments(recipe);
     println!("  zig build {} --prefix …", arguments.join(" "));
@@ -880,21 +975,58 @@ fn install(root: &Path, recipe: &Recipe, tools: &mut dyn BuildTools) -> Result<(
 }
 
 /// `Ok` si `bytes` son el Zig fijado: su tamaño y su SHA-256.
-fn check_zig_archive(zig: &ZigArchive, bytes: &[u8]) -> Result<(), String> {
+fn check_archive(
+    what: &str,
+    url: &str,
+    size: u64,
+    sha256: &'static str,
+    bytes: &[u8],
+) -> Result<(), String> {
     let refuse = |reason: String| {
         Err(format!(
-            "lo descargado de {} no es el Zig fijado y se descarta: {reason}",
-            zig.url
+            "lo descargado de {url} no es {what} y se descarta: {reason}"
         ))
     };
-    if u64::try_from(bytes.len()).ok() != Some(zig.size) {
-        return refuse(format!(
-            "tiene {} bytes y se esperaban {}",
-            bytes.len(),
-            zig.size
-        ));
+    if u64::try_from(bytes.len()).ok() != Some(size) {
+        return refuse(format!("tiene {} bytes y se esperaban {size}", bytes.len()));
     }
-    Pinned::Sha256Hex(zig.sha256).check(bytes).or_else(refuse)
+    Pinned::Sha256Hex(sha256).check(bytes).or_else(refuse)
+}
+
+/// Baja las dependencias de `recipe` y se las da a Zig, que las guarda en
+/// `global_cache` y no las tiene que pedir al compilar.
+fn fetch_dependencies(
+    work: &Work,
+    recipe: &Recipe,
+    zig: &Path,
+    global_cache: &Path,
+    tools: &mut dyn BuildTools,
+) -> Result<(), String> {
+    for dependency in &recipe.dependencies {
+        let Dependency {
+            url,
+            size,
+            sha256,
+            hash,
+        } = dependency;
+        println!("  se pide {url} ({size} bytes)");
+        let bytes = tools.download_dependency(url, *size)?;
+        check_archive("la dependencia fijada", url, *size, sha256, &bytes)?;
+        let to = format!("{DEPENDENCIES_FOLDER}/{}", dependency.file_name());
+        write_file(&work.path, &to, &bytes)?;
+        let found = tools.zig_fetch(zig, &native::join(&work.path, &to), global_cache)?;
+        if found.trim() != *hash {
+            return Err(format!(
+                "Zig le da a lo descargado de {url} el hash `{}` y se esperaba `{hash}`",
+                visible(found.trim())
+            ));
+        }
+    }
+    println!(
+        "  las {} dependencias son las fijadas y Zig las tiene ya",
+        recipe.dependencies.len()
+    );
+    Ok(())
 }
 
 /// `Ok` si lo que compiló Zig en `prefix` es lo esperado, con la biblioteca.
@@ -1184,6 +1316,9 @@ mod tests {
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
     const ZIG_BYTES: &[u8] = b"un zig de mentira, comprimido";
     const ZIG_URL: &str = "https://ziglang.org/download/9.9.9/zig-prueba-9.9.9.tar.xz";
+    const DEPENDENCY_BYTES: &[u8] = b"una dependencia de mentira, comprimida";
+    const DEPENDENCY_URL: &str = "https://deps.files.ghostty.org/pieza-0123.tar.gz";
+    const DEPENDENCY_HASH: &str = "pieza-0.1.0-abc";
     const TOP: &str = "zig-prueba-9.9.9";
     const LICENSE: &[u8] = b"la licencia";
     const HEADER: &[u8] = b"la cabecera";
@@ -1212,6 +1347,12 @@ mod tests {
             source_url: "https://github.com/prueba/prueba.git",
             tag: "prueba-1.2.3",
             commit: COMMIT,
+            dependencies: vec![Dependency {
+                url: DEPENDENCY_URL,
+                size: DEPENDENCY_BYTES.len() as u64,
+                sha256: leak(sha256_hex(DEPENDENCY_BYTES)),
+                hash: DEPENDENCY_HASH,
+            }],
             target: "x86_64-linux-gnu",
             headers: "include/prueba",
             pinned: vec![
@@ -1301,6 +1442,9 @@ mod tests {
         head: Option<String>,
         /// Lo que trae git.
         source: Vec<(String, Vec<u8>)>,
+        /// Lo que dice `zig fetch`, y cada archivo que se le da, con la caché.
+        dependency_hash: String,
+        dependencies: Vec<(PathBuf, PathBuf)>,
         /// Lo que deja `zig build` en el prefijo.
         built: Vec<(String, Vec<u8>)>,
         /// La herramienta que falla, si alguna.
@@ -1316,7 +1460,10 @@ mod tests {
         fn good() -> Self {
             let mut served = HashMap::new();
             served.insert(ZIG_URL.to_owned(), ZIG_BYTES.to_vec());
+            served.insert(DEPENDENCY_URL.to_owned(), DEPENDENCY_BYTES.to_vec());
             Self {
+                dependency_hash: format!("{DEPENDENCY_HASH}\n"),
+                dependencies: Vec::new(),
                 served,
                 listing: good_listing(),
                 unpacked: files(&[
@@ -1418,6 +1565,25 @@ mod tests {
                 .unwrap_or_default())
         }
 
+        fn download_dependency(&mut self, url: &str, _: u64) -> Result<Vec<u8>, String> {
+            self.call("download_dependency")?;
+            Ok(self.served.get(url).cloned().unwrap_or_default())
+        }
+
+        fn zig_fetch(
+            &mut self,
+            zig: &Path,
+            archive: &Path,
+            cache: &Path,
+        ) -> Result<String, String> {
+            self.call("zig_fetch")?;
+            assert!(zig.is_file(), "{}", zig.display());
+            assert_eq!(fs::read(archive).unwrap(), DEPENDENCY_BYTES);
+            self.dependencies
+                .push((archive.to_path_buf(), cache.to_path_buf()));
+            Ok(self.dependency_hash.clone())
+        }
+
         fn zig_build(&mut self, build: &ZigBuild) -> Result<(), String> {
             self.call("zig_build")?;
             self.builds.push(Built {
@@ -1450,6 +1616,12 @@ mod tests {
     impl BuildTools for Forbidden {
         fn download(&mut self, _: &str, _: u64) -> Result<Vec<u8>, String> {
             self.refuse("download")
+        }
+        fn download_dependency(&mut self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+            self.refuse("download_dependency")
+        }
+        fn zig_fetch(&mut self, _: &Path, _: &Path, _: &Path) -> Result<String, String> {
+            self.refuse("zig_fetch")
         }
         fn tar_list(&mut self, _: &Path) -> Result<TarListing, String> {
             self.refuse("tar_list")
@@ -1510,13 +1682,15 @@ mod tests {
     ];
 
     /// Las llamadas de una compilación entera, en orden.
-    const ALL_CALLS: [&str; 7] = [
+    const ALL_CALLS: [&str; 9] = [
         "download",
         "tar_list",
         "tar_extract",
         "zig_version",
         "git_fetch",
         "git_head",
+        "download_dependency",
+        "zig_fetch",
         "zig_build",
     ];
 
@@ -1590,7 +1764,53 @@ mod tests {
                 local_cache: work.join("zig-cache-local"),
             }]
         );
+        // Y la dependencia, a la misma caché global, que es donde la busca.
+        assert_eq!(
+            tools.dependencies,
+            [(
+                work.join("dependencias").join("pieza-0123.tar.gz"),
+                root.join("zig-cache")
+            )]
+        );
         assert!(!work.exists());
+    }
+
+    #[test]
+    fn una_dependencia_que_no_cuadra_no_se_usa() {
+        let mut tampered = DEPENDENCY_BYTES.to_vec();
+        tampered[3] ^= 1;
+        for (label, served, expected) in [
+            ("hash", tampered.clone(), sha256_hex(&tampered)),
+            ("vacia", Vec::new(), "tiene 0 bytes".to_owned()),
+        ] {
+            let (_folder, root) = empty_root(&format!("pieza-{label}"));
+            let mut tools = FakeTools::good();
+            tools.served.insert(DEPENDENCY_URL.to_owned(), served);
+
+            let error = build(&root, &sample(), &mut tools).unwrap_err();
+
+            assert!(
+                error.contains("no es la dependencia fijada y se descarta"),
+                "{error}"
+            );
+            assert!(error.contains(&expected), "{label}: {error}");
+            // Zig no llega a verla.
+            assert_eq!(tools.calls, ALL_CALLS[..7], "{label}");
+            assert!(tree(&root).is_empty(), "{label}: {:?}", tree(&root));
+        }
+
+        // Aunque sea la fijada, si Zig le da otro nombre no es la que pide el
+        // código, y al compilar la bajaría él.
+        let (_folder, root) = empty_root("pieza-otra");
+        let mut tools = FakeTools::good();
+        tools.dependency_hash = "pieza-0.2.0-def\n".to_owned();
+
+        let error = build(&root, &sample(), &mut tools).unwrap_err();
+
+        assert!(error.contains("`pieza-0.2.0-def`"), "{error}");
+        assert!(error.contains(DEPENDENCY_HASH), "{error}");
+        assert_eq!(tools.calls, ALL_CALLS[..8]);
+        assert!(tree(&root).is_empty(), "{:?}", tree(&root));
     }
 
     #[test]
@@ -1692,7 +1912,12 @@ mod tests {
     #[test]
     fn una_direccion_o_un_commit_no_admitidos_no_se_piden() {
         type Change = fn(&mut Recipe);
-        let cases: [(&str, Change, &str); 6] = [
+        let cases: [(&str, Change, &str); 7] = [
+            (
+                "pieza-otro-host",
+                |recipe| recipe.dependencies[0].url = "https://github.com/a/pieza.tar.gz",
+                "solo se descarga de `deps.files.ghostty.org`",
+            ),
             (
                 "zig-http",
                 |recipe| recipe.zig.url = "http://ziglang.org/download/9.9.9/zig.tar.xz",
@@ -2671,6 +2896,25 @@ mod tests {
     }
 
     #[test]
+    fn se_fijan_las_cinco_dependencias_de_ese_commit() {
+        let names: Vec<_> = dependencies().iter().map(Dependency::file_name).collect();
+        let packages: Vec<_> = names.iter().map(|name| name.split('-').next()).collect();
+        // `aro`, antes que quien la pide.
+        let expected = ["aro", "translate_c", "uucode", "highway", "wuffs"];
+        assert_eq!(packages, expected.map(Some));
+        for dependency in dependencies() {
+            let url = dependency.url;
+            assert_eq!(allowed_url_in(url, &DEPENDENCY_HOSTS), Ok(()), "{url}");
+            // El nombre lleva el commit de cada una.
+            let name = dependency.file_name().strip_suffix(".tar.gz").unwrap();
+            assert!(is_hex(name.rsplit('-').next().unwrap(), 40), "{name}");
+            assert!(is_hex(dependency.sha256, 64), "{url}");
+            assert!((100_000..5_000_000).contains(&dependency.size), "{url}");
+            assert!(!dependency.hash.contains(char::is_whitespace), "{url}");
+        }
+    }
+
+    #[test]
     fn el_codigo_se_trae_de_github_en_el_commit_de_la_etiqueta() {
         assert_eq!(allowed_url_in(SOURCE_URL, &SOURCE_HOSTS), Ok(()));
         assert_eq!(SOURCE_URL, "https://github.com/ghostty-org/ghostty.git");
@@ -2679,8 +2923,12 @@ mod tests {
         // La etiqueta es la de la versión que fija `native.rs`.
         let windows = native::libghostty_vt();
         assert_eq!(SOURCE_TAG, format!("vt-{}", windows.version));
-        // Los dos hosts son distintos de los de `fetch-native`.
-        for host in ZIG_HOSTS.iter().chain(&SOURCE_HOSTS) {
+        // Los tres hosts son distintos de los de `fetch-native`.
+        for host in ZIG_HOSTS
+            .iter()
+            .chain(&SOURCE_HOSTS)
+            .chain(&DEPENDENCY_HOSTS)
+        {
             assert!(!crate::native_tools::HOSTS.contains(host), "{host}");
         }
     }

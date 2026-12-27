@@ -44,7 +44,9 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
-use crate::build_ghostty::{BuildTools, SOURCE_HOSTS, TarListing, ZIG_HOSTS, ZigBuild};
+use crate::build_ghostty::{
+    BuildTools, DEPENDENCY_HOSTS, SOURCE_HOSTS, TarListing, ZIG_HOSTS, ZigBuild,
+};
 use crate::native_tools::{allowed_url_in, curl_download, excerpt};
 
 /// Los programas, por su nombre.
@@ -117,6 +119,20 @@ impl BuildTools for SystemBuildTools {
         run_captured(&mut command, "leer el commit traído")
     }
 
+    fn download_dependency(&mut self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        curl_download(url, limit, &DEPENDENCY_HOSTS)
+    }
+
+    fn zig_fetch(
+        &mut self,
+        zig: &Path,
+        archive: &Path,
+        global_cache: &Path,
+    ) -> Result<String, String> {
+        let mut command = zig_fetch_command(zig, archive, global_cache, environment_names());
+        run_captured(&mut command, "guardar una dependencia de Ghostty")
+    }
+
     fn zig_build(&mut self, build: &ZigBuild) -> Result<(), String> {
         let mut command = zig_build_command(build, environment_names());
         // La salida, a la vista: es el registro de la compilación en CI.
@@ -185,6 +201,21 @@ fn zig_version_command(zig: &Path, present: impl IntoIterator<Item = OsString>) 
     let mut command = Command::new(zig);
     command.arg("version");
     clean_environment(&mut command, present, "ZIG_");
+    command
+}
+
+/// `zig fetch` de un archivo que ya está en el disco: lo guarda en la caché
+/// global y escribe su hash.
+fn zig_fetch_command(
+    zig: &Path,
+    archive: &Path,
+    global_cache: &Path,
+    present: impl IntoIterator<Item = OsString>,
+) -> Command {
+    let mut command = Command::new(zig);
+    command.arg("fetch").arg(archive);
+    clean_environment(&mut command, present, "ZIG_");
+    command.env("ZIG_GLOBAL_CACHE_DIR", global_cache);
     command
 }
 
@@ -323,6 +354,38 @@ mod tests {
             // El error de `allowed_url_in`: `curl` no llegó a lanzarse.
             assert!(error.starts_with("no se pide `"), "{url}: {error}");
         }
+    }
+
+    #[test]
+    fn una_dependencia_solo_se_pide_a_su_host() {
+        for url in [
+            "https://ziglang.org/download/0.17.0/a.tar.xz",
+            "https://github.com/a/a.tar.gz",
+            "http://deps.files.ghostty.org/a.tar.gz",
+        ] {
+            let error = SystemBuildTools.download_dependency(url, 10).unwrap_err();
+            assert!(error.starts_with("no se pide `"), "{url}: {error}");
+        }
+    }
+
+    #[test]
+    fn zig_fetch_guarda_el_archivo_en_la_cache_global() {
+        let zig = Path::new("zig/zig");
+        let command = zig_fetch_command(zig, Path::new("a.tar.gz"), Path::new("caché"), present());
+
+        assert_eq!(command.get_program(), OsStr::new("zig/zig"));
+        assert_eq!(arguments(&command), ["fetch", "a.tar.gz"]);
+        let mut found = environment(&command);
+        found.sort();
+        assert_eq!(
+            found,
+            owned(&[
+                ("ZIG_GLOBAL_CACHE_DIR", Some("caché")),
+                ("ZIG_LIB_DIR", None),
+                ("ZIG_LOCAL_CACHE_DIR", None),
+                ("ZIG_VERBOSE_LINK", None),
+            ])
+        );
     }
 
     #[test]
