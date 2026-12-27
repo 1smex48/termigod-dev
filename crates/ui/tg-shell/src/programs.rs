@@ -449,6 +449,10 @@ fn osc7(folder: &Path) -> Order {
 }
 
 /// Lee lo que se teclee hasta Intro.
+///
+/// La primera va delante de lo que espere el test antes de teclear. Hasta que el programa pone
+/// el modo crudo, en Linux y en macOS el sistema le cambia el Intro por un salto de línea, y
+/// este se quedaría esperando.
 fn read_line() -> [Order; 2] {
     [Order::Raw, Order::Read(Some(b"\r".to_vec()))]
 }
@@ -458,7 +462,7 @@ fn read_line() -> [Order; 2] {
 fn abrir_y_escribir(cx: &mut TestAppContext) {
     let home = Home::new();
     let [raw, read] = read_line();
-    home.script("", [Order::Size, raw, read, Order::Size, Order::Hang]);
+    home.script("", [raw, Order::Size, read, Order::Size, Order::Hang]);
     let mut bench = Bench::open(cx, &home, spec(tabs(0, [1])));
     bench.wait("que esté listo", |bench| !bench.sizes(ONE).is_empty());
     bench.cx.simulate_input("ls ñ");
@@ -505,10 +509,13 @@ fn nace_con_su_tamano_con_cualquier_letra(cx: &mut TestAppContext) {
 }
 
 /// Lo que se teclea antes de que el terminal esté abierto le llega igual.
+///
+/// El programa no pone el modo crudo, como un shell que está arrancando: si lo pusiera, el
+/// Intro le llegaría de una forma o de otra según cuál de los dos fuera antes.
 #[gpui::test]
 fn lo_tecleado_al_abrir_no_se_pierde(cx: &mut TestAppContext) {
     let home = Home::new();
-    home.script("", read_line());
+    home.script("", [Order::Read(Some(b"\n".to_vec())), Order::Hang]);
     let mut bench = Bench::open(cx, &home, spec(tabs(0, [1])));
     assert!(!bench.read(ONE, TerminalPanel::is_open));
     bench.cx.simulate_input("pronto");
@@ -516,7 +523,8 @@ fn lo_tecleado_al_abrir_no_se_pierde(cx: &mut TestAppContext) {
     bench.wait("que lo lea", |bench| {
         bench.reports(ONE).contains(&Report::MarkerSeen)
     });
-    assert_eq!(bench.received(ONE), b"pronto\r");
+    let enter = if cfg!(windows) { "\r\n" } else { "\n" };
+    assert_eq!(bench.received(ONE), format!("pronto{enter}").as_bytes());
     bench.quit();
 }
 
@@ -561,7 +569,7 @@ fn cambiar_de_superficie_y_volver(cx: &mut TestAppContext) {
     let home = Home::new();
     let [raw, read] = read_line();
     let hello = Order::Write("ñandú 日本\r\n".into());
-    home.script("", [Order::Pid, hello, raw, read, Order::Hang]);
+    home.script("", [raw, Order::Pid, hello, read, Order::Hang]);
     let mut bench = Bench::open(cx, &home, spec(tabs(0, [1])));
     let pid = bench.pid(ONE);
     bench.wait_text(ONE, "日本");
@@ -593,7 +601,7 @@ fn acabar_con_0_y_con_3(cx: &mut TestAppContext) {
     let ends_with = |code| {
         let [raw, read] = read_line();
         let last = Order::Write("lo último\r\n".into());
-        [Order::Pid, raw, read, last, Order::Exit(code)]
+        [raw, Order::Pid, read, last, Order::Exit(code)]
     };
     home.script("", ends_with(3));
     let layout = spec(row([(1, tabs(0, [1])), (1, tabs(0, [2]))]));
@@ -846,7 +854,7 @@ fn ctrl_c_copia_o_interrumpe(cx: &mut TestAppContext) {
 fn un_atajo_quitado_le_llega_al_programa(cx: &mut TestAppContext) {
     let home = Home::new();
     let [raw, read] = read_line();
-    home.script("", [Order::Pid, raw, read, Order::Hang]);
+    home.script("", [raw, Order::Pid, read, Order::Hang]);
     let mut bench = Bench::open(cx, &home, spec(tabs(0, [1])));
     bench.pid(ONE);
     home.write_settings("[keybindings]\n\"ctrl+shift+t\" = false\n\"alt+n\" = \"terminal.new\"");
@@ -875,7 +883,7 @@ fn un_atajo_quitado_le_llega_al_programa(cx: &mut TestAppContext) {
 fn una_tecla_apretada_no_le_llega_al_programa(cx: &mut TestAppContext) {
     let home = Home::new();
     let [raw, read] = read_line();
-    home.script("", [Order::Pid, raw, read, Order::Hang]);
+    home.script("", [raw, Order::Pid, read, Order::Hang]);
     let mut bench = Bench::open(cx, &home, spec(tabs(0, [1])));
     bench.pid(ONE);
     let new = keys("terminal.new");
@@ -1010,7 +1018,7 @@ fn la_paleta_con_un_programa_escribiendo(cx: &mut TestAppContext) {
     home.script("", orders);
     let mut bench = Bench::open(cx, &home, spec(tabs(0, [1])));
     bench.wait_text(ONE, "línea 1");
-    home.script("", [raw, read, Order::Hang]);
+    home.script("", [raw, Order::Pid, read, Order::Hang]);
 
     let palette = bench.open_palette();
     // Que acabe de entrar.
@@ -1045,6 +1053,8 @@ fn la_paleta_con_un_programa_escribiendo(cx: &mut TestAppContext) {
     bench.wait("que se abra", |bench| {
         bench.read(new, TerminalPanel::is_open)
     });
+    // Que lea ya en modo crudo.
+    bench.pid(new);
     bench.cx.simulate_input("para el nuevo");
     bench.press("enter");
     bench.release("enter");

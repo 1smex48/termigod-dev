@@ -514,3 +514,9 @@ Con `docs/decisions/0014-datos/pasos/paleta.ps1`, el 2026-12-26, con la compilac
 - Abierta y quieta, cero renders en 5 segundos, cuando ha acabado el parpadeo del cursor de su campo.
 
 **Lo que no se ha mirado** de la lista del punto 40: un método de entrada, Vim y Claude Code debajo, los «Efectos de animación» de Windows apagados, y si la entrada y la salida de un panel se ven limpias o marean, que en una captura no se aprecia. Los demás guiones de esa carpeta se han pasado otra vez con esta compilación, y también salen bien.
+
+## Decisiones (2026-12-27), el Intro antes del modo crudo
+
+Lo decidió un agente por delegación del usuario. **En Linux y en macOS, un Intro que llega antes de que el programa ponga el modo crudo le llega como un salto de línea** (`\n`, y no `\r`): lo cambia el terminal del sistema al recibirlo, y pasa igual en cualquier emulador. `lo_tecleado_al_abrir_no_se_pierde` teclea justo entonces y esperaba un `\r`, así que se agotó en macOS y pasó en Linux por suerte. Ahora su programa no pone el modo crudo, como un shell que está arrancando, y se comprueba que llega entero.
+
+Otros seis tests de `programs.rs` esperaban una señal que el programa daba antes de poner el modo crudo, o ninguna, y tecleaban después: pasaban por lo mismo. Ahora la da después. En `tg-pty` había otro, `soltar_el_lector_solo_cierra_al_que_sigue_escribiendo`, que ya no usa el Intro.
