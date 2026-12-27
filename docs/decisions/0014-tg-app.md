@@ -12,7 +12,7 @@ El plan pide un binario que solo una las piezas: el núcleo (`tg-core`), el tema
 ## Resumen
 
 - El programa se llama `termigod`. Abre una ventana con el tema de los ajustes y la superficie que se veía, y al cerrarla espera a que el núcleo acabe.
-- Los terminales son de verdad: abre el shell de los ajustes, con pestañas y divisiones. Los agentes y el editor salen todavía como zonas vacías. Los paneles se enchufan en `Panels::new()`, en `src/app.rs`.
+- Los terminales son de verdad: abre el shell de los ajustes, con pestañas y divisiones. El editor sale todavía como una zona vacía; los agentes, desde el 2026-12-27, con su barra de sesiones (punto 36). Los paneles se enchufan en `Panels::new()`, en `src/window.rs`.
 - Todo lo que falla se dice en una ventana, porque en Windows no hay consola.
 - `--perf-log` apunta cada render. En reposo no hay ninguno.
 
@@ -85,7 +85,7 @@ Cada pánico, en cualquier hilo, añade una línea a `crash.log`, en la carpeta 
 
 Ninguna de estas cosas está en `docs/identidad-visual.md`. Son propuestas:
 
-1. **El icono**: no hay ninguno decidido, y sale el genérico de Windows.
+1. **El icono**: no hay ninguno decidido, y sale el genérico de Windows. Lo hay desde el 2026-12-27 (punto 41).
 2. **El tamaño de la ventana**: 1280×800 en el centro, y 640×480 como mínimo. No se recuerda el último.
 3. **La barra de título** es la del sistema, con su color: en Windows oscuro sigue oscura aunque el tema elegido sea el claro.
 4. **La ventana de los mensajes**: texto de ancho fijo y un botón, sin icono.
@@ -273,7 +273,7 @@ Está en `xtask` y no en el workflow para que lo que se fija esté en un sitio c
 
 1. El nombre de la carpeta, `TermigodApp`.
 2. Los accesos directos: solo en el menú Inicio.
-3. El icono: no hay, y saldrá el de Velopack en el instalador y el genérico en la app.
+3. El icono: no hay, y saldrá el de Velopack en el instalador y el genérico en la app. Lo hay desde el 2026-12-27 (punto 41).
 4. Los autores que se ven en Windows: `Termigod`, sin nombre de nadie.
 5. La licencia que espera el cliente (`docs/plan-hito-1.md`, P26).
 
@@ -349,7 +349,7 @@ El workflow del punto 25 salió bien a la primera, en `windows-2025` *[ejecució
 
 ### 35. Lo que estaba propuesto en el punto 28
 
-Lo decidió un agente por delegación del usuario; se puede cambiar hasta que alguien tenga la app, y el primero, solo hasta entonces. Se quedan la carpeta `TermigodApp`, el acceso directo solo en el menú Inicio y `Termigod` como autor, sin nombre de nadie. **El icono sigue sin hacer**: es de la identidad visual, y se propone aparte.
+Lo decidió un agente por delegación del usuario; se puede cambiar hasta que alguien tenga la app, y el primero, solo hasta entonces. Se quedan la carpeta `TermigodApp`, el acceso directo solo en el menú Inicio y `Termigod` como autor, sin nombre de nadie. **El icono sigue sin hacer**: es de la identidad visual, y se propone aparte. Hecho ese mismo día (punto 41).
 
 ## Decisiones (2026-12-27), las sesiones de agentes
 
@@ -358,3 +358,115 @@ Lo que toca de esta app el paquete P41 del hito 2 (nota 0010, última sección).
 - **`--data CARPETA` lleva también las sesiones** (`sessions`) **y sus carpetas de trabajo** (`wt`). La raíz de los worktrees es siempre esa, digan lo que digan los ajustes, también con `--settings`: en la del usuario están las carpetas de sus sesiones, y esta app no sabría de quién son y ofrecería quitarlas.
 - **Al cerrar se espera al núcleo 40 segundos**, y no 35. Ahora puede tardar 35: 10 en que salgan los agentes, 5 del disco y 20 de los terminales. Lo que puede tardar lo dice el núcleo (`tg_core::MAX_CLOSE`), y aquí se le suman cinco. Con todo en su sitio no se nota.
 - **Si se cierra la sesión de Windows**, los agentes mueren con el proceso, porque van en un job que se cierra con él. Que no lo hagan antes, y se apunten como parados, lo mira P50.
+
+## Decisiones (2026-12-27), paquete P48
+
+La barra y los paneles de las sesiones, montados en la ventana; los avisos del sistema; y el icono (`docs/plan-hito-2.md`, P48). Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia. Lo que tiene que mirar está en el punto 44.
+
+- **Código citado**: el de `crates/bins/tg-app` y `xtask` que llega con esta sección. GPUI, el que compila cargo: `gpui-pre`, `gpui-pre-windows`, `gpui-pre-linux` y `gpui-pre-macos` 0.3.15. Velopack, su código en la etiqueta `1.2.161`.
+- **Nadie lo ha visto en una pantalla**, no ha salido ningún aviso de verdad y el instalador no se ha ejecutado con esto.
+
+### 36. Cómo está montada la ventana
+
+Está en `src/window.rs`: la barra es de `tg-agents-view` y los paneles, de `tg-shell`, y lo que uno necesita del otro pasa por ahí.
+
+- **Hay una barra por ventana**, dentro de un panel de tipo `Agents` que es solo un envoltorio: si se cierra ese panel y se vuelve a poner, el envoltorio es otro y la barra, la misma.
+- **Ir a una sesión es una sola función** para la barra, los avisos y el cuadro de «sesión nueva». Si hay un diálogo de GPUI Kit abierto, lo cierra antes, porque al cerrarse le devolvería el foco a quien lo tenía.
+- **El cuadro de «sesión nueva»**, que es de P46, se conecta en un solo sitio, la constante `NEW_SESSION`:
+
+  ```rust
+  pub(crate) const NEW_SESSION: Option<MakeNewSession> = Some(|core, go_to, window, cx| {
+      let new = cx.new(|cx| NewSession::new(core, go_to, window, cx));
+      Rc::new(move |window, cx| new.update(cx, |new, cx| new.open(window, cx)))
+  });
+  ```
+
+  Mientras vale `None`, la paleta no ofrece la acción y su atajo no hace nada. **El «+» de la barra y el botón de su primera pantalla sí se ven, y no hacen nada**: esconderlos es de su crate, que se estaba cambiando a la vez.
+- **Hay tres suscriptores del núcleo**, y no más por los avisos: usan el que la app ya tenía. Los otros dos son la ventana y la barra, que escuchan cada una por su cuenta. Cada uno cuesta un juego de fotogramas de cada terminal a la vista (nota 0010, punto 12), y el de la app no los mira. Quitárselos pide que `tg-core` ofrezca una suscripción sin pantallas; lo que cuestan es de P50.
+
+### 37. Cuándo avisa el sistema
+
+Está en `src/alerts.rs`. Con cada foto se mira, de cada sesión, si necesita respuesta o está lista para revisar, y desde cuándo.
+
+| Qué | Cómo |
+|---|---|
+| Sale | Si eso es nuevo, la ventana no está delante y lo piden los ajustes (`sessions.notifications`). Con otra hora es otra vez, aunque sea lo mismo |
+| Se sustituye | Uno por sesión: el nuevo ocupa el sitio del suyo |
+| Se retira | Cuando la sesión ya no está en eso; cuando el usuario va a ella, que es su panel con el foco y la ventana delante; al cerrar la ventana; al acabar la app sin cerrarla antes, como cuando se apaga el equipo; y si se cae quien lleva las sesiones, porque lo que decía puede no ser ya verdad |
+| Al pulsarlo | La ventana pasa delante y se va a la sesión. Si ya no está, solo pasa delante |
+
+- **Lo que empezó con la ventana delante no avisa después**, al irse a otra app: ya se vio.
+- **Que el programa del agente acabe no avisa.** El ajuste dice «necesita respuesta» y «lista para revisar», y no más. Uno que termina y sale en el acto puede no avisar tampoco de que ha terminado, porque la foto lleva solo lo último *[visto en un test]*.
+- **Un cambio en el ajuste vale desde el aviso siguiente**: no quita los que haya.
+
+### 38. Lo que dice, y lo que no
+
+El título es el nombre de la sesión, y debajo va el agente y qué pasa: «Claude Code · necesita respuesta. Espera permiso para hacer algo». Lo que espera es uno de tres casos fijos, con nuestras palabras.
+
+- **No lleva nada de lo que escribe un agente**: ni su título, ni los avisos que manda por su terminal, ni el mensaje de su estado. Un aviso sale encima de cualquier cosa, también con la pantalla compartida. Un test da a un agente un mensaje suyo y mira que no esté.
+- **El nombre, limpio** (`tg_ui::names`) y en el título: en Linux el texto de debajo admite formato, y el título no. La limpieza quita también lo que no es un carácter: con U+FFFE o U+FFFF dentro, Windows no admite el texto *[medido, con su `XmlDocument`]* y GPUI solo lo apunta en su registro, así que el aviso no saldría y nadie lo sabría.
+
+### 39. Quién es la app para el sistema
+
+**`velopack.TermigodApp`**, el mismo que pone Velopack en el acceso directo. Está leído en su código: `vpk` lo hace con `velopack.` y el identificador del paquete (`GetAppUserModelId`, en `src/lib-csharp/Util/CoreUtil.cs`) y lo escribe en el paquete, y el instalador lo copia al acceso directo (`src/bins/src/windows/shortcuts.rs`). Con otro saldrían dos iconos en la barra de tareas, y los avisos no serían de la app. Un test de `xtask` lo compara con `PACK_ID`, y `.github/scripts/probar-instalador.ps1` lo mira en el acceso directo de verdad.
+
+**Una compilación que no se puede instalar es otra**: `TermigodApp.Development`, «Termigod (desarrollo)». Lo dice la versión y no si está optimizada: la 0.0.0 es la de quien compila sin decir ninguna, y con ella `cargo xtask installer` se niega. Así tampoco la final hecha a mano se mezcla con la instalada.
+
+**Qué pide Windows para que avise una app sin instalar** *[leído, en `gpui-pre-windows`, `src/system_notifications.rs`]*: que su identificador esté apuntado, en un acceso directo del menú Inicio o en el registro del usuario, en `Software\Classes\AppUserModelId\`. GPUI hace lo segundo él solo la primera vez que enseña uno, con el nombre de la app. No hace falta instalar nada ni permisos. Dos cosas que se siguen de ahí: ese apunte no lleva icono, así que el aviso de una compilación de desarrollo saldrá sin el nuestro *[deducido]*; y pulsar uno solo le llega a la app mientras sigue abierta.
+
+### 40. En cada sistema
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Sale | Sí | Sí, por D-Bus, si el escritorio los enseña | Solo desde un paquete `.app`, que todavía no hay |
+| El nuevo sustituye al anterior | Sí | **No**: se quedan los dos | Sí |
+| Se retira | Sí | **No**: caduca solo | Sí |
+| Al pulsarlo | Va a la sesión | Igual | Igual |
+
+*[Todo leído en GPUI; no se ha ejecutado en ninguno.]* En Linux, pulsar uno viejo lleva igual a su sesión, si sigue ahí.
+
+### 41. El icono
+
+Sobre una rejilla de 64: un cuadrado de 60 con esquinas de 13, en `#43141B`, y encima una T en `#EFE7D8` de dos piezas separadas, el travesaño, de (13,15) y 38 por 10, y la pata, de (26,29) y 12 por 20, que es un cursor de terminal; las dos con esquinas de 1,5.
+
+- **Lo dibuja `cargo xtask icon`** (`xtask/src/icon.rs`), con cuentas de enteros para que salga lo mismo en todos los sistemas, y lo guarda en `crates/bins/tg-app/assets/termigod.ico`. Un test falla si el guardado no es ese.
+- **Diez tamaños**: 16, 20, 24, 30, 32, 36, 40, 48 y 64, que son los de 16, 24 y 32 con la pantalla al 100, 125, 150 y 200 %, y el de 256, del que Windows saca los demás. Hasta 48 lleva cada uno sus medidas en píxeles enteros, a mano, y la T centrada: solo se suavizan las esquinas. Un test mira que no haya otro color y que ninguna medida se aparte más de un píxel de la rejilla.
+- **Va sin comprimir**, 315 KB, casi todos del de 256. En PNG ocuparía unos pocos, pero pide un compresor, y no compensa una dependencia ni escribir uno en un programa de 34 MB.
+- **En el ejecutable** lo mete `build.rs`, que hace con él un `.res` (`src/icon.rs`) y se lo da al enlazador. Su número es el 1, el que pide GPUI para la ventana (`load_icon`, en `src/platform.rs`). Un test lo lee del ejecutable, y Windows lo saca bien en cinco tamaños *[medido, con `ExtractIcon`]*.
+- **En el instalador**, con `--icon` de `vpk`, que se lo pone a `Setup.exe` y a `Update.exe`. El acceso directo usa el del ejecutable, y los avisos de la app instalada, el del acceso directo *[leído lo primero; lo segundo, deducido]*.
+
+**Lo que falta en los otros dos, que es de quien haga su paquete.** En Linux, un `termigod.desktop`, que se tiene que llamar así porque es el `app_id` de la ventana, y el icono en PNG o SVG en la carpeta del tema; en X11 se le puede dar además a la ventana (`WindowOptions::icon`), con un tipo de `image`, que aquí no se pide. En macOS, un `.icns` y el identificador dentro del `.app`. El dibujo sirve para cualquier tamaño: se añade uno a `LAYOUTS`.
+
+### 42. Lo que se probó y lo que no
+
+- **18 tests más en `tg-app`** y 7 en `xtask`. Los de los avisos usan la plataforma de mentira de GPUI, que apunta los que salen y los que se retiran y simula que se pulsan.
+- **De extremo a extremo**, con el núcleo, los terminales y `fake-agent` de verdad, y sin ventana: se abre la app con dos sesiones que se quedaron en marcha, que se reanudan y piden permiso; salen sus dos avisos; al pulsar uno se va a su sesión y se retira; desde la barra se va a la otra; y lo que se teclea le llega a su agente, que acaba y avisa otra vez. Tarda unos 2 s *[medido]*.
+- **La ventana** se prueba montada entera: dónde está la barra, que el foco de su panel es el suyo, y que «sesión nueva» se abre desde la barra, con el ratón y con el teclado, y con su atajo, con un cuadro de mentira.
+- **57 cambios a propósito**, en una copia y de uno en uno, contando los de `tg-shell` (nota 0013): 53 se notaron a la primera. De los otros cuatro, uno enseñó que sobraban tres líneas, que se han quitado; otro llevó a un test; y dos no los nota ninguno: que la pregunta admita tres líneas y no dos, y que `build.rs` se vuelva a ejecutar si solo cambia el icono. Al revisarlo se vio otro, que ningún test miraba si la ventana ya estaba delante al empezar, y ahora lo mira uno.
+- **`cargo xtask dist --for-testing`**, con la compilación final, de verdad: los 17 archivos de antes *[medido]*. El icono no es uno más: va dentro del ejecutable.
+- **Clippy pasa para Linux y macOS** (`x86_64-unknown-linux-gnu` y `aarch64-apple-darwin`) con la receta de la nota 0003 (paquete P15) y lo que añade la 0011, sin bajar nada, en `tg-ui`, `tg-shell`, `tg-app` y `xtask`. Allí no se ha ejecutado nada: falta el CI.
+- **`cargo xtask check` pasa entero** en Windows, con cargo-nextest: 3084 tests *[medido]*.
+
+**Sin probar**: ningún aviso de verdad, en ningún sistema; el icono en la barra de tareas, en la ventana y en un aviso; que Windows deje pasar la ventana delante al pulsar uno; y el instalador con el icono, que lo dirá su workflow, donde se mira también el identificador del acceso directo. Lo de la ventana es de P50.
+
+### 43. Límites
+
+- **Si la app muere de golpe, sus avisos se quedan** en el centro de avisos de Windows, y al volver no los puede quitar. Pulsar uno no lleva a su sesión *[deducido]*. Al apagar el equipo o cerrar la sesión de Windows sí los retira, antes de esperar al núcleo *[en un test, con la plataforma de mentira; en Windows no se ha visto]*. En macOS los retira otro hilo, y ahí nadie lo espera *[leído]*: es de quien haga su paquete.
+- **Al desinstalar queda el apunte del registro** del punto 39, con el nombre de la app y nada más. Quitarlo pide tocar el registro al recibir el aviso de Velopack.
+- **Un agente que cambie de estado sin parar** hace salir un aviso cada vez. En Windows se sustituyen; en Linux se amontonan.
+- **Lo que se teclee nada más pulsar un aviso, antes de que llegue la pantalla de la sesión, se pierde**: son milisegundos *[visto en un test]*. Pasa igual al ir a ella desde la barra.
+- **El nombre de la sesión se lee en el aviso** aunque la pantalla esté bloqueada, si Windows está puesto para enseñarlos ahí.
+
+### 44. Lo que tiene que mirar el usuario
+
+Ninguna de estas cosas está en `docs/identidad-visual.md`, salvo el icono, que se ha añadido como propuesta:
+
+| Lo que hay | La alternativa |
+|---|---|
+| El icono | Otro |
+| El aviso dice qué espera la sesión: permiso, una respuesta o que te identifiques | Solo que necesita respuesta |
+| Van sin sonido, que es como los hace GPUI | Con el del sistema, y hay que pedirlo a GPUI |
+| Que el programa del agente acabe solo no avisa | Avisar también, con otro valor en el ajuste |
+| El nombre de la sesión, en el aviso | Solo el del agente |
+
+**Iteraciones**: 1 de la ventana y 2 del icono; la segunda, por sus medidas a 36 píxeles.

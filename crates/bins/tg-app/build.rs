@@ -1,5 +1,5 @@
-//! Script de build de `termigod`: su versión, sus letras junto al ejecutable y, en Windows, la pila
-//! del hilo principal, dónde busca sus bibliotecas y el par de ConPTY.
+//! Script de build de `termigod`: su versión, sus letras junto al ejecutable y, en Windows, su
+//! icono, la pila del hilo principal, dónde busca sus bibliotecas y el par de ConPTY.
 //!
 //! **La versión.** La del paquete no cambia entre una compilación y otra, y el instalador
 //! necesita que cada una lleve la suya. Se da en `TERMIGOD_VERSION` (`src/version.rs`), y
@@ -7,6 +7,11 @@
 //!
 //! **Las letras.** Las de `crates/ui/tg-ui/assets/fonts/`, con sus licencias, se copian a la
 //! subcarpeta `fonts` de la del ejecutable, que es donde las busca el programa (`src/files.rs`).
+//!
+//! **El icono.** El de `assets/termigod.ico`, que dibuja `cargo xtask icon`, va dentro del
+//! ejecutable: es el del archivo, el de la ventana y el de los avisos del sistema. El enlazador lo
+//! coge de un `.res`, que se hace aquí (`src/icon.rs`). Los otros sistemas no lo cogen del
+//! ejecutable.
 //!
 //! **La pila.** GPUI necesita más del megabyte que Windows le da por defecto al hilo
 //! principal (nota 0002). La opción va solo para el binario; `.cargo/config.toml` no
@@ -37,8 +42,13 @@ use std::env;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
+#[path = "src/icon.rs"]
+mod icon;
 #[path = "src/version.rs"]
 mod version;
+
+/// El icono, en la carpeta del crate.
+const ICON: &str = "assets/termigod.ico";
 
 /// La carpeta del par, contada desde la del crate.
 const PAIR: &str = "../../../target/native/conpty-1.25.261109001";
@@ -51,6 +61,7 @@ const FONTS_LIST: &str = "SHA256SUMS";
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=src/icon.rs");
     println!("cargo::rerun-if-changed=src/version.rs");
     println!("cargo::rerun-if-env-changed={}", version::VARIABLE);
     match version::choose(env::var_os(version::VARIABLE), env!("CARGO_PKG_VERSION")) {
@@ -72,10 +83,27 @@ fn main() {
         for library in ["libcmt.lib", "libvcruntime.lib", "ucrt.lib"] {
             println!("cargo::rustc-link-arg-bins=/DEFAULTLIB:{library}");
         }
+        match icon_resource() {
+            Ok(file) => println!("cargo::rustc-link-arg-bins={}", file.display()),
+            Err(message) => println!("cargo::error={message}"),
+        }
     }
     if let Err(message) = copy_pair() {
         println!("cargo::error={message}");
     }
+}
+
+/// Hace el `.res` del icono en la carpeta de este script, y dice dónde está.
+fn icon_resource() -> Result<PathBuf, String> {
+    let from = variable("CARGO_MANIFEST_DIR")?.join(ICON);
+    println!("cargo::rerun-if-changed={}", from.display());
+    let ico =
+        fs::read(&from).map_err(|error| format!("no se pudo leer {}: {error}", from.display()))?;
+    let resource = icon::resource(&ico).map_err(|error| format!("{}: {error}", from.display()))?;
+    let to = variable("OUT_DIR")?.join("termigod.res");
+    fs::write(&to, resource)
+        .map_err(|error| format!("no se pudo escribir {}: {error}", to.display()))?;
+    Ok(to)
 }
 
 fn copy_fonts() -> Result<(), String> {

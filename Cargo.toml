@@ -80,6 +80,7 @@ jiff = "1.0.3"
 # externa: `nombre.workspace = true`.
 tg-agent = { path = "crates/core/tg-agent" }
 tg-agent-pty = { path = "crates/core/tg-agent-pty" }
+tg-agents-view = { path = "crates/ui/tg-agents-view" }
 tg-core = { path = "crates/core/tg-core" }
 tg-git = { path = "crates/core/tg-git" }
 tg-pty = { path = "crates/core/tg-pty" }

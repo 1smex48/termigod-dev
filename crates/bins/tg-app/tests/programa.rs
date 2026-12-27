@@ -145,6 +145,9 @@ mod tests {
         }
     }
 
+    /// Un recurso del ejecutable: de qué tipo es, qué número lleva y lo que lleva.
+    type Resource = (u32, u32, Vec<u8>);
+
     /// Lo que piden `build.rs` y `main.rs` y Windows lee del archivo antes de arrancarlo.
     struct Header {
         /// 2, sin consola, y 3, con ella.
@@ -155,6 +158,7 @@ mod tests {
         library_folders: u16,
         /// Cómo se llaman esas bibliotecas, en minúsculas.
         libraries: Vec<String>,
+        resources: Vec<Resource>,
     }
 
     /// Lee la cabecera de un ejecutable de 64 bits (formato PE).
@@ -189,7 +193,25 @@ mod tests {
                 String::from_utf8_lossy(name.unwrap()).to_lowercase()
             })
             .collect();
+        // Un árbol de tres niveles: el tipo, el número y el idioma. Cada carpeta son 16 bytes y una
+        // ficha de 8 por cada cosa: su número, y dónde está, contado desde la primera.
+        let root = table(2);
+        let inside = |folder: usize| {
+            let count = usize::from(short(folder + 12)) + usize::from(short(folder + 14));
+            let entries = (0..count).map(move |index| folder + 16 + index * 8);
+            entries.map(|entry| (long(entry), root + (long(entry + 4) & 0x7FFF_FFFF)))
+        };
+        let numbers = inside(root).flat_map(|(kind, folder)| {
+            inside(folder).map(move |(number, folder)| (kind, number, folder))
+        });
+        let resources = numbers.map(|(kind, number, folder)| {
+            let (_, data) = inside(folder).next().unwrap();
+            let start = place(long(data));
+            let bytes = file[start..start + long(data + 4)].to_vec();
+            (kind as u32, number as u32, bytes)
+        });
         Header {
+            resources: resources.collect(),
             subsystem: short(optional + 68),
             stack: u64::from_le_bytes(number(file, optional + 72)),
             library_folders: short(table(10) + 0x4e),
@@ -217,5 +239,38 @@ mod tests {
         let from_visual_c = ["vcruntime", "msvcp", "concrt"];
         let missing = |name: &String| from_visual_c.iter().any(|start| name.starts_with(start));
         assert!(!libraries.iter().any(missing), "{libraries:?}");
+    }
+
+    /// El que dibuja `cargo xtask icon`, entero: las imágenes, que son del tipo 3, y su lista, del
+    /// 14 y con el número 1, que es el que pide GPUI para la ventana.
+    #[test]
+    fn en_windows_el_ejecutable_lleva_el_icono() {
+        if !cfg!(all(windows, target_arch = "x86_64")) {
+            return;
+        }
+        let ico = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/termigod.ico");
+        let ico = fs::read(ico).unwrap();
+        let resources = header(&fs::read(EXE).unwrap()).resources;
+        let of = |kind| {
+            let of_kind = resources.iter().filter(move |one| one.0 == kind);
+            of_kind.map(|(_, number, bytes)| (*number, bytes.as_slice()))
+        };
+        // Delante de las imágenes van la cabecera, de 6 bytes, y una ficha de 16 por cada una.
+        let count = usize::from(ico[4]);
+        let images: Vec<_> = of(3).collect();
+        assert!(images.iter().map(|one| one.0).eq(1..=count as u32));
+        let joined: Vec<_> = images.iter().flat_map(|one| one.1).copied().collect();
+        assert!(joined == ico[6 + 16 * count..]);
+        let [(1, list)] = of(14).collect::<Vec<_>>()[..] else {
+            panic!("no hay un icono con el número 1, o hay más de uno");
+        };
+        assert_eq!(list[..6], ico[..6]);
+        // En la lista, las fichas acaban con el número y no con el sitio.
+        for (index, entry) in list[6..].chunks(14).enumerate() {
+            let start = 6 + index * 16;
+            assert_eq!(entry[..12], ico[start..start + 12]);
+            assert_eq!(entry[12..], (index as u16 + 1).to_le_bytes());
+        }
+        assert_eq!(list.len(), 6 + 14 * count);
     }
 }

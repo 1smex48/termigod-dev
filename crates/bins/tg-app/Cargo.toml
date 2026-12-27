@@ -18,7 +18,9 @@ test = false
 [dependencies]
 gpui.workspace = true
 gpui-component.workspace = true
+tg-agents-view.workspace = true
 tg-core.workspace = true
+tg-settings.workspace = true
 tg-shell.workspace = true
 tg-types.workspace = true
 tg-ui.workspace = true
@@ -26,7 +28,6 @@ tg-vt.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tg-settings.workspace = true
 tg-testkit.workspace = true
 
 [lints]

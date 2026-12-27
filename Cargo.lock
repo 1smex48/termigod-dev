@@ -6602,6 +6602,7 @@ version = "0.0.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
+ "tg-agents-view",
  "tg-core",
  "tg-settings",
  "tg-shell",

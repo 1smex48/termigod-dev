@@ -7,35 +7,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{
-    AnyView, App, AppContext as _, QuitMode, Size, TitlebarOptions, WeakEntity, WindowBounds,
-    WindowOptions, px,
-};
-use gpui_component::Root;
+use gpui::{App, QuitMode};
 use tg_core::{Command, CoreHandle};
-use tg_shell::{Panels, Shell, TerminalPanel};
-use tg_types::{PanelKind, Surface};
 use tg_ui::Theme;
 
+use crate::alerts::{self, Alerts};
 use crate::args::Options;
 use crate::files::{self, Files, unusable};
-use crate::perf::{Measured, PerfLog};
-use crate::session::{Ending, Session, Tell};
-use crate::{console, crash};
+use crate::perf::PerfLog;
+use crate::session::{Ending, Session};
+use crate::{console, crash, window};
 
 /// Cómo empieza el mensaje de que no se ha podido abrir la app.
 const NOT_STARTED: &str = "Termigod no ha podido arrancar.\n\n";
-
-/// El tamaño de la ventana, si cabe en la pantalla.
-const WINDOW: Size<f32> = Size {
-    width: 1280.,
-    height: 800.,
-};
-/// Lo menos que puede medir.
-const SMALLEST: Size<f32> = Size {
-    width: 640.,
-    height: 480.,
-};
 
 type Log = Option<Rc<PerfLog>>;
 /// Si algo ha ido mal, y el programa tiene que decirlo al acabar.
@@ -90,9 +74,10 @@ fn begin(
     }
 }
 
-/// Prepara la interfaz, con las letras que hay junto a `exe`, que es la ruta del ejecutable. Si
-/// falta alguna, la app se ve con una del sistema, y se apunta en `crashes`.
+/// Dice quién es la app y prepara la interfaz, con las letras que hay junto a `exe`, que es la ruta
+/// del ejecutable. Si falta alguna, la app se ve con una del sistema, y se apunta en `crashes`.
 fn init(exe: Option<&Path>, crashes: Option<&Path>, cx: &mut App) {
+    alerts::identify(cx);
     let Some(exe) = exe else {
         // `prepare` se para por lo mismo, y es quien lo dice.
         return tg_ui::init(cx);
@@ -144,9 +129,17 @@ fn launch(files: Files, log: Log, failed: &Failed, cx: &mut App) -> Result<(), S
         let core = Arc::clone(&core);
         move |command| core.send(command)
     };
+    let alerts = Alerts::start(cx);
     let open = {
-        let (log, failed) = (log.clone(), Rc::clone(failed));
-        move |surface, cx: &mut App| match open_window(core, log, surface, cx) {
+        let (log, failed, alerts) = (log.clone(), Rc::clone(failed), alerts.clone());
+        move |surface, cx: &mut App| match window::open(
+            core,
+            surface,
+            &alerts,
+            window::NEW_SESSION,
+            log,
+            cx,
+        ) {
             Ok(tell) => Some(tell),
             Err(error) => {
                 give_up(&format!("{NOT_STARTED}{error}"), &failed, cx);
@@ -170,52 +163,14 @@ fn launch(files: Files, log: Log, failed: &Failed, cx: &mut App) -> Result<(), S
         }
     };
     let session = Session::start(send, open, end, log, cx);
+    // Es la única suscripción de aquí: la ventana y la barra de sesiones tienen la suya, y cada una
+    // cuesta otro juego de pantallas de todos los terminales.
     tg_ui::listen(events, cx, move |event, cx| {
+        alerts.update(cx, |alerts, cx| alerts.on_event(&event, cx));
         session.update(cx, |session, cx| session.on_event(event, cx));
     })
     .detach();
     Ok(())
-}
-
-/// Abre la ventana, y da con qué enseñar un error en ella.
-fn open_window(
-    core: Arc<CoreHandle>,
-    log: Log,
-    surface: Surface,
-    cx: &mut App,
-) -> Result<Tell, String> {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, WINDOW.map(px), cx)),
-        window_min_size: Some(SMALLEST.map(px)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Termigod".into()),
-            ..TitlebarOptions::default()
-        }),
-        app_id: Some("termigod".to_owned()),
-        ..WindowOptions::default()
-    };
-    let mut front = WeakEntity::new_invalid();
-    cx.open_window(options, |window, cx| {
-        let factory = TerminalPanel::factory(Arc::clone(&core));
-        let panels = Panels::new().with(PanelKind::Terminal, factory);
-        let shell = cx.new(|cx| Shell::new(core, surface, panels, window, cx));
-        front = shell.downgrade();
-        let content: AnyView = match log {
-            Some(log) => cx.new(|cx| Measured::new(shell.into(), log, cx)).into(),
-            None => shell.into(),
-        };
-        cx.new(|cx| Root::new(content, window, cx))
-    })
-    .map_err(|error| format!("no se pudo abrir la ventana: {error:#}"))?;
-    cx.activate(true);
-    Ok(Box::new(move |error, cx| {
-        let told = front.update(cx, |shell: &mut Shell, cx| {
-            shell.tell(error, cx);
-            shell.surface()
-        });
-        // Con la ventana cerrada ya no está.
-        told.ok()
-    }))
 }
 
 /// No se puede seguir: lo dice y, cuando se cierre el mensaje, acaba.
@@ -230,26 +185,21 @@ fn give_up(text: &str, failed: &Failed, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::time::Duration;
+    use std::cell::RefCell;
     use std::{fs, panic, thread};
 
-    use gpui::TestAppContext;
+    use gpui::{
+        Modifiers, SystemNotification, SystemNotificationResponse, TestAppContext,
+        VisualTestContext,
+    };
     use gpui_component::ActiveTheme;
-    use tg_testkit::fake_agent::{self, Order, Script};
+    use tg_core::session::{Access, AgentId, NewSession};
+    use tg_core::{Event, SessionCommand};
+    use tg_testkit::fake_agent::{Cast, Order, Role, Script, battery};
     use tg_vt::ColorScheme;
 
     use super::*;
-    use crate::testing::Folder;
-
-    /// Todo lo del usuario, en `folder`.
-    fn options(folder: &Path) -> Options {
-        Options {
-            perf_log: Some(folder.join("perf.log")),
-            settings: Some(folder.join("settings.toml")),
-            data: Some(folder.into()),
-        }
-    }
+    use crate::testing::{Folder, options, program_beside, user_files, wait_until, write_settings};
 
     #[test]
     fn un_fallo_se_apunta_sin_su_texto() {
@@ -275,15 +225,6 @@ mod tests {
         cx.update(|cx| give_up("algo", &failed, cx));
         assert!(failed.get());
         assert_eq!(cx.windows().len(), 1);
-    }
-
-    /// El programa que tiene al lado la carpeta `name`, que llena `build.rs`. El de los tests
-    /// está más adentro.
-    fn program_beside(name: &str) -> Option<PathBuf> {
-        let test = std::env::current_exe().unwrap();
-        let mut folders = test.ancestors();
-        let folder = folders.find(|folder| folder.join(name).is_dir())?;
-        Some(folder.join("termigod.exe"))
     }
 
     #[gpui::test]
@@ -316,24 +257,6 @@ mod tests {
         assert!(!crashes.exists());
     }
 
-    /// Lo que se espera a algo que pasa en otro hilo o en otro proceso: largo, para que una
-    /// máquina cargada no haga fallar el test, y la mitad de lo que vive `fake-agent`.
-    const LIMIT: Duration = Duration::from_secs(60);
-    const _: () = assert!(LIMIT.as_millis() * 2 <= fake_agent::LIFETIME_MS as u128);
-
-    #[track_caller]
-    fn wait_until(what: &str, cx: &TestAppContext, ready: impl Fn() -> bool) {
-        const TURN: Duration = Duration::from_millis(5);
-        let start = Instant::now();
-        while !ready() {
-            assert!(start.elapsed() < LIMIT, "no pasa: {what}");
-            // El reloj de los tests de GPUI solo anda si se le dice.
-            thread::sleep(TURN);
-            cx.executor().advance_clock(TURN);
-            cx.run_until_parked();
-        }
-    }
-
     /// Si en `folder` hay un archivo que lleve `text`.
     fn is_written(folder: &Path, text: &str) -> bool {
         let files = fs::read_dir(folder).into_iter().flatten();
@@ -359,27 +282,14 @@ mod tests {
         cx.executor().allow_parking();
         let folder = Folder::new("entero");
         let home = folder.path();
-        let script = Script::from([Order::Write("en marcha".into()), Order::Hang]);
-        fs::write(home.join("guion.txt"), script.to_string()).unwrap();
         // Se graba para saber desde aquí qué ha escrito el programa.
-        let settings = format!(
-            "[shell]\nprogram = '{}'\nargs = ['guion.txt']\n[recording]\nenabled = true\n",
-            fake_agent::path().unwrap().display(),
-        );
-        fs::write(home.join("settings.toml"), &settings).unwrap();
+        let settings = write_settings(home, "[recording]\nenabled = true\n");
         let surface = home.join("layouts").join("surface.json");
         fs::create_dir(home.join("layouts")).unwrap();
         fs::write(&surface, "roto").unwrap();
 
-        // Fuera de Windows no hay par.
         let bare = home.join("termigod.exe");
-        let exe = program_beside("conpty").unwrap_or_else(|| bare.clone());
-        let mut env: Vec<_> = ["SystemRoot", "ProgramFiles"]
-            .into_iter()
-            .filter_map(|name| Some((name.into(), std::env::var_os(name)?)))
-            .collect();
-        env.extend(["HOME", "USERPROFILE", "TEMP", "TMP"].map(|name| (name.into(), home.into())));
-        let files = Files::find(&options(home), &exe, env).unwrap();
+        let files = user_files(home, []);
         let perf = home.join("perf.log");
         let log = PerfLog::create(&perf, Instant::now()).unwrap();
         let failed = Failed::default();
@@ -423,6 +333,150 @@ mod tests {
         assert_eq!(cx.windows(), []);
         // Windows no la deja borrar mientras quede en ella un programa, y al que se acaba de
         // cerrar le puede faltar un instante.
+        wait_until("que se pueda borrar la carpeta", cx, || {
+            fs::remove_dir_all(home).is_ok()
+        });
+    }
+
+    /// Lo que cuenta un agente que está en eso, con un mensaje suyo que no se puede enseñar.
+    fn says(state: &str) -> Order {
+        let (secret, base64) = (battery::SECRET, "U0VDUkVUTw==");
+        let text = format!("state={state}:app={secret}:title={base64}:msg={base64}");
+        Order::Osc7501(text.into())
+    }
+
+    /// Una sesión de cada uno de estos agentes que se quedó en marcha la vez anterior: se crean con
+    /// el núcleo solo, y se cierra. Vuelve cuando no queda nada en marcha.
+    fn leave_running(roles: [Role; 2], files: Files, cx: &TestAppContext) {
+        let home = files.crashes.with_file_name("");
+        let core = CoreHandle::start(files.core).unwrap();
+        let events = RefCell::new(core.subscribe());
+        let wait = |what: &str, is_it: &dyn Fn(Event) -> bool| {
+            wait_until(what, cx, || {
+                let mut events = events.borrow_mut();
+                std::iter::from_fn(|| events.try_next()).any(is_it)
+            });
+        };
+        core.send(Command::Session(SessionCommand::Load));
+        wait("que las sesiones sean suyas", &|event| match event {
+            Event::Sessions(photo) => photo.access == Access::Own,
+            _ => false,
+        });
+        for role in roles {
+            let folder = home.join(role.id());
+            fs::create_dir(&folder).unwrap();
+            core.send(Command::Session(SessionCommand::Create(NewSession {
+                id: core.new_session_id(),
+                agent: AgentId::new(role.id()).unwrap(),
+                name: format!("Con {}", role.name()),
+                folder,
+                worktree: false,
+                from: None,
+            })));
+        }
+        wait("que arranquen y pidan permiso", &|event| match event {
+            Event::Sessions(photo) => photo.waiting.len() == roles.len(),
+            _ => false,
+        });
+        core.send(Command::Quit);
+        wait("que se pare", &|event| event == Event::Stopped);
+    }
+
+    /// Con todo de verdad menos las ventanas y los avisos: se abre la app con dos sesiones que se
+    /// quedaron en marcha, que se reanudan y piden permiso sin que nadie mire. Sale el aviso de cada
+    /// una; al pulsar uno se va a su sesión, desde la barra se va a la otra, y lo que se teclea es
+    /// para su agente.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[gpui::test]
+    fn las_que_esperan_avisan_y_se_va_a_ellas(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = Folder::new("avisan");
+        let home = folder.path();
+        write_settings(home, "");
+        let cast = Cast::new().unwrap();
+        let script = Script::from([
+            Order::Remember,
+            says("blocked:kind=permission"),
+            Order::Prompt { deaf: false },
+            says("done"),
+            // Se queda ahí, y solo sale con Ctrl+C.
+            Order::Prompt { deaf: true },
+        ]);
+        let roles = [Role::ClaudeCode, Role::Codex];
+        for role in roles {
+            cast.install(role, &script).unwrap();
+        }
+        leave_running(roles, user_files(home, cast.env()), cx);
+
+        let failed = Failed::default();
+        let perf = home.join("perf.log");
+        let log = PerfLog::create(&perf, Instant::now()).unwrap();
+        let prepared = Ok((user_files(home, cast.env()), Some(Rc::new(log))));
+        cx.update(|cx| begin(prepared, None, &failed, cx));
+        wait_until("que salgan los dos avisos", cx, || {
+            cx.shown_system_notifications().len() == 2
+        });
+        let shown = cx.shown_system_notifications();
+        for role in roles {
+            let name = role.name();
+            let title = format!("Con {name}");
+            let one = shown.iter().find(|one| *one.title == title).unwrap();
+            // Y nada de lo que ha escrito el agente.
+            let expected = SystemNotification {
+                tag: one.tag.clone(),
+                title: title.into(),
+                body: format!("{name} · necesita respuesta. Espera permiso para hacer algo").into(),
+                actions: Vec::new(),
+            };
+            assert_eq!(*one, expected);
+        }
+
+        let mut visual = VisualTestContext::from_window(cx.windows()[0], cx);
+        visual.simulate_system_notification_response(SystemNotificationResponse {
+            tag: shown[0].tag.clone(),
+            action_id: None,
+        });
+        visual.run_until_parked();
+        assert!(visual.update(|window, _| window.is_window_active()));
+        assert_eq!(visual.delivered_system_notifications(), shown[1..]);
+        // La barra sabe con cuál está, y su contador va a la siguiente. Escucha por su cuenta, y
+        // puede no saber todavía que esperan las dos.
+        let visual = RefCell::new(visual);
+        wait_until("que se vaya a la otra desde la barra", cx, || {
+            let mut visual = visual.borrow_mut();
+            if let Some(counter) = visual.debug_bounds("waiting") {
+                visual.simulate_click(counter.center(), Modifiers::none());
+                visual.run_until_parked();
+            }
+            visual.delivered_system_notifications().is_empty()
+        });
+
+        // Con la ventana otra vez detrás, se contesta y acaba. Hasta que llega su pantalla no hay
+        // a quién escribir.
+        visual.borrow_mut().deactivate_window();
+        wait_until("que le llegue y acabe", cx, || {
+            visual.borrow_mut().simulate_keystrokes("enter");
+            cx.shown_system_notifications().len() > 2
+        });
+        let done = &cx.shown_system_notifications()[2];
+        assert_eq!(done.tag, shown[1].tag);
+        assert!(done.body.ends_with(" · lista para revisar"), "{done:?}");
+
+        let mut visual = visual.into_inner();
+        visual.update(|window, _| window.remove_window());
+        assert_eq!(cx.delivered_system_notifications(), []);
+        wait_until("que se pare el núcleo", cx, || {
+            fs::read_to_string(&perf).is_ok_and(|log| log.contains("mark name=stopped"))
+        });
+        assert!(!failed.get());
+        // Cada una, dos veces: la de antes y la de ahora.
+        for role in roles {
+            assert_eq!(cast.launches(role).unwrap().len(), 2);
+        }
         wait_until("que se pueda borrar la carpeta", cx, || {
             fs::remove_dir_all(home).is_ok()
         });

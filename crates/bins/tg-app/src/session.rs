@@ -113,7 +113,8 @@ impl Session {
                 };
                 (self.end)(ending, cx);
             }
-            // Lo demás es de los paneles, que escuchan por su cuenta.
+            // Lo demás es de los paneles y de la barra de sesiones, que escuchan por su cuenta, y de
+            // los avisos, a los que les llega antes.
             _ => {}
         }
     }

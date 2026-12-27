@@ -6,17 +6,21 @@
 //! Es una biblioteca para que sus tests no lleven lo que `build.rs` le pide al enlazador para
 //! el ejecutable: con ello no encontrarían `ghostty-vt.dll`, que cargo no deja junto a ellos.
 
+mod alerts;
 mod app;
 mod args;
 mod console;
 mod crash;
 mod files;
+#[cfg(test)]
+mod icon;
 mod perf;
 mod session;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod version;
+mod window;
 
 use std::process::ExitCode;
 use std::time::Instant;
