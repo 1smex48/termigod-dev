@@ -8,7 +8,8 @@
 //! - [`ExitWaiter`] espera a que salga el programa, desde otro hilo.
 //! - `Program` es aparte: un programa sin terminal, como git, que se mata con todo lo
 //!   que haya lanzado.
-//! - `path_folders` e `is_program` son para dar con la ruta de un programa del usuario.
+//! - `path_folders`, `is_program` y `stops` son para dar con la ruta de un programa del usuario,
+//!   y para saber por dónde se llega a ella.
 //!
 //! La forma de los traits está aprobada en la nota 0003 («Decisiones
 //! (2026-12-17)», punto 5), y cambiarla exige otra nota.
@@ -39,7 +40,7 @@ mod windows;
 
 pub use error::{Error, Result};
 #[cfg(any(unix, windows))]
-pub use find::{is_program, path_folders};
+pub use find::{is_program, path_folders, stops};
 #[cfg(any(unix, windows))]
 pub use program::Program;
 pub use pty::{ExitWaiter, Pty, PtySystem};

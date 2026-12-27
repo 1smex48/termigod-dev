@@ -187,15 +187,16 @@ fn soltar_el_escritor_es_el_fin_de_la_entrada() {
 /// A uno que no escribe no le pasa nada: puede estar trabajando.
 #[test]
 fn soltar_el_lector_solo_cierra_al_que_sigue_escribiendo() {
-    let (mut spec, _file) = spec_of([Order::Raw, Order::Read(Some("\r".into())), Order::Hang]);
+    let (mut spec, _file) = spec_of([Order::Raw, Order::Read(Some("!".into())), Order::Hang]);
     spec.on_close = tg_pty::ClosePolicy::LeaveDetached;
     let mut pty = UnixPtySystem.spawn(spec).unwrap();
     let mut writer = pty.take_writer().unwrap();
     drop(pty.take_reader().unwrap());
     thread::sleep(Duration::from_millis(300));
     assert_eq!(pty.try_wait().unwrap(), None);
-    // Ahora dice lo que ha recibido, y no hay quien lo lea.
-    writer.write_all(b"hola\r").unwrap();
+    // Ahora dice lo que ha recibido, y no hay quien lo lea. Sin un Intro, que hasta que está el
+    // modo crudo llega cambiado.
+    writer.write_all(b"hola!").unwrap();
     wait_with(pty.exit_waiter().unwrap(), killed_by(Signal::HUP));
 }
 
