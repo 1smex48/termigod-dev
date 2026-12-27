@@ -329,5 +329,5 @@ Con el tercer cambio de P21 (nota 0011, «Decisiones (2026-12-27), las fuentes»
 
 - `dist --for-testing` y `third-party`, de verdad, en Windows: 16 archivos y el aviso de que no se reparte, y 366 paquetes y seis cosas más *[medido]*.
 - El instalador no se ha hecho ni se ha probado: eso es del workflow.
-- La app no se ha abierto en una ventana. En Linux y en macOS solo se ha visto que `build.rs` copia los diez archivos, al pasar clippy para los dos desde Windows.
+- La app se ha abierto en una ventana, en Windows y con la compilación final: encuentra sus letras y no apunta nada en `crash.log`. En Linux y en macOS solo se ha visto que `build.rs` copia los diez archivos, al pasar clippy para los dos desde Windows.
 - **En macOS, si se abre por un enlace simbólico**, el sistema puede dar la carpeta del enlace, y las letras no se encontrarían: saldrían las del sistema *[deducido]*. Se decide cuando haya un paquete para macOS.
