@@ -558,8 +558,16 @@ fn si_algo_tapa_lo_tecleado_no_pulsa_intro() {
             unknown_dialog(),
             Order::Read(None),
         ]);
-        let problem = "lo tecleado no se ve en la pantalla. No se ha pulsado Intro";
-        fails(role, covered.into(), &[], FIRST, problem);
+        let ran = fails(role, covered.into(), &[], FIRST, "tecleando un mensaje: ");
+        // Con la máquina cargada, se tapa antes de que mire si está la última letra, y entonces lo
+        // que echa de menos es el sitio donde se escribe, que solo sabe cuál es en Claude Code.
+        let problems = [
+            "lo tecleado no se ve en la pantalla. No se ha pulsado Intro",
+            "no se ve dónde se escribe, ni un diálogo que se reconozca (",
+        ];
+        let allowed = if role == Role::ClaudeCode { 2 } else { 1 };
+        let is_said = problems[..allowed].iter().any(|one| ran.out.contains(one));
+        assert!(is_said, "{}", ran.out);
     }
 }
 
