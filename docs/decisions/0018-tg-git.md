@@ -143,3 +143,7 @@ Lo de esta sección lo decidió también un agente por delegación del usuario. 
 - **`ignored_matching` no usa `git ls-files --exclude-from`**, que entra en todas las carpetas y en Windows da vueltas en las uniones (nota 0019, punto 5). Recorre lo ignorado sin pasar por ningún enlace y le pregunta a git con `check-ignore`, desde un repositorio vacío en la carpeta temporal: así no cuentan los demás patrones, ni los del usuario ni los del repositorio.
 - **`ErrorKind::HalfMade`** es que otro git está creando un worktree en el mismo repositorio y se han leído sus datos a medias. `worktrees`, `unlock_worktree` y `remove_worktree` lo repiten durante un segundo; `add_worktree` no, porque puede haber creado ya la rama. **Le puede pasar a cualquier git**, también al de un agente, mientras Termigod crea uno.
 - **`Limits` lleva un plazo más**, `writing`, de diez minutos, y una consulta que da una línea por archivo puede contestar dieciséis veces más.
+
+## Decisiones (2026-12-27), git 2.56
+
+Lo decidió un agente por delegación del usuario. **Git 2.56 cambió un texto que `tg-git` lee**: de un worktree cuyo repositorio ya no está donde dice su archivo `.git`, la 2.55 decía `not a git repository` y la 2.56.1 dice `gitfile does not point to a valid repository`. Con la nueva salía como un fallo cualquiera, y no como que ahí no hay repositorio. Se reconocen los dos. Lo encontró el CI: los runners de Windows llevan la 2.56.1, y hasta ese día solo se había probado con la 2.55.

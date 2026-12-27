@@ -60,7 +60,7 @@ impl Error {
                      configuración de git"
                 ),
             )
-        } else if has("not a git repository") {
+        } else if has("not a git repository") || has("gitfile does not point to a valid") {
             (
                 ErrorKind::NotRepository,
                 format!("«{dir}» no está en ningún repositorio de git"),
@@ -219,6 +219,20 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::NotTrusted, "{error}");
         assert!(error.to_string().contains("«/a b»"), "{error}");
         assert!(error.to_string().contains("`safe.directory`"), "{error}");
+    }
+
+    /// Un worktree cuyo repositorio ya no está donde dice su `.git`: los textos de git 2.55.0 y
+    /// de la 2.56.1, que lo cambió.
+    #[test]
+    fn un_worktree_sin_su_repositorio_no_esta_en_ninguno() {
+        for said in [
+            "fatal: not a git repository: /x/.git/worktrees/w\n",
+            "fatal: gitfile does not point to a valid repository: /x/w/.git\n",
+        ] {
+            let error = refused(said);
+            assert_eq!(error.kind(), ErrorKind::NotRepository, "{said}");
+            assert!(error.to_string().contains("«/a b»"), "{error}");
+        }
     }
 
     /// Los textos son los que da git 2.55.0 en Windows, y los de los otros dos sistemas en
