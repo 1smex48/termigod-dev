@@ -23,7 +23,6 @@ mod folder;
 mod grid;
 mod keys;
 mod layouts;
-mod movement;
 mod notice;
 mod palette;
 mod panel;
