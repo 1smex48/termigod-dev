@@ -263,6 +263,25 @@ fn lo_que_este_dentro_del_repositorio_no_se_usa() {
     assert_eq!(outside.find(name), Some(path[0].join(name)));
 }
 
+/// Un enlace que está en el repositorio y lleva fuera, al que se llega por otro: ni la carpeta
+/// escrita ni la del final están dentro, y quien elige el programa es el repositorio.
+#[test]
+fn por_un_enlace_del_repositorio_que_lleva_fuera_tampoco() {
+    let sandbox = Sandbox::new();
+    let (repo, other) = (sandbox.folder("repo"), sandbox.folder("de otro"));
+    install(&other, "codex", []);
+    link_folder(&repo.join("bin"), &other);
+    let link = sandbox.0.join("enlace");
+    link_folder(&link, &repo);
+    let name = exe("codex");
+    let folder = link.join("bin");
+    let machine = || sandbox.machine(&[&folder], &[]);
+    assert_eq!(machine().outside(&[repo]).find(Path::new(&name)), None);
+    // Para otro repositorio es una carpeta cualquiera.
+    let elsewhere = machine().outside(&[sandbox.folder("otro")]);
+    assert_eq!(elsewhere.find(Path::new(&name)), Some(folder.join(&name)));
+}
+
 /// Hay quien tiene su carpeta de usuario entera en git, y los agentes se instalan ahí.
 #[test]
 fn un_repositorio_que_es_la_carpeta_del_usuario_no_cuenta() {

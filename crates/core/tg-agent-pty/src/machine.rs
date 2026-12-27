@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tg_agent::{EnvVars, Machine};
-use tg_pty::{Program, is_program, path_folders};
+use tg_pty::{Program, is_program, path_folders, stops};
 
 /// Lo que se espera a que un agente diga su versión, lo mismo que en `agent-smoke`. Es mucho
 /// por la primera vez, en la que un antivirus puede mirar el programa entero: el de Claude Code
@@ -60,6 +60,9 @@ impl LocalMachine {
     /// se dice o por donde lleven los enlaces. Son la raíz del repositorio de una sesión y
     /// la de su worktree: un repositorio puede traer su propio `claude`, y estar en el
     /// `PATH` si la app se abrió con algo como `npm run`.
+    ///
+    /// Se miran las carpetas, y no cada programa: un enlace suelto que haya puesto el usuario en
+    /// una suya, como los de `npm link`, sigue valiendo aunque lleve al repositorio.
     ///
     /// Uno que contenga la carpeta del usuario no cuenta: hay quien la tiene entera en git,
     /// y es ahí donde se instalan los agentes.
@@ -145,10 +148,10 @@ impl Machine for LocalMachine {
 }
 
 /// Si `path` está en `folder`, o es ella, por donde se dice o por donde llevan los enlaces.
+/// También si solo pasa por ella: un enlace que esté ahí elige adónde se va.
 fn is_inside(path: &Path, folder: &Path) -> bool {
-    let real = |path| fs::canonicalize(path).ok();
-    let real = real(path).zip(real(folder));
-    path.starts_with(folder) || real.is_some_and(|(path, folder)| path.starts_with(folder))
+    let is_real = |folder: PathBuf| stops(path).iter().any(|stop| stop.starts_with(&folder));
+    path.starts_with(folder) || fs::canonicalize(folder).is_ok_and(is_real)
 }
 
 /// El número del siguiente archivo temporal.
