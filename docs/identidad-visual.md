@@ -22,7 +22,7 @@ Las dos capturas se vieron el 2026-12-02. De ninguna se toman los colores, la ti
 Se toma la estructura:
 
 - Una barra lateral con las sesiones agrupadas por proyecto. Cada sesión muestra su agente, su estado en una línea y el tiempo.
-- Filtros encima de la lista: todas, esperando, trabajando.
+- Filtros encima de la lista: todas, esperando, trabajando. **No están** desde el 2026-12-27: en su lugar hay un contador de las que esperan respuesta. Es una propuesta de un agente (nota 0017, punto 9).
 - Una pestaña por sesión, con el icono de su agente, y paneles divididos.
 - Una barra de estado mínima abajo, con el modo y el consumo.
 - Un marco casi invisible: manda el contenido.

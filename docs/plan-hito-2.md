@@ -394,7 +394,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
 - **Qué**: crate nuevo, para el panel de tipo `Agents` que hoy sale vacío. Sesiones agrupadas por proyecto, con dos líneas por fila: nombre y agente; estado y «desde 14:32». La rama, los cambios y el adelanto, donde quepan. Las que esperan llevan el texto en seminegrita y el punto. Ratón, teclado y lector de pantalla. Sin sesiones, dice cómo crear una y qué agentes ha encontrado.
 - **Qué no**: ni consumo, que es del hito 6, ni diffs, que son del 3.
 - **Tests**: con `TestAppContext`; que un evento que no cambia nada a la vista no repinta (`docs/identidad-visual.md:395`).
-- **Hecho cuando**: `cargo nextest run -p tg-agents-view`, y la nota 0017.
+- **Hecho cuando**: `cargo nextest run -p tg-agents-view`, y la nota 0017. **Hecho en local el 2026-12-27**, por delegación del usuario (nota 0017). Lo que deja para los siguientes: montarla en la ventana y quitar de `tg-shell` lo que ahora está en `tg-ui` (P48, punto 1 de la nota); el ancho de fábrica, que hoy da 230 px y no 260 (P47); y verla en una ventana y medir lo que cuesta (P50). No lleva los filtros del documento de identidad, y en su lugar cuenta las que esperan: es una propuesta. Falta el CI.
 
 #### P45. `tg-shell`: los paneles de sesión y el anillo
 

@@ -6582,6 +6582,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-agents-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "jiff",
+ "tg-core",
+ "tg-settings",
+ "tg-types",
+ "tg-ui",
+ "tg-vt",
+]
+
+[[package]]
 name = "tg-app"
 version = "0.0.0"
 dependencies = [

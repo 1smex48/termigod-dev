@@ -196,7 +196,7 @@ Además: `crates/bins/*`, `xtask/` (comandos del proyecto), `spikes/` (prototipo
 | `tg-ui` | Tema, widgets compartidos, puente de eventos del núcleo a GPUI | 1 |
 | `tg-terminal-view` | Pinta un `Frame`; convierte teclas y ratón en `InputEvent` | 1 |
 | `tg-shell` | Dock, registro de paneles, disposiciones, paleta de comandos | 1 |
-| `tg-agents-view` | Barra de sesiones, anillos de atención, panel de revisión | 2 |
+| `tg-agents-view` | Barra de sesiones (nota 0017) y panel de revisión. El anillo de atención es de `tg-shell` | 2 |
 | `tg-editor-view` | Editor de GPUI Kit enlazado a `tg-doc` y `tg-lsp` | 3 |
 | `tg-app` | Binario; solo cableado | 1 |
 | `tg-testkit`, `tg-bench` | Binario `fake-agent` y fixtures; arnés de latencia y throughput | 1 |
