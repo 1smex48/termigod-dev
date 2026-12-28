@@ -82,7 +82,8 @@ pub fn act(role: Role, cast: &Path, args: &[OsString]) -> Result<u8, Failure> {
         return Ok(MISSING);
     }
     let script = read_script(folder.script().as_os_str())?;
-    agent::run(&script, output, Some(Memory { id, ..memory }))
+    let memory = Memory { id, ..memory };
+    agent::run(&script, output, Some((role, memory)))
 }
 
 /// Tres números, que se comparan en orden.

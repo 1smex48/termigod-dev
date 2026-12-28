@@ -121,6 +121,14 @@ impl Input {
         Ok(self.take(1).pop())
     }
 
+    /// Todo lo que haya llegado, un byte al menos, o `None` si no va a llegar nada más.
+    pub fn next_chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if self.pending.is_empty() && self.wait(None)? == Wait::Ended {
+            return Ok(None);
+        }
+        Ok(Some(std::mem::take(&mut self.pending)))
+    }
+
     /// Devuelve lo que no era de la orden que lo leyó, delante de lo que haya pendiente.
     pub fn put_back(&mut self, bytes: Vec<u8>) {
         self.pending.splice(..0, bytes);

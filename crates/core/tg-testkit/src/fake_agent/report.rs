@@ -100,6 +100,17 @@ pub enum Report {
     },
     /// `refused`: no entiende sus argumentos, y por qué. Solo si hace de un agente.
     Refused(String),
+    /// `typed`: le han tecleado eso, con el pegado entre corchetes pedido. El Intro que manda o
+    /// que elige no va aquí.
+    Typed(Vec<u8>),
+    /// `pasted`: le han pegado eso de una vez, y aquí va entero, sin los corchetes.
+    Pasted(Vec<u8>),
+    /// `sent`: han pulsado Intro, y se manda lo que hubiera en el cuadro.
+    Sent,
+    /// `chosen`: la opción que han elegido en un menú, contando desde 1.
+    Chosen(u8),
+    /// `commit`: el identificador del commit que ha hecho.
+    Committed(String),
 }
 
 impl Report {
@@ -164,6 +175,11 @@ impl Report {
                 }
             }
             "refused" => Self::Refused(String::from_utf8(unescape(value).ok()?).ok()?),
+            "typed" => Self::Typed(unescape(value).ok()?),
+            "pasted" => Self::Pasted(unescape(value).ok()?),
+            "sent" if value == "enter" => Self::Sent,
+            "chosen" => Self::Chosen(value.parse().ok()?),
+            "commit" => Self::Committed(value.to_owned()),
             _ => return None,
         })
     }
@@ -216,6 +232,11 @@ impl fmt::Display for Report {
                 write!(f, "opened:{}:{}", how.name(), value(id.as_bytes()))
             }
             Self::Refused(reason) => write!(f, "refused:{}", value(reason.as_bytes())),
+            Self::Typed(bytes) => write!(f, "typed:{}", value(bytes)),
+            Self::Pasted(bytes) => write!(f, "pasted:{}", value(bytes)),
+            Self::Sent => f.write_str("sent:enter"),
+            Self::Chosen(option) => write!(f, "chosen:{option}"),
+            Self::Committed(id) => write!(f, "commit:{id}"),
         }
     }
 }
@@ -255,6 +276,49 @@ pub fn reports(output: &[u8]) -> Vec<Report> {
             Report::parse(report)
         })
         .collect()
+}
+
+/// Lo que le ha llegado a un `fake-agent` que tiene pedido el pegado entre corchetes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arrival {
+    /// Lo han tecleado, todo seguido.
+    Typed(Vec<u8>),
+    /// Lo han pegado, de una vez.
+    Pasted(Vec<u8>),
+    /// Han pulsado Intro, y ha mandado lo que tuviera en el cuadro.
+    Sent,
+    /// Han elegido esa opción del menú que tenía delante, contando desde 1.
+    Chosen(u8),
+}
+
+/// Lo que cuentan esos avisos que le ha llegado, en su orden. Lo tecleado llega en los trozos en
+/// los que se lee, y aquí sale junto; un pegado está entero o no está.
+///
+/// ```
+/// use tg_testkit::fake_agent::{Arrival, Report, arrivals};
+///
+/// let typed = |text: &str| Report::Typed(text.into());
+/// let said = [typed("ho"), typed("la"), Report::Pasted("uno\ndos".into()), Report::Sent];
+/// let arrived = [
+///     Arrival::Typed("hola".into()),
+///     Arrival::Pasted("uno\ndos".into()),
+///     Arrival::Sent,
+/// ];
+/// assert_eq!(arrivals(&said), arrived);
+/// ```
+pub fn arrivals(reports: &[Report]) -> Vec<Arrival> {
+    let mut all = Vec::new();
+    for report in reports {
+        match (report, all.last_mut()) {
+            (Report::Typed(more), Some(Arrival::Typed(bytes))) => bytes.extend(more),
+            (Report::Typed(bytes), _) => all.push(Arrival::Typed(bytes.clone())),
+            (Report::Pasted(bytes), _) => all.push(Arrival::Pasted(bytes.clone())),
+            (Report::Sent, _) => all.push(Arrival::Sent),
+            (Report::Chosen(option), _) => all.push(Arrival::Chosen(*option)),
+            _ => {}
+        }
+    }
+    all
 }
 
 #[cfg(test)]
@@ -350,6 +414,12 @@ mod tests {
                 r"refused:\xc2\xabx\xc2\xbb\x20no",
                 Report::Refused("«x» no".to_owned()),
             ),
+            (r"typed:a\x1b[A", Report::Typed(b"a\x1b[A".into())),
+            (r"pasted:a:\x0a", Report::Pasted("a:\n".into())),
+            ("pasted:", Report::Pasted(Vec::new())),
+            ("sent:enter", Report::Sent),
+            ("chosen:2", Report::Chosen(2)),
+            ("commit:1f3a", Report::Committed("1f3a".to_owned())),
         ]
     }
 
@@ -385,6 +455,40 @@ mod tests {
         );
         assert_eq!(reports(b""), []);
         assert_eq!(reports(b">>"), []);
+    }
+
+    /// Dos pegados seguidos son dos, aunque digan lo mismo, y uno vacío también es un pegado.
+    #[test]
+    fn lo_que_llega_sale_junto_y_en_su_sitio() {
+        let typed = |text: &str| Report::Typed(text.into());
+        let pasted = |text: &str| Report::Pasted(text.into());
+        let said = [
+            Report::Pid(1),
+            typed("a"),
+            typed("b"),
+            pasted("uno"),
+            pasted("uno"),
+            pasted(""),
+            typed("c"),
+            Report::Sent,
+            Report::Sent,
+            typed("d"),
+            Report::Chosen(2),
+        ];
+        let typed = |text: &str| Arrival::Typed(text.into());
+        let pasted = |text: &str| Arrival::Pasted(text.into());
+        let expected = [
+            typed("ab"),
+            pasted("uno"),
+            pasted("uno"),
+            pasted(""),
+            typed("c"),
+            Arrival::Sent,
+            Arrival::Sent,
+            typed("d"),
+            Arrival::Chosen(2),
+        ];
+        assert_eq!(arrivals(&said), expected);
     }
 
     #[test]
@@ -432,6 +536,8 @@ mod tests {
             "<<0:opened:new>>",
             "<<0:opened:otra:>>",
             r"<<0:rx:\q>>",
+            "<<0:sent:>>",
+            "<<0:chosen:x>>",
         ] {
             assert_eq!(reports(text.as_bytes()), [], "{text}");
         }

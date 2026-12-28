@@ -1,5 +1,5 @@
 //! Los guiones con los que se prueban las sesiones de agentes (paquetes P40 a P42 del plan
-//! del hito 2).
+//! del hito 2) y su revisión (P58 a P60 y P77, del plan del hito 3).
 //!
 //! Son para un agente de un reparto ([`Cast`](super::Cast)). **No llevan ningún plazo**: cada
 //! uno se queda esperando hasta que se le escribe, y con cada Intro da un paso. Así quien los
@@ -32,8 +32,17 @@ fn write(text: &str) -> Order {
     Order::Write(format!("{text}\r\n").into())
 }
 
+/// Lo que dice ese agente al terminar. opencode no lo cuenta de serie: vuelve a estar en
+/// reposo.
+fn end(role: Role) -> Order {
+    says(match role {
+        Role::ClaudeCode | Role::Codex => "done",
+        Role::OpenCode => "idle",
+    })
+}
+
 /// El guion entero: lo que hacen todos al arrancar, esas órdenes, y salir bien.
-fn script<const N: usize>(orders: [Order; N]) -> Script {
+fn script(orders: impl IntoIterator<Item = Order>) -> Script {
     let start = [
         // Al salir se deja el terminal como estaba, y un Ctrl+C que llegue tarde lo mataría.
         Order::OnCtrlC(CtrlC::Ignore),
@@ -54,10 +63,6 @@ fn script<const N: usize>(orders: [Order; N]) -> Script {
 /// reposo, y el estado que sale es el mismo. Los otros lo dicen. De Claude Code no se sabe
 /// si dice qué espera (nota 0015, «paquete P38», punto 8), y este dice que un permiso.
 pub fn turn(role: Role) -> Script {
-    let end = match role {
-        Role::ClaudeCode | Role::Codex => "done",
-        Role::OpenCode => "idle",
-    };
     script([
         says("idle"),
         NEXT,
@@ -68,7 +73,7 @@ pub fn turn(role: Role) -> Script {
         NEXT,
         says("working"),
         NEXT,
-        says(end),
+        end(role),
         NEXT,
     ])
 }
@@ -169,6 +174,73 @@ pub fn flood(mebibytes: u32) -> Script {
     ])
 }
 
+/// Un encargo y lo que venga detrás: pide el pegado entre corchetes y está en reposo; con Intro,
+/// trabaja, hace `edits` y termina, sin esperar a nada; hace `then`; y con otro Intro, deja de
+/// pedir el pegado y sale.
+fn job(role: Role, edits: &[Order], then: impl IntoIterator<Item = Order>) -> Script {
+    let mut orders = vec![
+        // Antes de estar en reposo: quien lo ve así ya le puede pegar algo.
+        Order::Paste(true),
+        says("idle"),
+        NEXT,
+        Order::Remember,
+        says("working"),
+    ];
+    orders.extend_from_slice(edits);
+    orders.push(end(role));
+    orders.extend(then);
+    orders.extend([NEXT, Order::Paste(false)]);
+    script(orders)
+}
+
+/// En cuántas veces pega Termigod un lote de comentarios: la frase del principio y lo demás
+/// (`docs/plan-hito-3.md`, «Qué se escribe»).
+const BATCH_PASTES: u8 = 2;
+
+/// Una revisión entera: en reposo; se le escribe una petición y, con Intro, trabaja, hace
+/// `edits` y termina; se le pega un lote de comentarios y, con Intro, trabaja, hace `fixes` y
+/// termina; y con otro, sale.
+///
+/// Todo lo que le llega se lee con [`arrivals`](super::arrivals). Entre que se pone a trabajar
+/// y termina no espera a nadie: quien solo mire en qué está puede no verlo trabajando, aunque
+/// lo cuente.
+///
+/// Con ese último Intro deja de pedir los corchetes antes de salir. Con dos Ctrl+C no: el terminal
+/// se queda con ellos pedidos. Es igual en los otros dos.
+///
+/// `edits` y `fixes` son lo que cambia, como [`Order::ChangeFile`]: qué archivos hay lo sabe
+/// quien monta su carpeta. Si falta uno, acaba con [`EXIT_FAILED`](super::EXIT_FAILED).
+pub fn review(role: Role, edits: &[Order], fixes: &[Order]) -> Script {
+    let mut then = vec![NEXT, says("working")];
+    then.extend_from_slice(fixes);
+    then.push(end(role));
+    job(role, edits, then)
+}
+
+/// Pide un permiso justo al recibir un lote, que se queda sin mandar: empieza como
+/// [`review`] y, en cuanto tiene pegados los dos trozos, necesita respuesta. Un Intro ahí
+/// contesta al permiso, y queda dicho cuál de las tres opciones; entonces trabaja y termina; y
+/// con otro, sale.
+pub fn review_blocked(role: Role, edits: &[Order]) -> Script {
+    let then = [
+        Order::WaitPaste(BATCH_PASTES),
+        says("blocked:kind=permission"),
+        write("\r\n¿Me dejas hacerlo?"),
+        Order::Menu(3),
+        says("working"),
+        end(role),
+    ];
+    job(role, edits, then)
+}
+
+/// Tiene un menú delante y sigue contando que está en reposo: empieza como [`review`] y, al
+/// terminar, abre él solo un menú de tres opciones. Lo que se le pega ahí no se ve, y un Intro
+/// elige, y queda dicho qué opción. Después vuelve a su cuadro, en reposo; y con otro, sale.
+pub fn review_menu(role: Role, edits: &[Order]) -> Script {
+    let then = [says("idle"), write("Elige una opción:"), Order::Menu(3)];
+    job(role, edits, then)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,7 +249,11 @@ mod tests {
     #[test]
     fn todos_se_leen_como_estan_escritos() {
         let turns = Role::ALL.map(turn);
+        let edits = [Order::DeleteFile("a.txt".to_owned())];
         let others = [
+            review(Role::Codex, &edits, &edits),
+            review_blocked(Role::Codex, &edits),
+            review_menu(Role::Codex, &edits),
             crash(7),
             busy_child(),
             login(),
@@ -188,6 +264,32 @@ mod tests {
         ];
         for script in turns.iter().chain(&others) {
             assert!(script.checked_text().is_ok(), "{script}");
+        }
+    }
+
+    /// Lo que no se ve ejecutándolos: qué va antes de qué, y con qué informe se queda. La sesión
+    /// enseña lo mismo con `done` que con el `idle` que venga después.
+    #[test]
+    fn los_de_la_revision_piden_el_pegado_a_tiempo_y_dicen_como_estan() {
+        for role in Role::ALL {
+            let blocked = review_blocked(role, &[]);
+            let menu = review_menu(role, &[]);
+            for script in [&review(role, &[], &[]), &blocked, &menu] {
+                let orders = script.orders();
+                let position = |order: &Order| orders.iter().position(|other| other == order);
+                // Quien lo ve en reposo ya le puede pegar algo.
+                let paste = position(&Order::Paste(true)).unwrap();
+                assert!(paste < position(&says("idle")).unwrap(), "{script}");
+                // Y cuando se va, ya no.
+                assert!(orders.ends_with(&[NEXT, Order::Paste(false)]), "{script}");
+            }
+            // Con el menú delante, lo último que ha contado.
+            for (script, state) in [(&blocked, "blocked:kind=permission"), (&menu, "idle")] {
+                let mut orders = script.orders().iter();
+                orders.rfind(|order| **order == Order::Menu(3)).unwrap();
+                let last = orders.rfind(|order| matches!(order, Order::Osc7501(_)));
+                assert_eq!(last, Some(&says(state)), "{script}");
+            }
         }
     }
 }

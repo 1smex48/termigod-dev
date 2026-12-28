@@ -94,6 +94,12 @@ pub enum Order {
         /// Sordo: ni con Intro sigue.
         deaf: bool,
     },
+    /// `paste on` o `paste off`.
+    Paste(bool),
+    /// `wait-paste N`: hasta el pegado número N, de 1 a 9.
+    WaitPaste(u8),
+    /// `menu N`: con tantas opciones, de 1 a 9.
+    Menu(u8),
     /// `keys`.
     Keys,
     /// `pid`.
@@ -110,11 +116,22 @@ pub enum Order {
     Args,
     /// `create-file NOMBRE BYTES`, o sin bytes para uno vacío.
     CreateFile {
-        /// Cómo se llama, sin carpetas.
+        /// Dónde está, desde la carpeta actual y con `/`.
         name: String,
         /// Lo que lleva.
         bytes: Vec<u8>,
     },
+    /// `change-file NOMBRE BYTES`, o sin bytes para dejarlo vacío.
+    ChangeFile {
+        /// Dónde está, desde la carpeta actual y con `/`.
+        name: String,
+        /// Lo que lleva desde ahora, entero.
+        bytes: Vec<u8>,
+    },
+    /// `delete-file NOMBRE`.
+    DeleteFile(String),
+    /// `commit MENSAJE`.
+    Commit(Vec<u8>),
     /// `ctrl-c ignore` o `ctrl-c exit N`.
     OnCtrlC(CtrlC),
     /// `child`, o `child detached` si es `true`.
@@ -156,6 +173,8 @@ impl Order {
             Self::AltLeave => b"\x1b[?1049l".to_vec(),
             Self::Win32Input(true) => b"\x1b[?9001h".to_vec(),
             Self::Win32Input(false) => b"\x1b[?9001l".to_vec(),
+            Self::Paste(true) => b"\x1b[?2004h".to_vec(),
+            Self::Paste(false) => b"\x1b[?2004l".to_vec(),
             Self::KittyPush(flags) => format!("\x1b[>{flags}u").into_bytes(),
             Self::KittyPop => b"\x1b[<u".to_vec(),
             Self::Title(text) => osc("2", text),
@@ -192,6 +211,9 @@ impl Order {
             Self::IfReply { .. } => "if-reply",
             Self::Read(_) => "read",
             Self::Prompt { .. } => "prompt",
+            Self::Paste(_) => "paste",
+            Self::WaitPaste(_) => "wait-paste",
+            Self::Menu(_) => "menu",
             Self::Keys => "keys",
             Self::Pid => "pid",
             Self::Size => "size",
@@ -200,6 +222,9 @@ impl Order {
             Self::Cwd => "cwd",
             Self::Args => "args",
             Self::CreateFile { .. } => "create-file",
+            Self::ChangeFile { .. } => "change-file",
+            Self::DeleteFile(_) => "delete-file",
+            Self::Commit(_) => "commit",
             Self::OnCtrlC(_) => "ctrl-c",
             Self::Child { .. } => "child",
             Self::Family => "family",
@@ -228,11 +253,7 @@ impl Order {
             "sync-end" => Self::SyncEnd,
             "alt-enter" => Self::AltEnter,
             "alt-leave" => Self::AltLeave,
-            "win32-input" => Self::Win32Input(match args.word("on` u `off")? {
-                "on" => true,
-                "off" => false,
-                other => return Err(format!("`win32-input` va con `on` u `off`, no `{other}`")),
-            }),
+            "win32-input" => Self::Win32Input(args.is_on()?),
             "kitty-push" => Self::KittyPush(args.number("N", 0..=31)?),
             "kitty-pop" => Self::KittyPop,
             "title" => Self::Title(args.bytes("TEXTO")?),
@@ -260,6 +281,9 @@ impl Order {
             "prompt" => Self::Prompt {
                 deaf: args.has("deaf")?,
             },
+            "paste" => Self::Paste(args.is_on()?),
+            "wait-paste" => Self::WaitPaste(args.number("N", 1..=9)?),
+            "menu" => Self::Menu(args.number("N", 1..=9)?),
             "keys" => Self::Keys,
             "pid" => Self::Pid,
             "size" => Self::Size,
@@ -271,6 +295,12 @@ impl Order {
                 name: args.file_name()?,
                 bytes: args.optional_bytes()?.unwrap_or_default(),
             },
+            "change-file" => Self::ChangeFile {
+                name: args.file_name()?,
+                bytes: args.optional_bytes()?.unwrap_or_default(),
+            },
+            "delete-file" => Self::DeleteFile(args.file_name()?),
+            "commit" => Self::Commit(args.bytes("MENSAJE")?),
             "ctrl-c" => Self::OnCtrlC(match args.word("ignore` o `exit N")? {
                 "ignore" => CtrlC::Ignore,
                 "exit" => CtrlC::Exit(args.exit_code()?),
@@ -345,6 +375,15 @@ impl<'a> Args<'a> {
         }
     }
 
+    /// Si va con `on`, y no con `off`.
+    fn is_on(&mut self) -> Result<bool, String> {
+        match self.word("on` u `off")? {
+            "on" => Ok(true),
+            "off" => Ok(false),
+            other => Err(format!("`{}` va con `on` u `off`, no `{other}`", self.name)),
+        }
+    }
+
     /// Un número en base diez, solo con cifras, dentro de `range`.
     fn number<T: Copy + TryFrom<u32> + Into<u32>>(
         &mut self,
@@ -377,12 +416,21 @@ impl<'a> Args<'a> {
         Ok(code)
     }
 
-    /// El nombre de un archivo de la carpeta actual.
+    /// Dónde está un archivo de la carpeta actual o de una de dentro. Sin nada que salga de
+    /// ella, y sin lo que empiece por un punto, que es también lo de git.
     fn file_name(&mut self) -> Result<String, String> {
         let name = String::from_utf8(unescape(self.word("NOMBRE")?)?);
-        let is_name = |name: &String| !name.contains(['/', '\\', ':']) && !name.starts_with('.');
-        let name = name.ok().filter(is_name);
-        name.ok_or_else(|| format!("el nombre de `{}` va sin carpetas", self.name))
+        let is_inside = |name: &String| {
+            let mut parts = name.split('/');
+            !name.contains(['\\', ':'])
+                && parts.all(|part| !part.is_empty() && !part.starts_with('.'))
+        };
+        name.ok().filter(is_inside).ok_or_else(|| {
+            format!(
+                "el nombre de `{}` va desde la carpeta actual y con `/`, y nada en él empieza por un punto",
+                self.name
+            )
+        })
     }
 
     fn missing(&self, what: &str) -> String {
@@ -417,6 +465,7 @@ impl fmt::Display for Order {
             | Self::Osc7(bytes)
             | Self::Osc133(bytes)
             | Self::Osc7501(bytes)
+            | Self::Commit(bytes)
             | Self::Read(Some(bytes)) => f.write_str(&rest(bytes)),
             Self::Osc8 { url, text } => write!(f, "{}{}", word(url), rest(text)),
             Self::Query { timeout_ms, bytes } | Self::IfReply { timeout_ms, bytes } => {
@@ -426,15 +475,18 @@ impl fmt::Display for Order {
                 }
                 f.write_str(&rest(bytes))
             }
-            Self::Win32Input(on) => f.write_str(if *on { " on" } else { " off" }),
+            Self::Win32Input(on) | Self::Paste(on) => f.write_str(if *on { " on" } else { " off" }),
             Self::Flood(number) | Self::Sleep(number) | Self::WatchSize(number) => {
                 write!(f, " {number}")
             }
-            Self::KittyPush(number) | Self::Exit(number) | Self::Die(number) => {
-                write!(f, " {number}")
-            }
+            Self::KittyPush(number)
+            | Self::WaitPaste(number)
+            | Self::Menu(number)
+            | Self::Exit(number)
+            | Self::Die(number) => write!(f, " {number}"),
             Self::Env(name) => write!(f, " {name}"),
-            Self::CreateFile { name, bytes } => {
+            Self::DeleteFile(name) => f.write_str(&word(name.as_bytes())),
+            Self::CreateFile { name, bytes } | Self::ChangeFile { name, bytes } => {
                 f.write_str(&word(name.as_bytes()))?;
                 if bytes.is_empty() {
                     return Ok(());
@@ -537,6 +589,11 @@ mod tests {
             ("read", Order::Read(None)),
             ("prompt", Order::Prompt { deaf: false }),
             ("prompt deaf", Order::Prompt { deaf: true }),
+            ("paste on", Order::Paste(true)),
+            ("paste off", Order::Paste(false)),
+            ("wait-paste 1", Order::WaitPaste(1)),
+            ("wait-paste 9", Order::WaitPaste(9)),
+            ("menu 3", Order::Menu(3)),
             ("keys", Order::Keys),
             ("pid", Order::Pid),
             ("size", Order::Size),
@@ -558,6 +615,32 @@ mod tests {
                     bytes: "a b".into(),
                 },
             ),
+            (
+                "create-file src/a.rs x",
+                Order::CreateFile {
+                    name: "src/a.rs".to_owned(),
+                    bytes: "x".into(),
+                },
+            ),
+            (
+                r"change-file src/con\x20espacio/a.rs uno\ndos\n",
+                Order::ChangeFile {
+                    name: "src/con espacio/a.rs".to_owned(),
+                    bytes: "uno\ndos\n".into(),
+                },
+            ),
+            (
+                "change-file a.txt",
+                Order::ChangeFile {
+                    name: "a.txt".to_owned(),
+                    bytes: Vec::new(),
+                },
+            ),
+            (
+                r"delete-file a\x20b/ñ.txt",
+                Order::DeleteFile("a b/ñ.txt".to_owned()),
+            ),
+            ("commit Un mensaje", Order::Commit("Un mensaje".into())),
             ("ctrl-c ignore", Order::OnCtrlC(CtrlC::Ignore)),
             ("ctrl-c exit 7", Order::OnCtrlC(CtrlC::Exit(7))),
             ("child", Order::Child { detached: false }),
@@ -602,6 +685,8 @@ mod tests {
             (Order::AltLeave, "\x1b[?1049l"),
             (Order::Win32Input(true), "\x1b[?9001h"),
             (Order::Win32Input(false), "\x1b[?9001l"),
+            (Order::Paste(true), "\x1b[?2004h"),
+            (Order::Paste(false), "\x1b[?2004l"),
             (Order::KittyPush(5), "\x1b[>5u"),
             (Order::KittyPop, "\x1b[<u"),
             (Order::Title("a".into()), "\x1b]2;a\x1b\\"),
@@ -631,9 +716,24 @@ mod tests {
             ("escribe hola", "no hay ninguna orden `escribe`"),
             ("WRITE hola", "no hay ninguna orden `WRITE`"),
             ("create-file", "le falta `NOMBRE`"),
-            ("create-file ../a", "va sin carpetas"),
-            (r"create-file a\\b", "va sin carpetas"),
-            ("create-file C:a", "va sin carpetas"),
+            ("create-file ../a", "desde la carpeta actual"),
+            (r"create-file a\\b", "desde la carpeta actual"),
+            ("create-file C:a", "desde la carpeta actual"),
+            ("change-file", "le falta `NOMBRE`"),
+            ("change-file /a x", "desde la carpeta actual"),
+            ("change-file a/../../b x", "desde la carpeta actual"),
+            (r"change-file a/\x2e\x2e/b x", "desde la carpeta actual"),
+            (r"change-file \\\\server\\a x", "desde la carpeta actual"),
+            ("change-file C:/a x", "desde la carpeta actual"),
+            ("change-file a//b x", "desde la carpeta actual"),
+            ("change-file a/ x", "desde la carpeta actual"),
+            ("change-file ./a x", "desde la carpeta actual"),
+            ("change-file .git/config x", "desde la carpeta actual"),
+            (r"change-file \xff x", "desde la carpeta actual"),
+            ("delete-file", "le falta `NOMBRE`"),
+            ("delete-file ..", "desde la carpeta actual"),
+            ("delete-file a b", "a `delete-file` le sobra `b`"),
+            ("commit", "le falta `MENSAJE`"),
             ("write", "le falta `BYTES`"),
             ("write ", "le falta `BYTES`"),
             (r"write \q", r"`\q`"),
@@ -671,6 +771,11 @@ mod tests {
             ("child suelto", "va solo o con `detached`, no con `suelto`"),
             ("child ", "no con ``"),
             ("prompt sordo", "va solo o con `deaf`, no con `sordo`"),
+            ("paste", "le falta `on` u `off`"),
+            ("paste si", "`paste` va con `on` u `off`, no `si`"),
+            ("wait-paste", "le falta `N`"),
+            ("wait-paste 0", "de 1 a 9"),
+            ("menu 10", "de 1 a 9"),
             ("family 2", "a `family` le sobra `2`"),
             ("remember x", "a `remember` le sobra `x`"),
             ("exit", "le falta `N`"),

@@ -410,7 +410,7 @@ El tamaño está en días, con la misma medida que en los hitos 1 y 2, para pode
 - **Depende de**: nada. **Tamaño**: 1.
 - **Qué**: a `fake-agent` le falta cambiar un archivo que ya existe, borrarlo y hacer un commit, y recibir un pegado como los de verdad: pedir los corchetes, distinguir lo pegado de lo tecleado, no tomar por Intro un salto de línea pegado y enseñar la señal. Y tres guiones en `battery`: `review`, que recibe una petición, edita, acaba, recibe un lote, vuelve a editar y acaba; `review_blocked`, que pide un permiso justo al recibir el pegado; y `review_menu`, que tiene un menú delante y sigue contando que está en reposo, y apunta qué opción le eligen.
 - **Tests**: los del arnés, y uno por guion, en un terminal de verdad.
-- **Hecho cuando**: `cargo nextest run -p tg-testkit --all-features`.
+- **Hecho cuando**: `cargo nextest run -p tg-testkit --all-features`. **Hecho en local el 2026-12-28**, en Windows y por delegación del usuario (nota 0015, «Decisiones (2026-12-28), paquete P57»). Los cambios que hace el agente los da el test, y lo que le llega se lee con `fake_agent::arrivals`. Lo que deja para los siguientes está en el punto 5 de esa sección: lo que más importa es que la señal puede quedar partida entre dos filas, y eso solo se ve con los de verdad (P61). Falta el CI.
 
 ### Fase B. El núcleo de la revisión
 

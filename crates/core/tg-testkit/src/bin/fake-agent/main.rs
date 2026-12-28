@@ -10,6 +10,8 @@
 //!
 //! - `agent`: ejecuta las órdenes.
 //! - `acting`: hace de un agente, si se llama como él y le dan un reparto.
+//! - `composer`: donde se le escribe, con lo pegado aparte de lo tecleado.
+//! - `folder`: cambia los archivos de su carpeta, y los guarda con git.
 //! - `output`: escribe, cada orden en una sola escritura.
 //! - `input`: recibe bytes con un plazo.
 //! - `system`: lo que cambia entre Windows y Unix, que es el modo crudo, el
@@ -19,6 +21,8 @@
 
 mod acting;
 mod agent;
+mod composer;
+mod folder;
 mod input;
 mod output;
 #[cfg_attr(windows, path = "windows.rs")]

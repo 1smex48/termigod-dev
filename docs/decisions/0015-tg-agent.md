@@ -542,3 +542,71 @@ Primera vuelta, *[medido en los runners]*:
 - **Claude Code y Codex no cuentan nada** antes de iniciar sesión. A ellos se les cierra el terminal sin contestarles, y no queda ningún proceso.
 - **Cada sistema tarda entre uno y dos minutos y pico**, y no los 10 a 20 que se habían estimado.
 - **Todavía no va solo cada noche.** El horario es del workflow entero, y con él iría también el canario de GPUI, que falla hasta que esté hecha la subida: se pone después de ella.
+
+## Decisiones (2026-12-28), paquete P57
+
+`fake-agent` aprende a cambiar y borrar archivos, a hacer un commit y a recibir un pegado como los agentes de verdad, y tiene tres guiones más, con los que P58 a P60 y P77 van a probar el camino entero de una revisión (`docs/plan-hito-3.md`, P57). Lo decidió un agente por delegación del usuario.
+
+**No se ha lanzado ningún agente de verdad.** Lo que enseña cada uno al pegarle un texto largo sale de la tabla de «Lo que se sabe», en ese plan. Cómo se escribe cada orden está en `crates/core/tg-testkit/src/fake_agent/guion.md`; aquí, por qué es así.
+
+### 1. Lo que hay
+
+| Orden | Para qué |
+|---|---|
+| `paste on` y `paste off` | Pide el pegado entre corchetes, y lo deja. Con él pedido, `prompt` distingue lo pegado de lo tecleado |
+| `wait-paste N` | Sigue al llegar el pegado número N, sin Intro |
+| `menu N` | Tiene un menú delante, y dice qué opción le eligen |
+| `change-file`, `delete-file` y `commit` | Cambia un archivo entero, lo borra, y guarda todo en un commit, del que dice el identificador |
+
+Y tres guiones en `fake_agent::battery`: `review`, `review_blocked` y `review_menu`. Lo que le llega a un agente se lee con `fake_agent::arrivals`: lo tecleado, cada pegado entero, cada Intro y cada opción elegida, en su orden.
+
+### 2. Lo que se decidió
+
+- **Los guiones de antes no cambian**, porque ninguno pide los corchetes. Sin pedirlos, `prompt` hace lo mismo que hacía, byte a byte, y con un pegado de varias líneas da un paso por línea, como un agente que no los pida.
+- **Cada pegado va en un solo aviso, por largo que sea.** Un aviso a medias no cuenta, así que quien lee mientras se escribe ve el pegado entero o no lo ve. La primera versión lo partía en trozos de 16 bytes, y con 64 KiB se leía a medias *[medido]*.
+- **Lo que le llega no sale por la pantalla si hay dónde apuntarlo**, que es siempre que hace de un agente. Esos avisos se llevarían hacia arriba la señal de otra ronda, y la app cuenta cuántas hay antes y después de pegar.
+- **La señal depende del agente del que hace**, y no de la orden: no se puede montar un Codex que enseñe la de Claude Code. Sin hacer de nadie, lo pegado se ve entero.
+- **El permiso de `review_blocked` es un menú**, y no una espera cualquiera: si algo pulsara Intro ahí, quedaría apuntado que ha elegido la primera opción. Lo pide con el segundo pegado, porque un lote va en dos trozos.
+- **`review_menu` abre el menú él solo, después de un turno entero.** Es el caso que la app no puede ver venir: ha trabajado, cuenta que está en reposo, no hay nada tecleado y tiene pedidos los corchetes. Lo único que lo delata es que la señal no sale. Si lo abriera el usuario, habría algo tecleado, y ya con eso no se manda.
+- **Los cambios los da el test** (`edits` y `fixes`), porque es quien sabe qué archivos hay en su carpeta.
+- **Un nombre de archivo puede llevar carpetas, también en `create-file`**, que antes no las admitía. Siempre desde la carpeta actual y con `/`; con `..`, absoluto, con `\` o con algo que empiece por un punto, el guion no se lee. Y al ir a tocarlo se mira adónde lleva de verdad: si es fuera, o a algo que empieza por un punto, es un error y no se toca. A `.git` se llega también por un enlace de dentro y, en Windows, por su nombre corto, `GIT~1`.
+- **El commit es solo del repositorio de su carpeta.** Se le dice a git cuál es, en lugar de dejar que lo busque hacia arriba: en una carpeta sin repositorio metida en otro que lo tenga, como el de Termigod, haría ahí el commit. Sin la configuración del usuario ni la del sistema, sin los ganchos de `.git/hooks`, sin firma, y con autor y fecha fijos. Los errores de git salen en inglés (`LC_ALL=C`, y sin `LANGUAGE`), como en `tg-git`: hay tests que los buscan por su texto, y en un sistema en español fallarían *[deducido]*.
+- **Al salir con el último Intro, los tres dejan de pedir los corchetes**, para que el terminal no se quede con ellos pedidos cuando ya no hay nadie. Con dos Ctrl+C no, porque `fake-agent` acaba ahí mismo.
+
+### 3. Lo que está elegido porque no se sabe
+
+P61 lo mira en los de verdad. Se corrige en `src/bin/fake-agent/composer.rs` y en `guion.md`.
+
+| Qué | Qué se ha puesto |
+|---|---|
+| Qué cuenta la N de `[Pasted text #1 +N lines]` y de `[Pasted ~N lines]` | Las líneas del texto: sus saltos más uno |
+| El número de Claude Code | Cuenta las señales que lleva desde que arrancó, y no los pegados cortos |
+| Dónde sale la señal | En una línea para ella sola |
+| Qué hace un menú con lo que se le pega | Nada, y no lo enseña |
+| Escape y después Intro | Lo mismo que Alt+Intro, porque son los mismos bytes: no manda |
+
+### 4. Lo que cambia al pasar por ConPTY
+
+Con el par empaquetado, en Windows *[medido, escribiendo en el pseudoterminal sin pasar por el núcleo]*:
+
+- **Un pegado llega igual, byte a byte, y de una vez**: 16, 64 y 256 KiB; los tres saltos de línea, `\n`, `\r` y `\r\n`, sin cambiarlos; y cada carácter hasta el U+00FF y diez más de fuera, emojis incluidos, menos uno.
+- **El byte 0x00 no llega**, como ya se sabía de lo tecleado.
+- **Tres secuencias que vayan dentro del pegado se las queda la consola**: las dos del foco, `ESC[I` y `ESC[O`, desaparecen, y una tecla de win32-input-mode llega como el carácter que escribe. Las demás que se han probado pasan igual: colores, título, flechas y respuestas a consultas. **A Termigod no le afecta**: el núcleo cambia cada Escape por un espacio (nota 0012, punto 26).
+
+A través del terminal de la app se compara un lote de 16 KiB, con tabuladores, comillas, chino y emojis hechos de varios caracteres.
+
+### 5. Lo que tienen que saber los demás
+
+- **P55, P59 y P61: la señal puede quedar partida entre dos filas.** La frase del principio de un lote mide 95 caracteres. Si el agente pone la señal justo detrás, en un terminal de 100 columnas se corta, y entonces no se ve y no se pulsa Intro nunca *[deducido]*. Aquí va en su línea, así que ningún test con `fake-agent` lo va a enseñar: hay que mirarlo con los de verdad y con varios anchos.
+- **P59**: entre que `review` se pone a trabajar y termina no espera a nadie, y el estado que queda es el mismo de antes. Hay que mirar cada informe que llega, y no solo en qué está la sesión.
+- **P59**: a opencode, volver a pegarle lo mismo se lo despliega, y no sale otra señal.
+- **P58 a P60**: `commit` necesita `git` en el `PATH` del agente, que con `Cast::env` no lo lleva. Se pone detrás de `Cast::programs`, como en P42.
+
+### 6. Medido, y sin comprobar
+
+- **Medido**, en Windows: `cargo test -p tg-testkit --all-features`, 364 tests, 29 de ellos nuevos. Los tres guiones pasan por un terminal entero, con `StatusTracker` detrás, y también por una tubería, donde se ve cada estado. Ninguno de los nuevos pasa de unos dos segundos. El de la tubería lanza 51 veces un programa y tardaba unos cinco; lo que costaba era estrenar 33 copias de `fake-agent`, y con un reparto por agente y los tres a la vez tarda entre uno y dos.
+- **Con 28 cambios a propósito** en una copia, de uno en uno, los tests notaron 26 a la primera. Los otros dos llevaron a mejorarlos: que un menú enseñe lo que se le pega, porque la marca del menú tapaba el principio de la señal y el test buscaba ese principio; y que un `\r` cuente como salto de línea. Repetidos después, se notan.
+- **La revisión hizo otros 31**, y cuatro que importan no los notaba ningún test: que `review_menu` deje de contar que está en reposo, que el pegado se pida después de estarlo, y quitarle a git `core.fsmonitor=false` o `GIT_TERMINAL_PROMPT=0`. Ahora se notan. De 20 más, hechos al corregirlo, solo uno no se nota en Windows: que al borrar un enlace se mire adónde lleva. Ese lo mira el test de Linux y macOS.
+- **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), con las features y sin ellas, sin bajar nada.
+- **Lo que se mira a medias**: que `commit` no lea la configuración ni los atributos del sistema, que no deje en marcha el mantenimiento de git, que no pida contraseñas, que admita rutas largas y que los errores salgan en inglés. Un test pone otro `fake-agent` en el sitio de git y ve que le llega cada ajuste, pero no lo que git hace con él. Y en un disco que no dé nombres cortos, el de `GIT~1` pasa sin probar nada; el mismo camino se prueba ahí por un enlace.
+- **Sin comprobar**: nada se ha ejecutado en Linux ni en macOS. Ahí hay un test que en Windows no está, el de un enlace a un archivo de fuera. Y ningún otro crate usa todavía los tres guiones.

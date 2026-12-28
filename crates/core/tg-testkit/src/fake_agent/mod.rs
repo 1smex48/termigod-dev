@@ -4,7 +4,7 @@
 //!
 //! Este módulo es la mitad que usan los tests: escribir el guion con tipos
 //! ([`Script`] y [`Order`]), encontrar el binario ([`path`]) y leer lo que
-//! dice ([`reports`], [`FloodCheck`]). Para que haga de un agente están
+//! dice ([`reports`], [`arrivals`], [`FloodCheck`]). Para que haga de un agente están
 //! [`Cast`] y los guiones de [`battery`]. La otra mitad es el binario, en
 //! `src/bin/fake-agent/`.
 //!
@@ -48,7 +48,7 @@ pub use cast::{CAST_VAR, Cast, RoleFolder, install};
 pub use flood::{FLOOD_LINE_LEN, FloodCheck, FloodSummary, flood_lines, write_flood};
 pub use locate::{BuildError, path};
 pub use order::{CtrlC, LIFETIME_MS, LIFETIME_VAR, Order, REPORTS_VAR, SCRIPT_VAR, VERSION_VAR};
-pub use report::{Opened, Report, reports};
+pub use report::{Arrival, Opened, Report, arrivals, reports};
 pub use role::Role;
 pub use scan::{Piece, Scanner};
 pub use script::{Script, ScriptError, ScriptFile};

@@ -35,6 +35,7 @@ Todos los plazos van en milisegundos, de 0 a 120000.
 | `sync-begin`, `sync-end` | Abre y cierra una ráfaga sincronizada: `ESC[?2026h` y `ESC[?2026l` |
 | `alt-enter`, `alt-leave` | Entra en la pantalla alternativa y sale: `ESC[?1049h` y `ESC[?1049l` |
 | `win32-input on`, `win32-input off` | Pide y deja la entrada de teclas de Windows: `ESC[?9001h` y `ESC[?9001l` |
+| `paste on`, `paste off` | Pide y deja el pegado entre corchetes: `ESC[?2004h` y `ESC[?2004l`. Con él pedido, `prompt` distingue lo pegado de lo tecleado: ver «Cómo recibe un pegado» |
 | `kitty-push N`, `kitty-pop` | Teclado kitty: activa las opciones N, de 0 a 31 (`ESC[>Nu`), y vuelve a las de antes (`ESC[<u`) |
 | `title TEXTO` | Título: `ESC]2;TEXTO ST` |
 | `osc7 URL` | Carpeta actual: `ESC]7;URL ST` |
@@ -60,6 +61,8 @@ Todos los plazos van en milisegundos, de 0 a 120000.
 | `read MARCA` | Dice lo que recibe hasta que llega MARCA. Sin MARCA, hasta el fin de la entrada |
 | `prompt` | Espera a que le escriban, como un agente: con Intro pasa a la orden siguiente, y con el segundo Ctrl+C acaba con el código 0, igual que si se acaba la entrada. Después dice todo lo que recibió. En un terminal necesita antes `raw`, salvo si hace de un agente, que ya lo tiene |
 | `prompt deaf` | Lo mismo, pero ni con Intro sigue: solo sale |
+| `wait-paste N` | Espera como `prompt`, pero pasa a la orden siguiente en cuanto le han pegado algo N veces, de 1 a 9. Un Intro lo dice, y sigue esperando. Lo pegado se queda en el cuadro. Antes va `paste on` |
+| `menu N` | Enseña un menú de N opciones, de 1 a 9, con la primera marcada. Las flechas arriba y abajo mueven la marca, e Intro elige: dice cuál y pasa a la orden siguiente. Lo demás, también lo que se le pegue entre corchetes, lo dice y no hace nada con ello. Sale como `prompt` |
 | `keys` | Solo en una consola de Windows: dice cada tecla como la ve un programa que lee registros de consola, hasta Ctrl+D |
 
 `query` pone el modo crudo mientras espera, si la entrada es un terminal. Lo
@@ -81,7 +84,25 @@ que llegue detrás de la respuesta o de la marca queda para la orden siguiente. 
 
 | Orden | Qué hace |
 |---|---|
-| `create-file NOMBRE BYTES` | Crea ese archivo en la carpeta actual, con esos bytes. Sin BYTES, vacío. NOMBRE va sin carpetas. Si ya hay algo que se llama así, es un error y no lo toca |
+| `create-file NOMBRE BYTES` | Crea ese archivo, con esos bytes. Sin BYTES, vacío. Si ya hay algo que se llama así, es un error y no lo toca |
+| `change-file NOMBRE BYTES` | Cambia todo lo que lleva ese archivo por esos bytes. Sin BYTES, lo deja vacío. Si no está, es un error |
+| `delete-file NOMBRE` | Borra ese archivo. Si no está, o es una carpeta, es un error |
+| `commit MENSAJE` | Guarda en un commit todo lo que ha cambiado en la carpeta actual, y dice su identificador. Si no hay nada que guardar, es un error |
+
+**Nada de esto sale de la carpeta actual.** NOMBRE va desde ella y con `/`, como
+`src/a.rs`, y un espacio se escribe `\x20`. Una ruta absoluta, con `..` o con `\` no
+se puede escribir en un guion, ni nada que empiece por un punto, que es también lo
+de git. Las carpetas tienen que estar ya. Por un enlace que lleve fuera, o a algo que
+empiece por un punto, no se crea, ni se cambia, ni se borra nada: es un error, y lo es
+también con el nombre corto de Windows, `GIT~1`. Un enlace duro no se distingue.
+
+`commit` usa el `git` que haya en el `PATH`, que con un reparto es solo el que ponga
+el test, en el repositorio o el worktree de la carpeta actual, y nunca en uno en el
+que ella esté metida. No lee la configuración del usuario ni la del sistema, no
+ejecuta los ganchos de `.git/hooks`, no firma y no deja nada trabajando después. Sus
+errores salen en inglés. El autor y la fecha son siempre los mismos: el mismo cambio
+sobre el mismo commit da el mismo identificador. La configuración del repositorio sí
+la lee: si lleva filtros, o un gancho puesto con `hook.NOMBRE.command`, se ejecutan.
 
 ### Conversaciones
 
@@ -132,6 +153,15 @@ que no sea ASCII visible va como `\xNN`, y también `<`, `>` y `\`.
 | `<<12:opened:new:ID>>`, `<<12:opened:resumed:ID>>` | Haciendo de un agente, abre una conversación nueva, o sigue la que se le pide. Sin ID si nadie lo eligió |
 | `<<12:opened:another:>>`, `<<12:opened:missing:>>` | Se le pide seguir una y no la hay: empieza otra, o acaba |
 | `<<12:refused:TEXTO>>` | Haciendo de un agente, no entiende sus argumentos, y por qué |
+| `<<13:commit:1f3a…>>` | El identificador del commit que ha hecho |
+| `<<14:typed:hola>>` | Con `paste on`, lo que le han tecleado, en los trozos en los que lo lee |
+| `<<15:pasted:uno\x0ados>>` | Lo que le han pegado de una vez, entero y sin los corchetes |
+| `<<16:sent:enter>>` | Pulsaron Intro, y manda lo que tenga en el cuadro. Ese Intro no va en `typed` |
+| `<<17:chosen:2>>` | Pulsaron Intro en un menú, con esa opción marcada, contando desde 1 |
+
+Los cuatro últimos van solo al archivo de avisos, si lo hay, que es siempre que hace
+de un agente: en la pantalla, el de un pegado largo se llevaría lo demás. En un test
+se leen con `arrivals`, que junta lo tecleado.
 
 ## Cómo acaba
 
@@ -203,6 +233,42 @@ con `/loop` o una que sigue en segundo plano (`claude`); preguntar por OSC 7501
 antes de contar su estado, que este cuenta siempre; ni dejar de contarlo con una
 versión en la que todavía no lo contaba, que es cosa del guion.
 
+## Cómo recibe un pegado
+
+Con `paste on`, `prompt`, `wait-paste` y `menu` hacen lo que un agente de verdad con
+lo que le escriben:
+
+- **Lo que va entre `ESC[200~` y `ESC[201~` es un pegado**, llegue en las lecturas
+  que llegue, y nada de él cuenta como una tecla: ni sus saltos de línea son un
+  Intro, ni un byte 0x03 es Ctrl+C. Si no se cierra nunca, sale como tecleado, con
+  su corchete.
+- **Lo tecleado se ve**, y lo pegado también, con sus saltos de línea. Si es largo y
+  hace de un agente, en su lugar se ve la señal que enseña él:
+
+| Agente | Desde cuándo | Qué se ve |
+|---|---|---|
+| `claude` | Más de 800 caracteres, o más de tres líneas | `[Pasted text #1 +N lines]`, con cuántas señales van |
+| `codex` | Más de 1.000 caracteres | `[Pasted Content N chars]` |
+| `opencode` | Más de 150 caracteres, o tres líneas o más | `[Pasted ~N lines]`. Si se le pega dos veces seguidas lo mismo, la segunda se ve entera |
+
+- **Manda un Intro, el byte `\r`.** Ctrl+J (`\n`) mete un salto de línea, y Alt+Intro
+  (`ESC` y `\r`) no hace nada: Escape y un Intro detrás son esos mismos bytes, y aquí
+  no se distinguen. Lo que se queda sin mandar sigue en el cuadro en la orden
+  siguiente.
+- **Un Escape suelto se dice con lo siguiente que llegue**, porque puede ser el
+  principio de una secuencia.
+
+Los umbrales y el texto están leídos (`docs/plan-hito-3.md`, «Lo que se sabe»). Está
+elegido, porque no se sabe: que N cuente las líneas del texto, saltos más uno; que
+el número de `claude` cuente solo las señales y no vuelva a 1 en cada mensaje; que
+la señal vaya en una línea aparte, para que no la parta el borde de la pantalla; y
+que en un menú no se vea lo que se pega.
+
+No hace, y los de verdad sí: quitar la primera señal al desplegar la segunda
+(`opencode`); meter un salto de línea con `\` e Intro, traer el mensaje anterior con
+la flecha, borrar, vaciar el cuadro, tomar `/`, `!`, `#` y `@` como órdenes, ni
+contestar a un permiso con una letra.
+
 ## Límites
 
 - En una consola de Windows solo puede escribir UTF-8: con otros bytes, `write`
@@ -216,7 +282,10 @@ versión en la que todavía no lo contaba, que es cosa del guion.
   con `cargo nextest run` sí se puede.
 - En una consola de Windows en modo crudo, el byte 0x00 no llega con el par
   empaquetado 1.25, que no deja ningún registro: `read` no lo dice. Con el
-  ConPTY del sistema, sí.
+  ConPTY del sistema, sí. En un pegado pasa lo mismo, y además la consola toma por
+  suyas tres secuencias que vayan dentro, si el terminal las deja pasar: las dos del
+  foco (`ESC[I` y `ESC[O`) desaparecen, y una tecla de Windows
+  (`ESC[13;28;13;1;0;1_`) llega como el carácter que escribe.
 - En Linux y macOS, el hijo de `child` muere cuando acaba `fake-agent` si este
   es el líder de sesión del terminal: el sistema manda entonces SIGHUP al grupo
   de procesos en primer plano, que es el de los dos. El de `child detached` está

@@ -36,7 +36,12 @@ struct Watched {
 
 /// Ejecuta el guion en `role`, con eso ya escrito y nada más. Detrás se acaba la entrada.
 fn watch(role: Role, script: &Script, typed: &str) -> Watched {
-    let cast = Cast::new().unwrap();
+    watch_in(&Cast::new().unwrap(), role, script, typed)
+}
+
+/// Lo mismo, en ese reparto. Estrenar uno puede costar más que lanzar unas cuantas veces el
+/// programa que lleva.
+fn watch_in(cast: &Cast, role: Role, script: &Script, typed: &str) -> Watched {
     let program = cast.install(role, script).unwrap();
     let mut child = Command::new(program)
         .envs(cast.env())
@@ -60,7 +65,7 @@ fn watch(role: Role, script: &Script, typed: &str) -> Watched {
     Watched {
         shown,
         output: output.stdout,
-        launch: cast.launches(role).unwrap().remove(0),
+        launch: cast.launches(role).unwrap().pop().unwrap(),
     }
 }
 
@@ -119,11 +124,18 @@ const fn ended(code: i32) -> Shown {
 
 /// Si después se puede seguir la conversación, que es lo que hace falta para reanudar.
 fn resumes(role: Role, script: &Script, typed: &str) -> bool {
-    let cast = Cast::new().unwrap();
+    resumes_in(&Cast::new().unwrap(), role, script, typed)
+}
+
+/// Lo mismo, en ese reparto y en una carpeta nueva, que todavía no tiene ninguna conversación.
+fn resumes_in(cast: &Cast, role: Role, script: &Script, typed: &str) -> bool {
     let program = cast.install(role, script).unwrap();
+    let before = cast.launches(role).unwrap().len();
+    let folder = cast.dir().join(format!("trabajo-{before}"));
+    fs::create_dir(&folder).unwrap();
     let run = |args: &[&str]| {
         let mut command = Command::new(&program);
-        command.args(args).envs(cast.env()).current_dir(cast.dir());
+        command.args(args).envs(cast.env()).current_dir(&folder);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -141,7 +153,7 @@ fn resumes(role: Role, script: &Script, typed: &str) -> bool {
         Role::ClaudeCode | Role::OpenCode => &["--continue"],
         Role::Codex => &["resume", "--last"],
     });
-    let launch = cast.launches(role).unwrap().remove(1);
+    let launch = cast.launches(role).unwrap().remove(before + 1);
     let is_resumed =
         |report: &Report| matches!(report, Report::Opened { how, .. } if *how == Opened::Resumed);
     launch.iter().any(is_resumed)
@@ -234,6 +246,55 @@ fn una_conversacion_hija_sigue_trabajando_mientras_la_raiz_espera() {
     let watched = watch(Role::OpenCode, &script, "\r\r\r\r\r\r");
     assert_eq!(watched.shown, expected);
     assert!(resumes(Role::OpenCode, &script, "\r"));
+}
+
+/// Los de la revisión, por una tubería: aquí se ve cada estado. Lo que les llega y lo que enseñan
+/// lo mira `review.rs`, en un terminal.
+///
+/// Cada agente va en un hilo y con un solo reparto: entre los tres se lanzan 51 programas.
+#[test]
+fn los_de_la_revision_cuentan_un_turno_y_lo_suyo() {
+    let batch = "\x1b[200~uno\ndos\x1b[201~";
+    let typed = |after: &str| format!("\r{batch}{batch}{after}");
+    let check = |role| {
+        let cast = Cast::new().unwrap();
+        let review = battery::review(role, &[], &[]);
+        let watched = watch_in(&cast, role, &review, &typed("\r\r"));
+        let expected = [IDLE, WORKING, REVIEW, WORKING, REVIEW, ended(0)];
+        assert_eq!(watched.shown, expected, "{role:?}");
+        // Sin el Intro, el lote no se manda.
+        let watched = watch_in(&cast, role, &review, &typed(""));
+        assert_eq!(watched.shown, [IDLE, WORKING, REVIEW, ended(0)]);
+
+        let blocked = battery::review_blocked(role, &[]);
+        let watched = watch_in(&cast, role, &blocked, &typed("\r\r"));
+        let expected = [
+            IDLE,
+            WORKING,
+            REVIEW,
+            asks(false),
+            WORKING,
+            REVIEW,
+            ended(0),
+        ];
+        assert_eq!(watched.shown, expected, "{role:?}");
+        // Con el primer trozo todavía no pide nada.
+        let watched = watch_in(&cast, role, &blocked, &format!("\r{batch}\r"));
+        assert_eq!(watched.shown, [IDLE, WORKING, REVIEW, ended(0)]);
+
+        let menu = battery::review_menu(role, &[]);
+        let watched = watch_in(&cast, role, &menu, &typed("\r\r"));
+        assert_eq!(watched.shown, [IDLE, WORKING, REVIEW, ended(0)]);
+        for script in [&review, &blocked, &menu] {
+            assert!(!resumes_in(&cast, role, script, ""));
+            assert!(resumes_in(&cast, role, script, "\r"));
+        }
+    };
+    thread::scope(|scope| {
+        for role in Role::ALL {
+            scope.spawn(move || check(role));
+        }
+    });
 }
 
 /// Lo que puede hacer Claude Code (nota 0015, «paquete P38», punto 10): contar que está

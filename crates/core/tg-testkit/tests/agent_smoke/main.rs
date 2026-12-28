@@ -30,6 +30,8 @@ mod leave;
 #[cfg(test)]
 mod replies;
 #[cfg(test)]
+mod review;
+#[cfg(test)]
 mod status;
 #[cfg(test)]
 mod stop;

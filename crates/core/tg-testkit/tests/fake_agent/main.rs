@@ -7,9 +7,13 @@
 #[cfg(test)]
 mod cast;
 #[cfg(test)]
+mod folder;
+#[cfg(test)]
 mod input;
 #[cfg(test)]
 mod output;
+#[cfg(test)]
+mod paste;
 #[cfg(test)]
 mod process;
 #[cfg(test)]

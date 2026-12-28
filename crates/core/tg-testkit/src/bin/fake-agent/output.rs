@@ -46,11 +46,24 @@ impl Output {
 
     /// Escribe un aviso en su línea, y lo repite en su archivo si lo hay.
     pub fn report(&self, report: &Report) -> io::Result<()> {
+        self.say(report, true)
+    }
+
+    /// Escribe un aviso solo en su archivo o, si no lo hay, en su línea. Es para lo que se le
+    /// escribe a un agente: cientos de líneas se llevarían de la pantalla lo que él enseña.
+    pub fn note(&self, report: &Report) -> io::Result<()> {
+        self.say(report, false)
+    }
+
+    fn say(&self, report: &Report, is_shown: bool) -> io::Result<()> {
         let mut state = self.lock();
         let line = format!("<<{}:{report}>>\r\n", state.next);
         state.next += 1;
         if let Some(copy) = &mut state.copy {
             copy.write_all(line.as_bytes())?;
+            if !is_shown {
+                return Ok(());
+            }
         }
         state.screen.write(line.as_bytes())
     }

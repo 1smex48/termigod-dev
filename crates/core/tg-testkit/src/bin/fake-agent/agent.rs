@@ -2,8 +2,7 @@
 
 use std::env;
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -13,9 +12,11 @@ use std::time::{Duration, Instant};
 
 use signal_hook::SigId;
 use signal_hook::consts::SIGINT;
-use tg_testkit::fake_agent::{CtrlC, EXIT_FAILED, Order, Report, Script, write_flood};
+use tg_testkit::fake_agent::{CtrlC, EXIT_FAILED, Order, Report, Role, Script, write_flood};
 
 use crate::acting::Memory;
+use crate::composer::{Composer, Until};
+use crate::folder;
 use crate::input::{Input, Wait};
 use crate::output::Output;
 use crate::system;
@@ -34,14 +35,17 @@ const CTRL_C_POLL: Duration = Duration::from_millis(5);
 
 /// Ejecuta `script` y devuelve su código de salida, con el terminal como
 /// estaba salvo tras `die`. Un error dice qué orden no se pudo cumplir. Con
-/// `memory` hace de un agente.
-pub fn run(script: &Script, output: Output, memory: Option<Memory>) -> Result<u8, Failure> {
+/// `acting` hace de ese agente, con esas conversaciones.
+pub fn run(script: &Script, output: Output, acting: Option<(Role, Memory)>) -> Result<u8, Failure> {
+    let (role, memory) = acting.unzip();
     let failed = |what: &str, error: io::Error| (EXIT_FAILED, format!("{what}: {error}"));
     let mut agent = Agent {
         output: Arc::new(output),
         input: Input::open().map_err(|error| failed("la entrada", error))?,
         ctrl_c: None,
         memory,
+        composer: Composer::new(role),
+        is_paste_on: false,
     };
     // Antes de la primera orden, y no al esperar: quien ve que está en reposo ya le puede
     // escribir.
@@ -55,14 +59,16 @@ pub fn run(script: &Script, output: Output, memory: Option<Memory>) -> Result<u8
         match order {
             Order::Exit(code) => ending = Ok(*code),
             Order::Die(code) => return Ok(*code),
-            Order::Prompt { deaf } => match agent.prompt(*deaf) {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(error) => {
-                    ending = Err(failed(&format!("`{order}`"), error));
-                    break;
+            Order::Prompt { .. } | Order::WaitPaste(_) | Order::Menu(_) => {
+                match agent.wait(order) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(error) => {
+                        ending = Err(failed(&format!("`{order}`"), error));
+                        break;
+                    }
                 }
-            },
+            }
             Order::IfReply { timeout_ms, bytes } => {
                 match agent.is_answered(milliseconds(*timeout_ms), bytes) {
                     Ok(true) => {}
@@ -98,10 +104,17 @@ struct Agent {
     ctrl_c: Option<SigId>,
     /// Las conversaciones del agente del que hace, si hace de uno.
     memory: Option<Memory>,
+    /// Donde se le escribe, con el pegado entre corchetes pedido.
+    composer: Composer,
+    /// Si lo ha pedido.
+    is_paste_on: bool,
 }
 
 impl Agent {
     fn execute(&mut self, order: &Order) -> io::Result<()> {
+        if let Order::Paste(on) = order {
+            self.is_paste_on = *on;
+        }
         if let Some(bytes) = order.sequence() {
             return self.output.write(&bytes);
         }
@@ -137,7 +150,10 @@ impl Agent {
             }),
             Order::Cwd => self.report(cwd_report(&env::current_dir()?)),
             Order::Args => self.report(args_report()),
-            Order::CreateFile { name, bytes } => File::create_new(name)?.write_all(bytes),
+            Order::CreateFile { name, bytes } => folder::create(name, bytes),
+            Order::ChangeFile { name, bytes } => folder::change(name, bytes),
+            Order::DeleteFile(name) => folder::delete(name),
+            Order::Commit(message) => self.report(Report::Committed(folder::commit(message)?)),
             Order::OnCtrlC(action) => self.on_ctrl_c(*action),
             Order::Child { detached } => self.child(*detached),
             Order::Family => self.family(),
@@ -225,6 +241,21 @@ impl Agent {
         } else {
             Report::InputEnded
         })
+    }
+
+    /// Cumple una orden de las que esperan a que le escriban. Da si sigue con la siguiente.
+    fn wait(&mut self, order: &Order) -> io::Result<bool> {
+        let until = match order {
+            Order::Prompt { deaf } if !self.is_paste_on => return self.prompt(*deaf),
+            Order::Prompt { deaf: true } => Until::Forever,
+            Order::WaitPaste(_) if !self.is_paste_on => {
+                return Err(io::Error::other("antes va `paste on`"));
+            }
+            Order::WaitPaste(pastes) => Until::Pastes(*pastes),
+            Order::Menu(options) => Until::Choice(*options),
+            _ => Until::Enter,
+        };
+        self.composer.wait(until, &mut self.input, &self.output)
     }
 
     /// Espera como un agente a que le escriban, y dice todo lo que le llega. Da si sigue: con
