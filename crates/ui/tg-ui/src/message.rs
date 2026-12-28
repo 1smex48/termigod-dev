@@ -3,13 +3,13 @@
 use gpui::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, font, size,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, div, font, size,
 };
 use gpui_component::button::Button;
 use gpui_component::{ActiveTheme as _, Root};
 
-use crate::{Theme, sizes};
+use crate::{Theme, open_window, sizes};
 
 /// Las letras que caben en una línea sin partirla. La ayuda de `termigod` cuenta con ellas.
 const COLUMNS: usize = 90;
@@ -65,8 +65,9 @@ impl Render for Message {
 /// hasta 90 letras salen enteras.
 ///
 /// Es para cuando no hay otra ventana, ni un terminal, en los que decirlo: sin consola, quien
-/// abre la app con doble clic no vería nada.
-pub fn show_message(text: &str, cx: &mut App) -> gpui::Result<AnyWindowHandle> {
+/// abre la app con doble clic no vería nada. La tarea dice si se ha podido, y hay que esperarla
+/// ([`open_window`]).
+pub fn show_message(text: &str, cx: &mut App) -> Task<gpui::Result<AnyWindowHandle>> {
     let text: SharedString = text.trim_end().to_owned().into();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size_for(&text, cx), cx)),
@@ -78,7 +79,7 @@ pub fn show_message(text: &str, cx: &mut App) -> gpui::Result<AnyWindowHandle> {
         is_minimizable: false,
         ..WindowOptions::default()
     };
-    let window = cx.open_window(options, |window, cx| {
+    let build = |window: &mut Window, cx: &mut App| {
         let message = cx.new(|cx| Message {
             text,
             focus: cx.focus_handle(),
@@ -86,9 +87,13 @@ pub fn show_message(text: &str, cx: &mut App) -> gpui::Result<AnyWindowHandle> {
         let focus = message.read(cx).focus.clone();
         window.focus(&focus, cx);
         cx.new(|cx| Root::new(message, window, cx))
-    })?;
-    cx.activate(true);
-    Ok(window.into())
+    };
+    let opening = open_window(options, build, cx);
+    cx.spawn(async move |cx| {
+        let window = opening.await?;
+        cx.update(|cx| cx.activate(true));
+        Ok(window.into())
+    })
 }
 
 /// Lo que mide la ventana de ese texto, sin su marco.
@@ -116,12 +121,12 @@ mod tests {
     use super::*;
 
     fn show(text: &str, cx: &mut TestAppContext) -> AnyWindowHandle {
-        let window = cx.update(|cx| {
+        cx.update(|cx| {
             crate::init(cx);
-            show_message(text, cx).unwrap()
+            show_message(text, cx).detach();
         });
         cx.run_until_parked();
-        window
+        cx.windows()[0]
     }
 
     #[gpui::test]

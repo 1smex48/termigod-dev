@@ -56,6 +56,7 @@ mod session;
 pub mod sizes;
 mod stopping;
 pub mod theme;
+mod window;
 mod working;
 
 use std::path::Path;
@@ -71,6 +72,7 @@ pub use movement::{Fade, Passage, Untouchable};
 pub use session::{SessionStatus, session_detail, session_label};
 pub use stopping::{Stopping, stop_question};
 pub use theme::{Theme, Tone};
+pub use window::open_window;
 
 /// La aplicación de GPUI para este sistema, sin arrancar y con los iconos que
 /// usan los componentes de GPUI Kit y nuestras vistas.
