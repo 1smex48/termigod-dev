@@ -74,6 +74,10 @@ unicode-segmentation = "1.13.3"
 # El identificador de una conversación nueva de Claude Code, que tiene que ser un UUID. Sin
 # features: los bits al azar los da quien lo pide. Ya estaba en `Cargo.lock`, por GPUI.
 uuid = { version = "1.29.3", default-features = false }
+# Qué palabras cambian de una línea a la que la sustituye, en `tg-review`. Sin features: las
+# palabras las parte él, y lo demás es para comparar textos enteros, que lo hace git. Ya estaba
+# en `Cargo.lock`, por GPUI Kit.
+similar = { version = "2.7.0", default-features = false }
 # La hora local de una sesión, en `tg-agents-view`. Con las features de serie, que son las
 # que pide GPUI Kit: con otras entrarían paquetes nuevos. Ya estaba en `Cargo.lock`, por él.
 jiff = "1.0.3"

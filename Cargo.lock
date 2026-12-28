@@ -6459,6 +6459,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-review"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "similar",
+ "tg-git",
+ "tg-settings",
+ "tg-testkit",
+ "tg-types",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "tg-sessions"
 version = "0.0.0"
 dependencies = [

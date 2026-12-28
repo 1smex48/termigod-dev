@@ -185,7 +185,7 @@ Además: `crates/bins/*`, `xtask/` (comandos del proyecto), `spikes/` (prototipo
 | `tg-sessions` | `SessionManager`, persistencia, cola de atención (nota 0016) | 2 |
 | `tg-doc` | Un archivo de texto: abrirlo, guardarlo sin estropear nada, saber si otro lo ha cambiado y una copia de lo no guardado. El texto y deshacer son del editor del kit (nota 0022) | 3 |
 | `tg-project` | Árbol de archivos, vigilancia, búsqueda, apertura difusa | 3 |
-| `tg-review` | Conjuntos de cambios y comentarios en lote | 3 |
+| `tg-review` | Qué ha cambiado entre dos fotos de una carpeta, los comentarios del usuario y el lote que se le manda al agente; sin git ni agentes (nota 0020) | 3 |
 | `tg-ide-mcp` | Trait `EditorContext`, servidor MCP con `rmcp`, puente IDE de Claude Code como adaptador que se apaga con un ajuste (nota 0005) | 3 |
 | `tg-ptyhost` | Proceso anfitrión de PTYs y su cliente (named pipes / sockets Unix) | 4 |
 | `tg-blocks` | Hooks de shell y lista de rejillas por comando | 4 |
@@ -310,7 +310,7 @@ Cada hito termina en algo que se puede usar a diario en Windows y en criterios d
 
 ### Hito 3 — Ciclo de revisión (unos 3 meses)
 
-- **Entra**: `tg-doc`, `tg-project`, `tg-editor-view` (abrir, editar, guardar, detectar conflictos), `tg-review` con comentarios en línea enviados en lote, `tg-ide-mcp`. `tg-review` parte de los diffs del worktree; el `openDiff` de Claude Code es una fuente opcional. Antes de fijar el diseño de `tg-ide-mcp`: un test que reinicia su servidor hecho con `rmcp` y comprueba que acepta una conexión nueva, y la prueba del plan B, sin cuenta con el cliente de `rmcp` y, con permiso expreso, con Codex (nota 0005, «Decisiones (2026-12-17)»).
+- **Entra**: `tg-doc`, `tg-project`, `tg-editor-view` (abrir, editar, guardar, detectar conflictos), `tg-review` con comentarios en línea enviados en lote, `tg-ide-mcp`. `tg-review` parte del parche entre dos fotos de la carpeta, que saca `tg-git` (notas 0018 y 0020); el `openDiff` de Claude Code es una fuente opcional. Antes de fijar el diseño de `tg-ide-mcp`: un test que reinicia su servidor hecho con `rmcp` y comprueba que acepta una conexión nueva, y la prueba del plan B, sin cuenta con el cliente de `rmcp` y, con permiso expreso, con Codex (nota 0005, «Decisiones (2026-12-17)»).
 - **Fuera**: LSP, multibúfer, interfaz de staging, depurador.
 - **Sale cuando**: un test de extremo a extremo ejecuta petición, edición del agente, revisión, tres comentarios enviados en un lote, aceptar y commit; un archivo de 200.000 líneas se desplaza dentro del presupuesto. El plan detallado, con sus paquetes y lo que cambia respecto a este, está en `docs/plan-hito-3.md`, escrito el 2026-12-28.
 

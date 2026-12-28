@@ -1,0 +1,26 @@
+[package]
+name = "tg-review"
+description = "La revisión de lo que ha hecho un agente: qué ha cambiado, los comentarios del usuario y el lote que se le manda"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# De `tg-git`, solo sus tipos: el parche, la lista de lo que cambia y lo que no ha entrado en una
+# foto. Aquí no se llama a git. De `tg-settings`, cómo se guarda un archivo de la app.
+[dependencies]
+serde.workspace = true
+similar.workspace = true
+tg-git.workspace = true
+tg-settings.workspace = true
+tg-types.workspace = true
+unicode-segmentation.workspace = true
+
+# El generador con semilla de los tests al azar.
+[dev-dependencies]
+serde_json.workspace = true
+tg-testkit.workspace = true
+
+[lints]
+workspace = true

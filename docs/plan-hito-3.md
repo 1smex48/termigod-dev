@@ -119,7 +119,7 @@ Que salga del tema, como los demás.
 > // TODO
 Esto se ha quedado a medias.
 
-3. src/viejo.rs, línea 12 de antes, que has quitado
+3. src/viejo.rs, línea 12 de antes, que habías quitado cuando la comenté
 > cerrar(panel);
 ¿Seguro que ya no hace falta?
 
@@ -438,7 +438,7 @@ El tamaño está en días, con la misma medida que en los hitos 1 y 2, para pode
   - **El disco**: `reviews/SESIÓN/review.json`, con `tg_settings::store`, versión, y sin campos de más, como `sessions.json`. Lleva los comentarios y las marcas, y ningún trozo de código.
 - **Qué no**: no llama a git ni manda nada. No sabe de agentes.
 - **Tests**: tablas de parches con cada caso de P52; un comentario que se mueve, cuya línea cambia, cuyo archivo cambia de nombre o se borra; el texto del lote, entero, comparado con uno escrito; topes; comentarios con `/`, `@`, comillas invertidas y caracteres de control; la frase del principio vacía, solo con espacios, de dos líneas, y empezando por `/`, `!`, `#`, `@` y `>`, también con espacios delante; cada paso de un estado a otro, y los que no se pueden; un archivo roto, de otra versión y vacío; y al azar, con ediciones sobre un texto y un modelo aparte, que un comentario acaba siempre en la línea que tiene que ser o marcado.
-- **Hecho cuando**: `cargo nextest run -p tg-review`, y la nota 0020.
+- **Hecho cuando**: `cargo nextest run -p tg-review`, y la nota 0020. **Hecho en local el 2026-12-28**, por delegación del usuario (nota 0020, «Decisiones (2026-12-28), paquete P58»); falta el CI. Lo que se aparta de lo de arriba: el estado es de la ronda y no de cada comentario; tampoco se compone otro lote con uno en «no se sabe»; un comentario lleva dónde se escribió y dónde está, no se sigue a otro archivo, y si se ha movido dentro del suyo lleva una marca; y el lote no lleva ningún carácter que no se vea, salvo los que unen dos letras o eligen cómo se dibuja un emoji, y dice de qué líneas no se sabe si han cambiado. Lo que deja para los siguientes: con cada foto hay que llevar los comentarios hasta ella antes de componer (P60); y un comentario que no quepa en lo que se enseña tiene que salir igual (P63 y P65).
 
 #### P59. `tg-sessions`: mirar cuando se puede, y mandar un lote
 
