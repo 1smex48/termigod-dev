@@ -251,13 +251,14 @@ impl AgentsSettings {
         static UNSET: AgentSettings = AgentSettings {
             program: None,
             args: Vec::new(),
+            review_comments: None,
         };
         self.0.get(id).unwrap_or(&UNSET)
     }
 }
 
-/// Lo que ha puesto el usuario para un agente. Vale desde la próxima vez que se lance,
-/// también al reanudar una sesión.
+/// Lo que ha puesto el usuario para un agente. Su programa y sus argumentos valen desde la
+/// próxima vez que se lance, también al reanudar una sesión.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentSettings {
     /// Su programa. `None`: el que se encuentre. Con uno puesto se mira ese y ningún otro.
@@ -268,6 +269,44 @@ pub struct AgentSettings {
     /// ninguno. Pero salen solo de su archivo: Termigod no añade aquí nada, y ni un
     /// repositorio ni la interfaz pueden hacerlo.
     pub args: Vec<String>,
+    /// Cómo se le dan los comentarios de una revisión, desde los próximos. `None`: como diga su
+    /// definición, que es de `tg-agent-pty` y aquí no se conoce.
+    pub review_comments: Option<ReviewComments>,
+}
+
+/// Cómo se le dan a un agente los comentarios de una revisión, que se escriben en su terminal.
+///
+/// Son los tres casos de `tg_agent::CommentMode`, con los mismos nombres. Es otro tipo por lo
+/// mismo que [`InputSettings`]: los junta quien use los dos crates. No tiene valor de serie,
+/// porque depende del agente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReviewComments {
+    /// Se pegan y se pulsa Intro. Solo cuando se ve que el agente los tiene en su cuadro: si no
+    /// se ve, o de ese agente no se sabe cómo verlo, se quedan pegados y se dice.
+    Send,
+    /// Se pegan, y el Intro lo pulsa el usuario.
+    Paste,
+    /// No se escribe nada en su terminal.
+    Off,
+}
+
+impl ReviewComments {
+    pub(crate) const ALL: [Self; 3] = [Self::Send, Self::Paste, Self::Off];
+
+    /// Como se escribe en el archivo, sin las comillas.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Send => "send",
+            Self::Paste => "paste",
+            Self::Off => "off",
+        }
+    }
+}
+
+impl fmt::Display for ReviewComments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "\"{}\"", self.as_str())
+    }
 }
 
 /// Unos ajustes con los problemas del archivo del que salieron.

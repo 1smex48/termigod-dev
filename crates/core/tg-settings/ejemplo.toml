@@ -60,12 +60,17 @@ notifications = "all"
 [worktrees.prepare]
 # 'D:\proyectos\web' = "npm install"
 
-# Cada agente. Vale desde la próxima vez que se lance. El programa es un nombre o una ruta
-# absoluta; sin él, Termigod busca el agente. Los argumentos se añaden tal cual a los que
-# pone Termigod, y pueden cambiar los permisos del agente.
+# Cada agente. El programa y los argumentos valen desde la próxima vez que se lance. El
+# programa es un nombre o una ruta absoluta; sin él, Termigod busca el agente. Los argumentos
+# se añaden tal cual a los que pone Termigod, y pueden cambiar los permisos del agente.
 [agents.claude-code]
 # program = 'D:\bin\claude.exe'
 # args = ["--model", "opus"]
+# Cómo recibe los comentarios de una revisión, que se escriben en su terminal: "send" los
+# pega y pulsa Intro cuando se ve que los tiene (si no se ve, se quedan pegados); "paste" los
+# pega, y el Intro lo pulsas tú; "off" no escribe nada. Sin esta línea lo decide Termigod para
+# cada agente: hoy, "paste" en los tres.
+# review_comments = "paste"
 
 [agents.codex]
 

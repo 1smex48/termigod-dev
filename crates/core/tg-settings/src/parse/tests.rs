@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use super::*;
-use crate::{Binding, FontSize, Motion, Notifications, PrepareCommands, ProblemKind, Theme};
+use crate::{
+    Binding, FontSize, Motion, Notifications, PrepareCommands, ProblemKind, ReviewComments, Theme,
+};
 
 const EXAMPLE: &str = include_str!("../../ejemplo.toml");
 
@@ -120,6 +122,10 @@ fn el_ejemplo_nombra_todas_las_claves_y_lo_comentado_vale() {
     for id in AGENT_IDS {
         assert!(has_line(format!("[{AGENTS}.{id}]")), "falta {id}");
     }
+    // Las claves de un agente se enseñan en el primero.
+    let claude = settings.agents.get("claude-code");
+    assert!(claude.program.is_some() && !claude.args.is_empty());
+    assert!(claude.review_comments.is_some());
     // Lo que pide permiso para todo no se enseña como algo normal.
     assert!(!uncommented.contains("--dangerously"));
 }
@@ -139,6 +145,26 @@ fn los_agentes_son_los_que_se_saben_lanzar() {
     let mut ids: Vec<_> = ids.collect();
     ids.sort();
     assert_eq!(ids, AGENT_IDS);
+}
+
+/// El ejemplo dice qué se hace con cada agente si no se pone nada, que lo deciden las
+/// definiciones: si cambia una, cambia también lo que dice. Y todas dan la señal sin la que no se
+/// pulsa Intro, así que `"send"` se puede cumplir siempre: si llega una que no la dé, hay que
+/// avisar aquí, al leer el archivo.
+#[test]
+fn lo_que_se_puede_pedir_con_los_comentarios_lo_admite_cada_agente() {
+    assert!(EXAMPLE.contains("hoy, \"paste\" en los tres."));
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tg-agent-pty/agents");
+    for id in AGENT_IDS {
+        let text = std::fs::read_to_string(folder.join(format!("{id}.toml"))).unwrap();
+        let table = DeTable::parse(&text).unwrap();
+        let comments = table.get_ref().get("review_comments").unwrap().get_ref();
+        let comments = comments.as_table().unwrap();
+        let deliver = comments.get("deliver").unwrap().get_ref();
+        let deliver = ReviewComments::from_toml(deliver);
+        assert_eq!(deliver, Some(ReviewComments::Paste), "{id}");
+        assert!(comments.get("sign").is_some(), "{id}");
+    }
 }
 
 #[test]
@@ -176,6 +202,7 @@ fn se_leen_todos_los_ajustes() {
         args = ["--model", "a b", ""]
         [agents.opencode]
         program = "opencode"
+        review_comments = "off"
         [keybindings]
         "Shift+Ctrl+T" = "terminal.new"
         "ctrl+shift+w" = false
@@ -211,9 +238,12 @@ fn se_leen_todos_los_ajustes() {
     assert_eq!(codex.program.as_ref().unwrap().as_path(), absolute);
     // Tal cual, cada uno entero.
     assert_eq!(codex.args, ["--model", "a b", ""]);
+    // Sin poner, decide la definición de cada agente, que aquí no se conoce.
+    assert_eq!(codex.review_comments, None);
     let opencode = settings.agents.get("opencode");
     assert_eq!(opencode.program.as_ref().unwrap().as_str(), "opencode");
     assert_eq!(opencode.args, [""; 0]);
+    assert_eq!(opencode.review_comments, Some(ReviewComments::Off));
     let claude = settings.agents.get("claude-code");
     assert_eq!(*claude, AgentSettings::default());
     let bindings: Vec<_> = settings
@@ -240,6 +270,17 @@ fn los_demas_valores_de_los_enumerados() {
     ] {
         let settings = clean(&format!("[sessions]\nnotifications = \"{text}\""));
         assert_eq!(settings.sessions.notifications, expected);
+    }
+    for (text, expected) in [
+        ("send", ReviewComments::Send),
+        ("paste", ReviewComments::Paste),
+        ("off", ReviewComments::Off),
+    ] {
+        // Basta con eso para que un agente tenga algo puesto, y es solo suyo.
+        let settings = clean(&format!("[agents.codex]\nreview_comments = \"{text}\""));
+        let codex = settings.agents.get("codex");
+        assert_eq!(codex.review_comments, Some(expected));
+        assert_eq!(settings.agents.get("opencode").review_comments, None);
     }
 }
 
@@ -572,6 +613,17 @@ fn lo_que_no_vale_de_un_agente_se_dice_y_lo_demas_se_usa() {
         // Ni siquiera los que sí eran textos: a medias podrían querer decir otra cosa.
         assert_eq!(codex.args, [""; 0]);
     }
+    let comments = "`agents.codex.review_comments` tiene que ser \"send\", \"paste\" o \"off\"; \
+                    se usa lo de serie de ese agente";
+    for value in ["\"Paste\"", "\"enter\"", "\"\"", "false", "[\"send\"]"] {
+        let text = format!("[agents.codex]\nreview_comments = {value}\nargs = [\"-a\"]");
+        let expected = format!("línea 2, columna 19: {comments}");
+        assert_eq!(messages(&text), [expected], "{value}");
+        let settings = load(&text).settings;
+        let codex = settings.agents.get("codex");
+        assert_eq!(codex.review_comments, None);
+        assert_eq!(codex.args, ["-a"]);
+    }
 }
 
 #[test]
@@ -594,12 +646,12 @@ fn un_agente_que_no_se_conoce_se_dice() {
         [
             format!("línea 2, columna 1: no se conoce `agents.program`; {agents}"),
             "línea 3, columna 9: `agents.codex` tiene que ser una sección, [agents.codex], con \
-             program y args debajo"
+             program, args y review_comments debajo"
                 .to_owned(),
             format!("línea 4, columna 9: no se conoce `agents.claude`; {agents}"),
             format!("línea 6, columna 9: no se conoce `agents.Codex`; {agents}"),
             "línea 9, columna 1: no se conoce `agents.opencode.model`; en [agents.opencode] \
-             valen program y args"
+             valen program, args y review_comments"
                 .to_owned(),
         ]
     );
@@ -867,6 +919,7 @@ fn ningun_mensaje_lleva_valores_del_archivo() {
         format!("[worktrees]\n'{ABSOLUTE}/{secret}' = \"{secret}\""),
         format!("[agents.codex]\nprogram = \"./{secret}\"\nargs = [\"{secret}\", 1]"),
         format!("[agents]\ncodex = \"{secret}\""),
+        format!("[agents.codex]\nreview_comments = \"{secret}\""),
         format!("otra = \"{secret}\""),
     ] {
         let found = messages(&text);

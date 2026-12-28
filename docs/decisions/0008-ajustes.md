@@ -323,3 +323,26 @@ Se arreglaron en un cambio aparte. Cada uno tiene un test que fallaba antes, sal
 - **En macOS**, que la ruta de verdad lleve las mayúsculas del disco está de memoria. Si no fuera así, una orden escrita con otras no se encontraría; nunca valdría para otro repositorio.
 
 **Límites**: un archivo que no se deja leer nunca, por sus permisos por ejemplo, no deja guardar hasta que el usuario lo arregle o lo quite; el error dice cuál es. Los `.tmp` de una app que murió guardando se quedan, porque no se sabe si quien los escribe sigue vivo; en `sessions.json` llevarán carpetas y nombres de tareas, y solo los lee su dueño. En un disco sin enlaces duros, como FAT, sigue habiendo un instante sin ninguno al apartar. Y si se va la luz justo después de guardar puede quedar el de antes, entero.
+
+## Decisiones (2026-12-28), paquete P56
+
+Un ajuste más por agente: cómo se le dan los comentarios de una revisión, que se escriben en su terminal. Lo decidió un agente por delegación del usuario. **Todavía no lo usa nadie**: lo harán P59 y P60.
+
+| Clave | Vale | De serie | Desde cuándo cuenta un cambio |
+|---|---|---|---|
+| `[agents.codex]`, y lo mismo `claude-code` y `opencode`: `review_comments` | `"send"`: se pegan y, cuando se ve que el agente los tiene en su cuadro, se pulsa Intro. `"paste"`: se pegan, y el Intro lo pulsa el usuario. `"off"`: no se escribe nada | Sin poner: lo que diga la definición del agente, que hoy es `"paste"` en los tres (nota 0015, paquete P56) | Los comentarios siguientes que se manden, sin volver a lanzar el agente |
+
+- **Manda más que la definición del agente**, para pedir de más o de menos. Es también como un test recorre el camino entero con `fake-agent`, con el Intro, sin tocar ninguna definición.
+- **Se llama por lo que recibe el agente**, y va junto a su programa y sus argumentos. Los valores son los mismos que los de las definiciones, con las mismas palabras: las fijan los tests de cada crate, cada uno las suyas. Un test de aquí lee los tres archivos y comprueba que lo que piden hoy es lo que dice `ejemplo.toml` que pasa sin esta línea, y que los tres dan señal.
+- **Sin poner es `None`, y no `"paste"`**: este crate no conoce las definiciones, y si dijera un valor taparía el de P61 el día que uno pase a `"send"`. Por eso `ReviewComments` no tiene `Default`.
+- **Un valor que no vale** sigue las reglas del punto 3: se dice con su línea y es como si no estuviera. Lo demás de ese agente se usa.
+
+  ```text
+  línea 2, columna 19: `agents.codex.review_comments` tiene que ser "send", "paste" o "off"; se usa lo de serie de ese agente
+  ```
+
+  El precio es el de siempre: quien escriba mal `"off"` tiene lo de serie, que puede ser que se pulse Intro. No se manda nada solo, porque hace falta el botón, y la vista previa tiene que decir si se va a mandar o a pegar (P65).
+- **`"send"` en un agente del que no se sabe cómo ver que los ha recibido** no se cumple: se pega sin Intro, y se dice. Lo decide `tg-agent`, y no este crate, que no sabe de quién hay señal. Hoy no pasa con ninguno de los tres, y el mismo test falla si llega uno sin ella: entonces hay que avisar también al leer el archivo.
+- **`ReviewComments` es otro tipo que `tg_agent::CommentMode`**, con los mismos tres casos, por lo mismo que `InputSettings` (punto 2 del 2026-12-22): este crate está en la base y no depende de ninguno del workspace. Los junta quien usa los dos.
+
+**Medido**, en Windows: los tests de `tg-settings`, 119 y los ocho de la vigilancia. Es nuevo uno, y otros seis ganan casos. Con cinco de los 28 cambios a propósito que cuenta la nota 0015 en el código y el ejemplo de este crate, y dos más en una definición, falla al menos un test con cada uno.

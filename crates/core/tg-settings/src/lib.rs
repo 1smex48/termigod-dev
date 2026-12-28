@@ -73,8 +73,8 @@ pub use prepare::PrepareCommands;
 pub use problem::{Position, Problem, ProblemKind};
 pub use settings::{
     AgentSettings, AgentsSettings, AppearanceSettings, FontSettings, InputSettings, LoadedSettings,
-    Motion, Notifications, RecordingSettings, SessionSettings, Settings, TerminalSettings, Theme,
-    WorktreeSettings,
+    Motion, Notifications, RecordingSettings, ReviewComments, SessionSettings, Settings,
+    TerminalSettings, Theme, WorktreeSettings,
 };
 pub use value::{
     AbsolutePath, FontFamily, FontSize, InvalidValue, MinContrast, ProgramName, ScrollbackLines,

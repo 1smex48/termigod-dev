@@ -18,7 +18,7 @@ use crate::value::PrepareCommand;
 use crate::{
     AbsolutePath, AgentSettings, AgentsSettings, FontFamily, FontSize, InvalidValue,
     LoadedSettings, MinContrast, Motion, Notifications, Position, PrepareCommands, Problem,
-    ProblemKind, ProgramName, ScrollbackLines, Settings, ShellCommand, Theme,
+    ProblemKind, ProgramName, ReviewComments, ScrollbackLines, Settings, ShellCommand, Theme,
 };
 
 #[cfg(test)]
@@ -43,7 +43,7 @@ const KEYBINDINGS: &str = "keybindings";
 const AGENTS: &str = "agents";
 
 /// Las claves de cada agente.
-const AGENT_KEYS: &[&str] = &["program", "args"];
+const AGENT_KEYS: &[&str] = &["program", "args", "review_comments"];
 
 /// Lo que se usa cuando no vale una carpeta.
 const DATA_FOLDER: &str = "la carpeta de datos de Termigod";
@@ -277,6 +277,7 @@ macro_rules! from_toml_enum {
 from_toml_enum!(Theme);
 from_toml_enum!(Motion);
 from_toml_enum!(Notifications);
+from_toml_enum!(ReviewComments);
 
 impl FromToml for FontFamily {
     fn from_toml(value: &DeValue<'_>) -> Option<Self> {
@@ -704,9 +705,17 @@ impl Reader<'_> {
             &ShellCommand::expected_args(),
             "ninguno",
         );
+        let review_comments = self.optional(
+            table,
+            (section, "review_comments"),
+            ReviewComments::from_toml,
+            &ReviewComments::expected(),
+            "lo de serie de ese agente",
+        );
         AgentSettings {
             program,
             args: args.unwrap_or_default(),
+            review_comments,
         }
     }
 
