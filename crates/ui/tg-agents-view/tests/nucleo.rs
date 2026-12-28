@@ -110,14 +110,10 @@ mod tests {
             go_to: Rc::new(|_: SessionId, _, _| {}),
             new_session: Rc::new(|_, _| {}),
         };
-        let window = cx.update(|cx| {
-            let core = Arc::clone(&core);
-            cx.open_window(Default::default(), |window, cx| {
-                let view = cx.new(|cx| AgentsView::new(core, outside, window, cx));
-                view.focus_handle(cx).focus(window, cx);
-                view
-            })
-            .unwrap()
+        let window = cx.add_window(|window, cx| {
+            let view = AgentsView::new(Arc::clone(&core), outside, window, cx);
+            view.focus_handle(cx).focus(window, cx);
+            view
         });
         // Sin que se las pida nadie, el núcleo no las lleva.
         wait_for(
