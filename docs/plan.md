@@ -312,7 +312,7 @@ Cada hito termina en algo que se puede usar a diario en Windows y en criterios d
 
 - **Entra**: `tg-doc`, `tg-project`, `tg-editor-view` (abrir, editar, guardar, detectar conflictos), `tg-review` con comentarios en línea enviados en lote, `tg-ide-mcp`. `tg-review` parte de los diffs del worktree; el `openDiff` de Claude Code es una fuente opcional. Antes de fijar el diseño de `tg-ide-mcp`: un test que reinicia su servidor hecho con `rmcp` y comprueba que acepta una conexión nueva, y la prueba del plan B, sin cuenta con el cliente de `rmcp` y, con permiso expreso, con Codex (nota 0005, «Decisiones (2026-12-17)»).
 - **Fuera**: LSP, multibúfer, interfaz de staging, depurador.
-- **Sale cuando**: un test de extremo a extremo ejecuta petición, edición del agente, revisión, tres comentarios enviados en un lote, aceptar y commit; un archivo de 200.000 líneas se desplaza dentro del presupuesto.
+- **Sale cuando**: un test de extremo a extremo ejecuta petición, edición del agente, revisión, tres comentarios enviados en un lote, aceptar y commit; un archivo de 200.000 líneas se desplaza dentro del presupuesto. El plan detallado, con sus paquetes y lo que cambia respecto a este, está en `docs/plan-hito-3.md`, escrito el 2026-12-28.
 
 ### Hito 4 — Sesiones duraderas (2-3 meses)
 
