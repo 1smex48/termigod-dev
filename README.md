@@ -2,7 +2,7 @@
 
 **En desarrollo. No está listo para usarse.** No hay ninguna versión publicada, y cualquier cosa puede cambiar o dejar de funcionar. Por ahora no se aceptan incidencias ni contribuciones.
 
-Es una app de escritorio en Rust que quiere juntar un terminal y un IDE para trabajar con agentes de código. Hoy abre terminales, y se prueba sobre todo en Windows.
+Es una app de escritorio en Rust que quiere juntar un terminal y un IDE para trabajar con agentes de código. Hoy abre terminales y lleva varias sesiones de agentes a la vez, cada una en su copia del proyecto y su rama. Todavía no hay editor, y con agentes de verdad se ha probado solo que arrancan. Se prueba sobre todo en Windows.
 
 ## Documentos
 
@@ -26,7 +26,7 @@ Hace falta [rustup](https://rustup.rs); la versión de Rust la fija `rust-toolch
 cargo build --package tg-app --release
 ```
 
-El ejecutable queda en `target/release/`, con el nombre `termigod`. En Linux y en macOS solo se han pasado los tests, y todavía no los de lo último: nadie ha abierto la ventana.
+El ejecutable queda en `target/release/`, con el nombre `termigod`. En Linux y en macOS solo se han pasado los tests: nadie ha abierto la ventana.
 
 Las comprobaciones son `cargo xtask check`, que necesita cargo-nextest 0.9.154, cargo-deny 0.22.3 y, en Windows, Git para Windows; si falta algo, dice cómo se instala.
 

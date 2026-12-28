@@ -17,7 +17,7 @@ name: Trabajos nocturnos
 #
 # Lo que tardarían, estimado con los tiempos del CI y sin que haya acabado ninguno: la entrada
 # aleatoria, 35 minutos; los mutantes, 70; el canario, de 4 a 16, o el doble cuando falle, porque
-# lo repite con las versiones fijadas; y los agentes, de 10 a 20 en cada sistema.
+# lo repite con las versiones fijadas; y los agentes, uno o dos en cada sistema, medido.
 #
 # Lo que deja una ejecución lo puede ver y bajar cualquiera: aquí, el resumen y la lista de
 # mutantes. Ningún trabajo sube la app ni nada que la lleve dentro.

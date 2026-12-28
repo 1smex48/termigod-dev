@@ -524,3 +524,21 @@ Windows, Linux y macOS, cada uno en su job y sin parar a los demás: macOS solo 
 - **Falta para darlo por hecho**: dos noches seguidas en verde.
 
 **Para revertir**, quitar el trabajo `agentes` del workflow, `first_screens.rs` y el modo `--first-screen` (`first.rs` y `home.rs`).
+
+## Decisiones (2026-12-28), las primeras vueltas con los agentes de verdad
+
+El trabajo `agentes` de `nightly.yml`, lanzado dos veces a mano en cuanto estuvo en `main` *[ejecuciones 52312623515 y 52313208818, commit `bd7049b`]*. Las dos en verde en los tres sistemas. Sin ninguna cuenta: no dice nada de cómo van con la sesión iniciada.
+
+Primera vuelta, *[medido en los runners]*:
+
+| Agente | Pantalla a la que llega | Windows | Linux | macOS |
+|---|---|---|---|---|
+| Claude Code 2.1.358 | La primera configuración | 434 ms | 163 ms | 328 ms |
+| Codex 0.180.0 | El inicio de sesión | 408 ms | 117 ms | 314 ms |
+| opencode 2.6.7 | La principal | 1.110 ms | 529 ms | 676 ms |
+
+- **Los paquetes llevan lo que se esperaba**, contestan a `--version` como dice su definición, y las frases con las que se reconocen las pantallas de Claude Code, que eran de la 2.1.346, valen para la 2.1.358.
+- **opencode cuenta en qué está con OSC 7501**: al llegar a su pantalla dice que está en reposo, y al salir lo borra. En la barra se vería inactiva y después terminada. Es el primer estado que se le ve a un agente de verdad. Sale con un solo Ctrl+C, en 292, 108 y 167 ms.
+- **Claude Code y Codex no cuentan nada** antes de iniciar sesión. A ellos se les cierra el terminal sin contestarles, y no queda ningún proceso.
+- **Cada sistema tarda entre uno y dos minutos y pico**, y no los 10 a 20 que se habían estimado.
+- **Todavía no va solo cada noche.** El horario es del workflow entero, y con él iría también el canario de GPUI, que falla hasta que esté hecha la subida: se pone después de ella.
