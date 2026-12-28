@@ -29,8 +29,30 @@ use crate::view::{Ime, TerminalView};
 /// El sistema de texto de verdad, con Lilex tal como viene con la app y sin abrir ninguna
 /// ventana. En macOS solo se puede preparar en el hilo principal, y los tests van en otros: allí
 /// lo mira `letras`, en `tg-ui`.
+///
+/// **Solo hay uno a la vez**, como en la app: el siguiente espera a que se suelte este. En
+/// Windows todos comparten el mismo DirectWrite, y con varios en marcha a uno le sale a veces la
+/// letra que le tocaba a otro.
 #[cfg(any(windows, target_os = "linux"))]
-pub(crate) fn text_with_lilex() -> gpui::WindowTextSystem {
+pub(crate) struct RealText {
+    text: gpui::WindowTextSystem,
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl std::ops::Deref for RealText {
+    type Target = gpui::WindowTextSystem;
+
+    fn deref(&self) -> &Self::Target {
+        &self.text
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn text_with_lilex() -> RealText {
+    static TURN: Mutex<()> = Mutex::new(());
+    // Si otro test ha fallado con él, el turno sigue valiendo.
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     // En Windows, con `true` da uno que no tiene letras.
     let system = gpui_platform::current_platform(cfg!(target_os = "linux")).text_system();
     let text = gpui::TextSystem::new(system);
@@ -40,7 +62,10 @@ pub(crate) fn text_with_lilex() -> gpui::WindowTextSystem {
         Cow::Owned(std::fs::read(file).unwrap())
     });
     text.add_fonts(fonts.into()).unwrap();
-    gpui::WindowTextSystem::new(Arc::new(text))
+    RealText {
+        text: gpui::WindowTextSystem::new(Arc::new(text)),
+        _turn: turn,
+    }
 }
 
 /// Las dos familias que hay: la que se pide y la que queda si no.
