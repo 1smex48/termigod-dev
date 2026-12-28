@@ -503,7 +503,17 @@ fn quien_no_lee_no_acumula_nada_haya_las_sesiones_que_haya() {
 
         let mut unread: BTreeMap<&str, usize> = BTreeMap::new();
         let (mut last, mut opened) = (None, BTreeSet::new());
-        while let Some(event) = quiet.events.try_next() {
+        // Una por sesión creada, y una por vuelta y por cada vez que se ha relanzado.
+        let responses = ids.len() + 21 + RELAUNCHES as usize;
+        loop {
+            // La última le llega a la ventana un instante antes que a este: se espera, y detrás
+            // no puede haber nada.
+            let event = if unread.get("respuesta") == Some(&responses) {
+                quiet.events.try_next()
+            } else {
+                next(&mut quiet.events)
+            };
+            let Some(event) = event else { break };
             let kind = match event {
                 Event::Settings(_) => "ajustes",
                 Event::Sessions(photo) => {
@@ -525,10 +535,12 @@ fn quien_no_lee_no_acumula_nada_haya_las_sesiones_que_haya() {
             };
             *unread.entry(kind).or_default() += 1;
         }
-        let responses = unread.remove("respuesta");
-        // Una por sesión creada, y una por vuelta y por cada vez que se ha relanzado.
-        assert_eq!(responses, Some(ids.len() + 21 + RELAUNCHES as usize));
-        let expected = [("ajustes", 1), ("foto", 1), ("pantalla", ids.len())];
+        let expected = [
+            ("ajustes", 1),
+            ("foto", 1),
+            ("pantalla", ids.len()),
+            ("respuesta", responses),
+        ];
         assert_eq!(unread, expected.into());
         assert_eq!(last, Some(Arc::clone(&world.photo)));
     }
