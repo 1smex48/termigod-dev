@@ -112,6 +112,7 @@ pub use tg_term::{ProgramExit, TermUpdate, Theme};
 ///         auth: AuthPolicy::AgentOwned,
 ///         minimum_version: AgentVersion::new(2, 1, 295),
 ///         verified: false,
+///         paste_sign: None,
 ///     },
 ///     found: Err(DetectError::NotInstalled),
 /// }]);

@@ -10,29 +10,42 @@ use tg_vt::{Key, KeyAction, KeyEvent, Modifiers};
 
 use super::*;
 use crate::{
-    ClosePolicy, ConversationId, EnvChanges, EnvVars, ExitRequest, ExitStep, Opening, Previous,
-    Start, TerminalPlan, VersionCheck,
+    ClosePolicy, CommentDelivery, ConversationId, EnvChanges, EnvVars, ExitRequest, ExitStep,
+    Opening, Previous, Start, TerminalPlan, VersionCheck,
 };
 
 const MINIMUM: AgentVersion = AgentVersion::new(2, 1, 295);
 
-struct Pretend(AgentDescriptor);
+struct Pretend {
+    descriptor: AgentDescriptor,
+    review_comments: CommentMode,
+}
 
 impl Pretend {
     fn new() -> Self {
-        Self(AgentDescriptor {
+        Self::receiving(CommentMode::Paste, None)
+    }
+
+    /// Uno al que los comentarios de una revisión se le dan así, y que enseña esa señal.
+    fn receiving(review_comments: CommentMode, paste_sign: Option<PasteSign>) -> Self {
+        let descriptor = AgentDescriptor {
             id: AgentId::new("pretend").unwrap(),
             name: "De mentira".to_owned(),
             auth: AuthPolicy::AgentOwned,
             minimum_version: MINIMUM,
             verified: false,
-        })
+            paste_sign,
+        };
+        Self {
+            descriptor,
+            review_comments,
+        }
     }
 }
 
 impl AgentAdapter for Pretend {
     fn descriptor(&self) -> &AgentDescriptor {
-        &self.0
+        &self.descriptor
     }
 
     fn capabilities(&self) -> AgentCaps {
@@ -40,6 +53,7 @@ impl AgentAdapter for Pretend {
             reports_status: true,
             resumes_latest: true,
             resumes_by_id: false,
+            review_comments: self.review_comments,
         }
     }
 
@@ -342,6 +356,40 @@ fn al_mostrar_un_plan_no_salen_los_argumentos_ni_los_valores_del_entorno() {
         !text.contains("secreto") && !text.contains("--api-key"),
         "{text}"
     );
+}
+
+/// Manda lo que haya puesto el usuario; si no ha puesto nada, lo del agente. Y **sin señal no se
+/// pulsa Intro**, lo pida quien lo pida: se pega, y queda dicho que se había pedido.
+#[test]
+fn que_se_hace_con_los_comentarios_de_una_revision() {
+    use CommentMode::{Off, Paste, Send};
+    let sign = PasteSign::new("[Pegado", 0).unwrap();
+    let send = CommentDelivery::Send(&sign);
+    let paste = CommentDelivery::Paste {
+        sign_missing: false,
+    };
+    let refused = CommentDelivery::Paste { sign_missing: true };
+    let off = CommentDelivery::Off;
+    for (own, chosen, with_sign, without_sign) in [
+        (Send, None, send, refused),
+        (Paste, None, paste, paste),
+        (Off, None, off, off),
+        (Send, Some(Send), send, refused),
+        (Paste, Some(Send), send, refused),
+        (Off, Some(Send), send, refused),
+        (Send, Some(Paste), paste, paste),
+        (Paste, Some(Paste), paste, paste),
+        (Off, Some(Paste), paste, paste),
+        (Send, Some(Off), off, off),
+        (Paste, Some(Off), off, off),
+        (Off, Some(Off), off, off),
+    ] {
+        for (sign, expected) in [(Some(&sign), with_sign), (None, without_sign)] {
+            let agent = Pretend::receiving(own, sign.cloned());
+            let found = CommentDelivery::of(&agent, chosen);
+            assert_eq!(found, expected, "{own:?}, {chosen:?}, {sign:?}");
+        }
+    }
 }
 
 #[test]

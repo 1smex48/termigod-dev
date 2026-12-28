@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tg_agent::{
-    AgentVersion, ConversationId, EnvVars, ExitStep, LaunchPlan, Previous, TerminalPlan,
+    AgentVersion, CommentDelivery, CommentMode, ConversationId, EnvVars, ExitStep, LaunchPlan,
+    PasteSign, Previous, TerminalPlan,
 };
 use tg_vt::{Key, KeyAction, Modifiers};
 
@@ -31,6 +32,8 @@ fn los_de_serie_son_tres_y_ninguno_se_ha_probado() {
             auth: AuthPolicy::AgentOwned,
             minimum_version,
             verified,
+            // Lo mira `a_los_tres_se_les_pega_y_el_intro_lo_pulsa_el_usuario`.
+            paste_sign: _,
         } = agent.descriptor();
         let caps = agent.capabilities();
         let caps = (caps.reports_status, caps.resumes_latest, caps.resumes_by_id);
@@ -47,6 +50,41 @@ fn los_de_serie_son_tres_y_ninguno_se_ha_probado() {
         (id, name, version, false, caps)
     });
     assert_eq!(said.collect::<Vec<_>>(), expected);
+}
+
+/// Ninguno se ha probado, así que con ninguno se pulsa Intro si no lo pide el usuario. Y como de
+/// los tres se sabe qué enseñan, puede pedirlo.
+#[test]
+fn a_los_tres_se_les_pega_y_el_intro_lo_pulsa_el_usuario() {
+    // Lo que enseña cada uno, y con cuántos caracteres empieza a enseñarlo.
+    for (id, sign, shown_from) in [
+        ("claude-code", "[Pasted text", 1),
+        ("codex", "[Pasted Content", 1_001),
+        ("opencode", "[Pasted ~", 1),
+    ] {
+        let agent = agent(id);
+        assert_eq!(agent.capabilities().review_comments, CommentMode::Paste);
+        let paste = CommentDelivery::Paste {
+            sign_missing: false,
+        };
+        assert_eq!(CommentDelivery::of(&agent, None), paste, "{id}");
+        let expected = PasteSign::new(sign, shown_from - 1).unwrap();
+        let sent = CommentDelivery::of(&agent, Some(CommentMode::Send));
+        assert_eq!(sent, CommentDelivery::Send(&expected), "{id}");
+        assert_eq!(expected.shown_for(&"ñ".repeat(shown_from)), Some(sign));
+        assert_eq!(expected.shown_for(&"ñ".repeat(shown_from - 1)), None);
+    }
+}
+
+/// Lo que dice la definición es lo que se hace: el día que una pida el Intro, se pulsa.
+#[test]
+fn lo_que_diga_la_definicion_llega_a_quien_pregunta() {
+    let codex = include_str!("../../agents/codex.toml");
+    for (written, mode) in [("send", CommentMode::Send), ("off", CommentMode::Off)] {
+        let text = codex.replace("deliver = \"paste\"", &format!("deliver = \"{written}\""));
+        let agent = PtyAgent::new(&text).unwrap();
+        assert_eq!(agent.capabilities().review_comments, mode);
+    }
 }
 
 /// Una máquina con esos programas en su `PATH`, y lo que contesta cada uno. Apunta a

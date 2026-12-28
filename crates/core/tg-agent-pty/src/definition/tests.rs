@@ -24,6 +24,11 @@ resume_by_id = ["{conversation}", "--tres"]
 [exit]
 steps = [{ press = "ctrl-c" }, { wait_ms = 5 }]
 deadline_ms = 50
+
+[review_comments]
+deliver = "send"
+sign = "[Pegado"
+sign_over_chars = 3
 "#;
 
 #[test]
@@ -38,6 +43,33 @@ fn una_que_vale() {
     assert_eq!(args.fill(&args.new, "a b", any), ["--uno", "a b"]);
     let by_id = args.resume_by_id.as_ref().unwrap();
     assert_eq!(args.fill(by_id, "a b", any), ["a b", "--tres"]);
+    let comments = definition.review_comments;
+    assert_eq!(comments.deliver, CommentMode::Send);
+    assert_eq!(comments.sign, PasteSign::new("[Pegado", 3));
+}
+
+/// La señal puede faltar si no se pide el Intro. El largo a partir del que sale, siempre.
+#[test]
+fn como_se_dan_los_comentarios_de_una_revision() {
+    let (send, over) = ("deliver = \"send\"", "sign_over_chars = 3\n");
+    let sign = "sign = \"[Pegado\"\n";
+    let always = GOOD.replace(over, "");
+    let comments = Definition::parse(&always).unwrap().review_comments;
+    assert_eq!(comments.sign, PasteSign::new("[Pegado", 0));
+    let unsigned = always.replace(sign, "");
+    for (written, deliver) in [("paste", CommentMode::Paste), ("off", CommentMode::Off)] {
+        let deliver_line = format!("deliver = \"{written}\"");
+        let signed = GOOD.replace(send, &deliver_line);
+        let comments = Definition::parse(&signed).unwrap().review_comments;
+        assert_eq!(comments.deliver, deliver);
+        assert!(comments.sign.is_some());
+        let comments = Definition::parse(&unsigned.replace(send, &deliver_line));
+        let comments = comments.unwrap().review_comments;
+        assert_eq!((comments.deliver, comments.sign), (deliver, None));
+    }
+    // Pide Intro y no dice qué hay que ver antes: no vale, y el error dice qué falta.
+    let error = Definition::parse(&unsigned).unwrap_err().to_string();
+    assert!(error.contains("`sign`"), "{error}");
 }
 
 /// Un argumento que esa versión no entiende no se le da, sea la versión de las que se avisa
@@ -85,6 +117,7 @@ fn lo_que_sobra_y_lo_que_falta_se_dice() {
         ("arriba", "id = \"de-mentira\"\n"),
         ("[args]", "[args]\n"),
         ("[exit]", "[exit]\n"),
+        ("[review_comments]", "[review_comments]\n"),
     ] {
         let extra = GOOD.replace(place, &format!("{place}sobra = 1\n"));
         let error = Definition::parse(&extra).unwrap_err().to_string();
@@ -101,6 +134,7 @@ fn lo_que_sobra_y_lo_que_falta_se_dice() {
         "new",
         "steps",
         "deadline_ms",
+        "deliver",
     ] {
         let start = format!("{name} = ");
         let lines = GOOD.lines().filter(|line| !line.starts_with(&start));
@@ -108,6 +142,10 @@ fn lo_que_sobra_y_lo_que_falta_se_dice() {
         let error = Definition::parse(&without).unwrap_err().to_string();
         assert!(error.contains(name), "sin {name}: {error}");
     }
+    // Y sin nada de los comentarios de una revisión no se supone nada.
+    let (without, _) = GOOD.split_once("[review_comments]").unwrap();
+    let error = Definition::parse(without).unwrap_err().to_string();
+    assert!(error.contains("review_comments"), "{error}");
 }
 
 #[test]
@@ -139,6 +177,30 @@ fn lo_que_esta_mal_escrito_tampoco_vale() {
         ("wait_ms = 5 ", "wait_ms = 50 "),
         ("[\"MENTIRA\"]", "[\"MENTIRA=1\"]"),
         ("[\"MENTIRA\"]", "[\"\"]"),
+        ("\"send\"", "\"Send\""),
+        ("\"send\"", "\"enter\""),
+        ("\"send\"", "true"),
+        // La señal se busca en una fila de la pantalla: vacía está en todas; con un salto de
+        // línea, o algo que no se ve, en ninguna; y muy corta puede salir en el propio texto.
+        ("\"[Pegado\"", "\"\""),
+        ("\"[Pegado\"", "\"[Pegado \""),
+        ("\"[Pegado\"", "\"[Pega\\ndo\""),
+        ("\"[Pegado\"", "\"[Peg\""),
+        (
+            "\"[Pegado\"",
+            "\"[Pegado, y sigue y sigue y no acaba nunca\"",
+        ),
+        ("\"[Pegado\"", "\"[Pegado\\u200B\""),
+        ("sign_over_chars = 3", "sign_over_chars = -1"),
+        // Aunque hoy no se use, porque no se pulsa Intro: lo puede pedir el usuario.
+        (
+            "deliver = \"send\"\nsign = \"[Pegado\"",
+            "deliver = \"paste\"\nsign = \"\"",
+        ),
+        (
+            "deliver = \"send\"\nsign = \"[Pegado\"",
+            "deliver = \"paste\"",
+        ),
     ] {
         let text = GOOD.replacen(good, bad, 1);
         assert_ne!(text, GOOD, "{good}");

@@ -2,8 +2,9 @@
 //!
 //! - [`agents`] da los tres. Lo que cambia de uno a otro está en su definición, un archivo
 //!   TOML de `agents/`: cómo se llama su programa, qué contesta a `--version`, con qué
-//!   argumentos empieza y sigue una conversación, qué variables se le quitan y cómo se
-//!   sale de él. De dónde sale cada dato está dicho allí.
+//!   argumentos empieza y sigue una conversación, qué variables se le quitan, cómo se sale
+//!   de él y cómo se le dan los comentarios de una revisión. De dónde sale cada dato está
+//!   dicho allí.
 //! - [`LocalMachine`] es la [`Machine`](tg_agent::Machine) de verdad: busca en el `PATH`, y
 //!   le pregunta a un programa su versión.
 //!

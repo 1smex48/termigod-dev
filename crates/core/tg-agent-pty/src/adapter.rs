@@ -45,6 +45,7 @@ impl PtyAgent {
             auth: AuthPolicy::AgentOwned,
             minimum_version: definition.minimum_version,
             verified: definition.verified,
+            paste_sign: definition.review_comments.sign.clone(),
         };
         Ok(Self {
             descriptor,
@@ -91,6 +92,7 @@ impl AgentAdapter for PtyAgent {
             reports_status: true,
             resumes_latest: self.definition.args.resume_latest.is_some(),
             resumes_by_id: self.definition.args.resume_by_id.is_some(),
+            review_comments: self.definition.review_comments.deliver,
         }
     }
 

@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime};
 
 use tg_agent::{
     AgentAdapter, AgentCaps, AgentDescriptor, AgentId, AgentVersion, AuthPolicy, ClosePolicy,
-    ConversationId, DetectError, EnvChanges, EnvVars, ExitRequest, ExitStep, Installation,
-    LaunchPlan, Machine, Opening, PlanRequest, Start, TerminalPlan, VersionCheck,
+    CommentMode, ConversationId, DetectError, EnvChanges, EnvVars, ExitRequest, ExitStep,
+    Installation, LaunchPlan, Machine, Opening, PlanRequest, Start, TerminalPlan, VersionCheck,
 };
 use tg_git::{Base, Branch, Distance, Head};
 use tg_settings::LoadedSettings;
@@ -540,6 +540,7 @@ impl FakeAgent {
                 auth: AuthPolicy::AgentOwned,
                 minimum_version: AgentVersion::new(1, 0, 0),
                 verified: false,
+                paste_sign: None,
             },
             can_resume,
         }
@@ -556,6 +557,7 @@ impl AgentAdapter for FakeAgent {
             reports_status: true,
             resumes_latest: self.can_resume,
             resumes_by_id: self.can_resume,
+            review_comments: CommentMode::Paste,
         }
     }
 

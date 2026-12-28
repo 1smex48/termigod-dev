@@ -38,3 +38,17 @@ resume_latest = ["--standalone", "--continue"]
 [exit]
 steps = [{ press = "ctrl-c" }, { wait_ms = 400 }, { press = "ctrl-c" }]
 deadline_ms = 3000
+
+# Cómo se le dan los comentarios de una revisión, que se escriben en su terminal:
+#   "send": se pegan y, cuando se ve `sign` en su cuadro, se pulsa Intro.
+#   "paste": se pegan, y el Intro lo pulsa el usuario.
+#   "off": no se escribe nada.
+# El usuario puede poner otra cosa en sus ajustes (`review_comments`). Aquí no se pone "send"
+# hasta que se pruebe con el de verdad, que es de P61 (`docs/plan-hito-3.md`).
+[review_comments]
+deliver = "paste"
+# Lo que enseña en su cuadro en lugar de un texto largo recién pegado: `[Pasted ~120 lines]`.
+# Lo hace con tres líneas o más, o más de 150 caracteres, y los comentarios pasan siempre de
+# tres. Si se le pega dos veces seguidas lo mismo, la segunda lo enseña entero
+# (`packages/tui/src/component/prompt/index.tsx:1654-1665`, leído el 2026-12-28).
+sign = "[Pasted ~"

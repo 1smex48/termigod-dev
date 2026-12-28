@@ -610,3 +610,62 @@ A través del terminal de la app se compara un lote de 16 KiB, con tabuladores, 
 - **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), con las features y sin ellas, sin bajar nada.
 - **Lo que se mira a medias**: que `commit` no lea la configuración ni los atributos del sistema, que no deje en marcha el mantenimiento de git, que no pida contraseñas, que admita rutas largas y que los errores salgan en inglés. Un test pone otro `fake-agent` en el sitio de git y ve que le llega cada ajuste, pero no lo que git hace con él. Y en un disco que no dé nombres cortos, el de `GIT~1` pasa sin probar nada; el mismo camino se prueba ahí por un enlace.
 - **Sin comprobar**: nada se ha ejecutado en Linux ni en macOS. Ahí hay un test que en Windows no está, el de un enlace a un archivo de fuera. Y ningún otro crate usa todavía los tres guiones.
+
+## Decisiones (2026-12-28), paquete P56
+
+Cómo recibe cada agente los comentarios de una revisión, que se escriben en su terminal: si se le pueden pegar, si después se pulsa Intro, y qué hay que ver en su cuadro antes de pulsarlo. Lo decidió un agente por delegación del usuario. El trait no cambia: son dos campos más en sus datos, como dice el punto 1 de P34.
+
+**No se ha lanzado ningún agente**, y las señales no se han vuelto a leer: son las de `docs/plan-hito-3.md`, «Lo que se sabe», que dice de dónde sale cada una. Todavía no usa esto nadie: lo harán P59 y P60.
+
+### 1. Una elección con tres opciones, y una señal
+
+| Dónde | Qué dice | Cómo salen los tres |
+|---|---|---|
+| `AgentCaps::review_comments`, un `CommentMode` | `Send`: se pegan y se pulsa Intro. `Paste`: se pegan, y el Intro lo pulsa el usuario. `Off`: no se escribe nada | `Paste`, hasta que P61 lo pruebe con los de verdad |
+| `AgentDescriptor::paste_sign`, un `PasteSign` que puede faltar | Lo que enseña el agente en su cuadro en lugar de un texto largo recién pegado | `[Pasted text`, `[Pasted Content` y `[Pasted ~` |
+
+- **Tres opciones con nombre, y no «se pega» y «se pulsa Intro» por separado**: así no se puede escribir que se pulse Intro sin haber pegado, que mandaría lo que hubiera en su cuadro.
+- **La señal va en el descriptor**, porque es un texto y `AgentCaps` se copia.
+- **Una señal son de 5 a 40 caracteres ASCII de los que se ven, sin espacios a los lados.** Vacía está en todas las pantallas, y una muy corta puede salir en el propio texto que se pega: se pulsaría Intro sin que el agente lo tuviera. Una más larga puede no caber en una fila de un panel estrecho, y fuera del ASCII hay caracteres que no se ven. Las de los tres tienen 9, 12 y 15. Si llega un agente cuya señal no lleve ni un trozo así, se amplía entonces.
+
+### 2. Cómo se escribe en una definición
+
+```toml
+[review_comments]
+deliver = "paste"
+sign = "[Pasted Content"
+sign_over_chars = 1000
+```
+
+- **Las palabras son las mismas que las del ajuste del usuario** (nota 0008, paquete P56), y cada archivo dice qué hace cada una: para entender uno no hace falta mirar el código ni otro archivo.
+- **Se rechaza al leerla** si falta la sección o `deliver`, si `deliver` es `"send"` y no hay `sign`, si la señal no vale, aunque no se pida el Intro, y si `sign_over_chars` va sin señal.
+- **`sign_over_chars` es de más: el plan no lo pedía como dato.** Codex enseña su señal solo con más de 1.000 caracteres, y uno más corto lo enseña entero. Sin ese número en su definición, quien pega tendría que preguntar si el agente es Codex. `PasteSign::shown_for` recibe el texto pegado y da la señal que hay que buscar, o `None` si hay que buscar el final del propio texto. Si Codex cambia ese número, se busca lo que no sale, y no se pulsa Intro. **El número no tiene tope**: con uno al que no llegue ningún lote se busca siempre el final del texto, y es quien escribe la definición quien tiene que acertar.
+- **Claude Code y opencode no lo llevan**: enseñan la suya también por las líneas, y los comentarios pasan siempre de tres.
+
+### 3. Qué se hace al final
+
+Lo dice `CommentDelivery::of`, con el agente y lo que haya puesto el usuario. **Es lo único que hay que preguntar**: `AgentCaps::review_comments` solo es lo que se propone.
+
+| Lo que vale: el ajuste o, si no hay, la definición | Con señal | Sin señal |
+|---|---|---|
+| `Send` | `Send`, con la señal que hay que ver | `Paste { sign_missing: true }` |
+| `Paste` | `Paste { sign_missing: false }` | Lo mismo |
+| `Off` | `Off` | `Off` |
+
+- **El usuario manda más que la definición**, en las dos direcciones: puede pedir el Intro donde solo se pega, pegar donde no se escribe nada, y al revés.
+- **Lo que no puede es que se pulse Intro sin señal.** Ni él ni un adaptador que lo pida sin darla. Se pega, que es lo más cerca de lo que ha pedido, y `sign_missing` dice que hay que contárselo. La frase que se propone: «Se quedan pegados y el Intro lo pulsas tú: Termigod no sabe cómo ver que este agente los ha recibido».
+- **Hoy no pasa con ninguno**: los tres dan señal, y un test de `tg-settings` falla si llega uno sin ella. Entonces habrá que avisar además al leer los ajustes, con su línea.
+
+### 4. Lo que queda para otros
+
+- **P59**: preguntar a `CommentDelivery::of` cada vez que se manden, con los ajustes de ese momento. Con `Send`, darle a `paste_framed` (P55) lo que diga `shown_for` del trozo de los comentarios, que se pega aparte de la primera frase; con `None`, el final del texto. Que haya señal no basta para pulsar: hay que ver que sale más veces que antes, y todo lo demás de «Los pasos».
+- **P59 o P60, quien junte los dos crates**: pasar de `tg_settings::ReviewComments` a `CommentMode` con un `match`, que no compila si dejan de coincidir.
+- **P61**: ver si cada señal es la que está escrita, y poner `deliver = "send"` en los que lo aguanten. El test `a_los_tres_se_les_pega_y_el_intro_lo_pulsa_el_usuario` cambia con ello, y también lo que dice `ejemplo.toml` de `tg-settings` que pasa sin el ajuste: lo recuerda otro test, el de allí.
+- **P65**: decir antes de mandar si se van a mandar o solo a pegar, y lo de `sign_missing`.
+
+### 5. Qué se midió y qué no
+
+- **Medido**, en Windows: los tests de `tg-agent`, 43, y los de `tg-agent-pty`, 34; de ellos son nuevos seis, y cuatro se escribieron antes que el código. Los que miran las definiciones no lanzan nada.
+- **Con 28 cambios a propósito** en una copia, de uno en uno, contando los de `tg-settings`, los tests notaron 27. El otro, no decir nada de una señal mal escrita si no se pide el Intro, llevó a un caso más, y ya se nota. Con otros 11, sobre qué señal vale y lo que dice `ejemplo.toml`, puestos al revisarlo, los notaron todos.
+- **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), sin bajar nada, en los tres crates y en `tg-sessions` y `tg-core`. Allí no se ha ejecutado nada.
+- **Sin comprobar**: las tres señales con un agente de verdad. Si una no es así, el único efecto es que no se pulsa Intro.

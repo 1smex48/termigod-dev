@@ -112,6 +112,7 @@ pub(crate) fn agent(name: &str, found: Result<VersionCheck, DetectError>) -> Fou
             auth: AuthPolicy::AgentOwned,
             minimum_version: AgentVersion::new(2, 1, 0),
             verified: false,
+            paste_sign: None,
         },
         found: found.map(|version| Installation {
             program: "agente".into(),

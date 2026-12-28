@@ -243,8 +243,8 @@ trait TerminalHost: Send + Sync { // forma revisada el 2026-12-24: open recibe u
 
 // tg-agent — forma revisada el 2026-12-26: el adaptador dice qué lanzar y no lanza nada; la que vale está en la nota 0015
 trait AgentAdapter: Send + Sync {
-    fn descriptor(&self) -> &AgentDescriptor;  // nombre, AuthPolicy, versión mínima y si está probado
-    fn capabilities(&self) -> AgentCaps;       // si cuenta su estado, y qué sabe reanudar; diffs, permisos y puente IDE, cuando les toque
+    fn descriptor(&self) -> &AgentDescriptor;  // nombre, AuthPolicy, versión mínima, si está probado y, desde el 2026-12-28, qué enseña al pegarle un texto largo
+    fn capabilities(&self) -> AgentCaps;       // si cuenta su estado, qué sabe reanudar y, desde el 2026-12-28, cómo se le dan los comentarios de una revisión; diffs, permisos y puente IDE, cuando les toque
     fn detect(&self, machine: &dyn Machine, chosen: Option<&Path>) -> Result<Installation, DetectError>; // solo binario y versión; nunca archivos de credenciales
     fn plan(&self, request: &PlanRequest) -> LaunchPlan; // lo lanza tg-sessions
 }

@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use crate::{AgentId, AgentVersion, DetectError, Installation, LaunchPlan, Machine, PlanRequest};
+use crate::{
+    AgentId, AgentVersion, CommentMode, DetectError, Installation, LaunchPlan, Machine, PasteSign,
+    PlanRequest,
+};
 
 /// Lo que Termigod necesita saber de un agente para tenerlo en una sesión.
 ///
@@ -62,6 +65,10 @@ pub struct AgentDescriptor {
     /// Si alguien lo ha probado en Termigod con el agente de verdad. Si no, la
     /// interfaz dice «sin probar».
     pub verified: bool,
+    /// Qué enseña en su cuadro al pegarle los comentarios de una revisión, si se sabe. Sin esto
+    /// no se pulsa Intro después, lo pida quien lo pida. Está aquí y no en [`AgentCaps`] porque
+    /// es un texto, y aquello se copia.
+    pub paste_sign: Option<PasteSign>,
 }
 
 /// Quién hace el inicio de sesión de un agente, y con qué cuenta.
@@ -89,6 +96,11 @@ pub struct AgentCaps {
     pub resumes_latest: bool,
     /// Sabe reanudar una conversación por su identificador.
     pub resumes_by_id: bool,
+    /// Cómo se le dan los comentarios de una revisión, mientras el usuario no ponga otra cosa en
+    /// sus ajustes. Qué se hace al final lo dice
+    /// [`CommentDelivery::of`](crate::CommentDelivery::of), que cuenta con las dos cosas y con
+    /// que haya señal.
+    pub review_comments: CommentMode,
 }
 
 #[cfg(test)]

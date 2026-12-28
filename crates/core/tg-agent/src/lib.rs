@@ -5,6 +5,8 @@
 //!   ([`Installation`]) y **qué hay que lanzar** ([`LaunchPlan`]). No lanza nada:
 //!   eso es del gestor de sesiones.
 //! - [`StatusTracker`]: en qué está una sesión, por lo que cuenta su agente con OSC 7501.
+//! - [`CommentDelivery`]: qué se hace con los comentarios de una revisión, por lo que dicen el
+//!   agente y los ajustes del usuario. Tampoco los escribe.
 //!
 //! Aquí no hay procesos, ni hilos, ni reloj, ni disco. Lo que un adaptador necesita
 //! preguntarle a la máquina se lo da quien lo llama ([`Machine`]), y todo lo demás
@@ -20,6 +22,7 @@
 #![warn(missing_docs)]
 
 mod adapter;
+mod comments;
 mod detect;
 mod env;
 mod ids;
@@ -27,6 +30,7 @@ mod plan;
 mod status;
 
 pub use adapter::{AgentAdapter, AgentCaps, AgentDescriptor, AuthPolicy};
+pub use comments::{CommentDelivery, CommentMode, PasteSign};
 pub use detect::{AgentVersion, DetectError, Installation, Machine, VersionCheck};
 pub use env::{EnvChanges, EnvVars};
 pub use ids::{AgentId, ConversationId, InvalidId};

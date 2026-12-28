@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
-use tg_agent::{AgentId, AgentVersion, VersionCheck};
+use tg_agent::{AgentId, AgentVersion, CommentMode, PasteSign, VersionCheck};
 
 /// Dónde va, en los argumentos, el identificador de la conversación.
 const CONVERSATION: &str = "{conversation}";
@@ -29,6 +29,7 @@ pub(crate) struct Definition {
     pub(crate) unset_env: Vec<VarName>,
     pub(crate) args: Args,
     pub(crate) exit: Exit,
+    pub(crate) review_comments: ReviewComments,
 }
 
 impl Definition {
@@ -290,6 +291,46 @@ impl TryFrom<RawExit> for Exit {
         Ok(Self {
             steps: raw.steps,
             deadline_ms: raw.deadline_ms,
+        })
+    }
+}
+
+/// Cómo se le dan los comentarios de una revisión.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "RawReviewComments")]
+pub(crate) struct ReviewComments {
+    pub(crate) deliver: CommentMode,
+    /// Lo que enseña al recibirlos, si se sabe. Está siempre si `deliver` pide el Intro.
+    pub(crate) sign: Option<PasteSign>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReviewComments {
+    deliver: CommentMode,
+    sign: Option<String>,
+    /// La enseña solo si el texto pasa de tantos caracteres. Sin esto, siempre.
+    sign_over_chars: Option<usize>,
+}
+
+impl TryFrom<RawReviewComments> for ReviewComments {
+    type Error = &'static str;
+
+    fn try_from(raw: RawReviewComments) -> Result<Self, Self::Error> {
+        let sign = match (raw.sign, raw.sign_over_chars) {
+            (Some(text), over) => {
+                let sign = PasteSign::new(text, over.unwrap_or(0));
+                Some(sign.ok_or("`sign` son de 5 a 40 caracteres ASCII, sin espacios a los lados")?)
+            }
+            (None, Some(_)) => return Err("`sign_over_chars` va con `sign`"),
+            (None, None) => None,
+        };
+        if raw.deliver == CommentMode::Send && sign.is_none() {
+            return Err("con `deliver = \"send\"` hace falta `sign`: sin verla no se pulsa Intro");
+        }
+        Ok(Self {
+            deliver: raw.deliver,
+            sign,
         })
     }
 }
