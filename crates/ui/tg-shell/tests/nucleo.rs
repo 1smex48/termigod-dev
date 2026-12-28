@@ -132,13 +132,8 @@ mod tests {
                 cx.new(|cx| Plain(cx.focus_handle()))
             }
         });
-        let window = cx.update(|cx| {
-            let core = Arc::clone(&core);
-            cx.open_window(Default::default(), |window, cx| {
-                cx.new(|cx| Shell::new(core, surface, panels, window, cx))
-            })
-            .unwrap()
-        });
+        let window =
+            cx.add_window(|window, cx| Shell::new(Arc::clone(&core), surface, panels, window, cx));
         // El planificador de los tests de GPUI no admite que lo despierte otro hilo, así
         // que la vista escucha cuando el núcleo ya ha acabado.
         core.send(Command::Quit);
