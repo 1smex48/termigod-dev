@@ -186,7 +186,7 @@ impl Shell {
         }
         let room = self.layouts.current().and_then(|spec| {
             let (beside, place) = tree::home(spec, None)?;
-            convert::room(spec, dock, beside, place)
+            convert::room(spec, self.surface(), dock, beside, place)
         });
         let font = &self.settings.settings.font;
         let size = room.and_then(|room| grid::measure(room, font, window, cx));

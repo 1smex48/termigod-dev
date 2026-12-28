@@ -103,8 +103,8 @@ impl Shell {
 
     pub(crate) fn can_open(&self, place: Place, here: PanelSpec) -> bool {
         let new = PanelSpec::new(self.layouts.free_id(), PanelKind::Terminal);
-        let current = self.layouts.current();
-        current.is_some_and(|spec| tree::with(spec, new, here, place).is_ok())
+        let current = self.layouts.current().zip(self.beside(here, place));
+        current.is_some_and(|(spec, (beside, place))| tree::with(spec, new, beside, place).is_ok())
     }
 
     pub(crate) fn tab_beside(&self, here: PanelSpec, forward: bool) -> Option<PanelSpec> {

@@ -11,8 +11,8 @@ use gpui::{App, KeyDownEvent, Keystroke, PlatformInput, Window};
 use tg_core::session::{Access, AgentId, Can, GitInfo, Phase, SessionInfo, Sessions, Stopped};
 use tg_core::{Command, CoreConfig, CoreHandle, Event, Events, Theme, WorktreesRoot};
 use tg_types::{
-    Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, SessionState,
-    TerminalId,
+    Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, SessionState, Surface,
+    TerminalId, preset,
 };
 use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
 
@@ -202,6 +202,38 @@ pub(crate) fn row<const N: usize>(children: [(u16, LayoutNode); N]) -> LayoutNod
 
 pub(crate) fn column<const N: usize>(children: [(u16, LayoutNode); N]) -> LayoutNode {
     LayoutNode::split(Axis::Vertical, children)
+}
+
+/// Una disposición de cada superficie con la barra de sesiones, el editor y un terminal, que son
+/// los paneles 3, 2 y 1.
+///
+/// Es la de ejemplo de los tests que no van de las de fábrica ([`preset`]): cambiar aquellas no los
+/// toca.
+pub(crate) fn three(surface: Surface) -> LayoutSpec {
+    let one = |id, kind| LayoutNode::panel(PanelId::new(id), kind);
+    let terminal = one(1, PanelKind::Terminal);
+    let editor = one(2, PanelKind::Editor);
+    let agents = one(3, PanelKind::Agents);
+    spec(match surface {
+        Surface::TerminalFirst => row([(18, agents), (52, terminal), (30, editor)]),
+        Surface::EditorFirst => row([(18, agents), (82, column([(68, editor), (32, terminal)]))]),
+        Surface::AgentsFirst => row([(55, agents), (45, column([(50, terminal), (50, editor)]))]),
+    })
+}
+
+/// La de fábrica de `surface`, tal como sea, con lo que dé `group` en el sitio de cada panel.
+pub(crate) fn factory(surface: Surface, group: impl Fn(PanelKind) -> LayoutNode) -> LayoutSpec {
+    fn fill(node: &LayoutNode, group: &dyn Fn(PanelKind) -> LayoutNode) -> LayoutNode {
+        match node {
+            LayoutNode::Tabs(tabs) => group(tabs.panels[0].kind),
+            LayoutNode::Split(split) => {
+                let children = split.children.iter();
+                let children = children.map(|child| (child.weight, fill(&child.node, group)));
+                LayoutNode::split(split.axis, children.collect::<Vec<_>>())
+            }
+        }
+    }
+    spec(fill(preset(surface).root(), &group))
 }
 
 fn across(axis: Axis) -> Axis {

@@ -294,6 +294,23 @@ fn dice_lo_que_miden_y_las_reanuda(cx: &mut TestAppContext) {
     assert!(!orders.contains(&SessionCommand::Restore));
 }
 
+/// Con la barra de sesiones en su máximo, también miden lo que el terminal de al lado.
+#[gpui::test]
+fn dice_lo_que_miden_con_la_barra_en_su_maximo(cx: &mut TestAppContext) {
+    let bar = LayoutNode::tabs(0, [AGENTS]);
+    let mut bench = front(cx, spec(row([(1, bar), (1, tabs(0, [1]))])));
+    let opened = bench.opens()[0].size;
+    let told = bench.orders().into_iter().find_map(|order| match order {
+        SessionCommand::SetSize { size, .. } => Some(size),
+        _ => None,
+    });
+    let told = told.unwrap();
+    assert!(
+        told.cols().abs_diff(opened.cols()) <= 1,
+        "{told:?} {opened:?}"
+    );
+}
+
 /// Si no cabe ni una letra se reanudan igual: el tamaño se dirá después.
 #[gpui::test]
 fn sin_sitio_se_reanudan_igual(cx: &mut TestAppContext) {

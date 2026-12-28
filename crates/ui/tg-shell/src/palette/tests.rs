@@ -14,7 +14,7 @@ use super::*;
 use crate::TerminalPanel;
 use crate::actions::{ACTIONS, PALETTE};
 use crate::terminal::tests::{Bench, LONG, ONE, exits, with_keys};
-use crate::testing::{column, keys, repeat, row, spec, tabs, terminal};
+use crate::testing::{column, keys, repeat, row, spec, tabs, terminal, three};
 
 /// Un fotograma de los tests.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
@@ -205,17 +205,18 @@ fn se_busca_y_se_hace(cx: &mut TestAppContext) {
 /// Salen las que se pueden hacer desde el panel que tenía el foco, y ninguna más.
 #[gpui::test]
 fn salen_las_que_se_pueden_hacer(cx: &mut TestAppContext) {
-    const ALWAYS: [&str; 5] = [
+    const ALWAYS: [&str; 4] = [
         "terminal.new",
         "panel.close",
         "panel.split_right",
         "panel.split_down",
-        "layout.editor_first",
     ];
-    let mut bench = Bench::new(cx, preset(Surface::TerminalFirst));
+    let mut bench = Bench::new(cx, three(Surface::TerminalFirst));
     let id = bench.open_one();
     let expect = |bench: &mut Bench, what: &str, more: &[&str]| {
-        let names = bench.names();
+        let mut names = bench.names();
+        // Cuándo sale tiene su test.
+        names.retain(|name| *name != "layout.reset");
         let mut expected: Vec<_> = ALWAYS.into_iter().chain(more.iter().copied()).collect();
         // En el orden de la lista.
         expected.sort_by_key(|name| ACTIONS.iter().position(|entry| entry.name == *name));
@@ -223,7 +224,7 @@ fn salen_las_que_se_pueden_hacer(cx: &mut TestAppContext) {
         bench.press("escape");
         bench.release("escape");
     };
-    // La de fábrica: los agentes a la izquierda, el terminal en medio y el editor.
+    // Los agentes a la izquierda, el terminal en medio y el editor.
     bench.open_palette();
     expect(
         &mut bench,
@@ -247,8 +248,7 @@ fn salen_las_que_se_pueden_hacer(cx: &mut TestAppContext) {
             "layout.agents_first",
         ],
     );
-    // Con el programa acabado no se puede pegar. Con dos pestañas, se puede ir de una a otra; y
-    // con otra disposición, volver a la de fábrica.
+    // Con el programa acabado no se puede pegar. Con dos pestañas, se puede ir de una a otra.
     bench.press(&keys("panel.focus_left"));
     bench.press(&keys("terminal.new"));
     bench.press(&keys("tab.previous"));
@@ -278,9 +278,47 @@ fn salen_las_que_se_pueden_hacer(cx: &mut TestAppContext) {
             "panel.focus_up",
             "layout.terminal_first",
             "layout.agents_first",
-            "layout.reset",
         ],
     );
+}
+
+/// «delante», que es lo que manda buscar el selector de pantalla principal, encuentra las otras que
+/// se pueden poner delante. El editor no, porque todavía no hay: su atajo sigue, y desde él se vuelve.
+#[gpui::test]
+fn cambiar_lo_que_va_delante(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx, three(Surface::TerminalFirst));
+    let search = |bench: &mut Bench| {
+        bench.open_palette();
+        bench.cx.simulate_input("delante");
+        bench.names()
+    };
+    assert_eq!(search(&mut bench), ["layout.agents_first"]);
+    bench.press("enter");
+    bench.release("enter");
+    let surface = |bench: &mut Bench| bench.update(|shell, _, _| shell.surface());
+    assert_eq!(surface(&mut bench), Surface::AgentsFirst);
+    assert_eq!(search(&mut bench), ["layout.terminal_first"]);
+    bench.press("escape");
+    bench.release("escape");
+
+    bench.press(&keys("layout.editor_first"));
+    assert_eq!(surface(&mut bench), Surface::EditorFirst);
+    let both = ["layout.terminal_first", "layout.agents_first"];
+    assert_eq!(search(&mut bench), both);
+}
+
+/// Volver a la de fábrica sale si cambiaría algo. Un terminal más en una pestaña no lo cambia.
+#[gpui::test]
+fn con_la_de_fabrica_no_sale_volver_a_ella(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx, preset(Surface::TerminalFirst));
+    for (action, is_offered) in [("terminal.new", false), ("panel.split_down", true)] {
+        bench.press(&keys(action));
+        bench.open_palette();
+        let is_there = bench.names().contains(&"layout.reset");
+        assert_eq!(is_there, is_offered, "{action}");
+        bench.press("escape");
+        bench.release("escape");
+    }
 }
 
 /// Lo que no cabe tampoco sale.
@@ -318,14 +356,14 @@ fn las_flechas(cx: &mut TestAppContext) {
         bench.press("up");
         assert_eq!(bench.chosen(), Some(expected));
     }
-    bench.search("poner");
+    bench.search("dividir");
     let found = bench.names();
     assert!(found.len() > 1);
     assert_eq!(bench.chosen(), Some(found[0]));
     bench.press("down");
     assert_eq!(bench.chosen(), Some(found[1]));
     // Si la elegida sigue saliendo, también se empieza otra vez.
-    bench.cx.simulate_input(" de");
+    bench.cx.simulate_input(" a");
     bench.cx.run_until_parked();
     assert_eq!(bench.chosen(), Some(found[0]));
 }
@@ -333,7 +371,8 @@ fn las_flechas(cx: &mut TestAppContext) {
 /// La elegida se ve siempre, aunque la lista no quepa.
 #[gpui::test]
 fn la_lista_sigue_a_la_elegida(cx: &mut TestAppContext) {
-    let layout = spec(row([(1, tabs(0, [1, 2])), (1, tabs(0, [3]))]));
+    let stack = column([(1, tabs(0, [1, 2])), (1, tabs(0, [4]))]);
+    let layout = spec(row([(1, stack), (1, tabs(0, [3]))]));
     let mut bench = Bench::new(cx, layout);
     bench.open_palette();
     let names = bench.names();
@@ -702,7 +741,7 @@ fn cada_una_con_su_atajo(cx: &mut TestAppContext) {
         ("panel.split_down", "Ctrl+Mayús+A", "⇧⌘D"),
         ("panel.focus_right", "Alt+Mayús+→", "⌥⌘→"),
         ("tab.next", "Ctrl+Mayús+AvPág", "⇧⌘→"),
-        ("layout.editor_first", "Ctrl+Mayús+F2", "⌘2"),
+        ("layout.agents_first", "Ctrl+Mayús+F3", "⌘3"),
     ] {
         let expected = if mac { on_mac } else { other };
         assert_eq!(shown(&mut bench, name).as_deref(), Some(expected), "{name}");

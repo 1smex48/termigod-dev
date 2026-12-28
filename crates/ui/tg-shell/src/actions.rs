@@ -302,7 +302,8 @@ pub(crate) const ACTIONS: &[Entry] = &[
         name: "layout.editor_first",
         title: "Poner el editor delante",
         action: || Box::new(ShowEditor),
-        can: |shell, here, _| shell.can_show(Surface::EditorFirst, here),
+        // No se ofrece mientras no haya editor: pondría delante una zona vacía. Su atajo sigue.
+        can: |_, _, _| false,
         run: |shell, window, cx| shell.show(Surface::EditorFirst, window, cx),
         by_view: false,
         repeats: true,

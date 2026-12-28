@@ -495,7 +495,7 @@ mod tests {
 
     use gpui::{Element, Entity, Hsla, TestAppContext, px, size};
     use gpui_component::dock::DockArea;
-    use tg_types::{LayoutNode, PanelId, PanelKind, SessionState};
+    use tg_types::{LayoutNode, PanelId, PanelKind, SessionState, Surface};
 
     use super::*;
     use crate::terminal::TerminalPanel;
@@ -647,7 +647,7 @@ mod tests {
                 panel.update(cx, |panel, cx| panel.follow(Some(&waits), window, cx));
             }
             let layout = spec(LayoutNode::tabs(1, panels.clone()));
-            let state = convert::to_dock(&layout, size(px(800.), px(600.)));
+            let state = convert::to_dock(&layout, Surface::TerminalFirst, size(px(800.), px(600.)));
             let layout = convert::layout(&state.center, live.live(), cx);
             Host(cx.new(|cx| {
                 let mut area =

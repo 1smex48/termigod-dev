@@ -7,8 +7,8 @@
 //! - **El tamaño.** Una disposición lleva pesos y el dock, píxeles, así que hace falta
 //!   saber lo que mide. Al volver, una división cuyo reparto sigue siendo el de antes
 //!   conserva sus pesos tal cual: solo se calculan los de las que se han movido.
-//! - **La zona de los agentes** no se reparte del todo por pesos: tiene un ancho mínimo
-//!   ([`extents`]).
+//! - **La zona de los agentes** no se reparte del todo por pesos: tiene un ancho mínimo y, si es
+//!   una barra al lado de lo demás, uno máximo ([`limits`]).
 //! - **Los docks de los lados.** El dock puede llevar tres más, a la izquierda, a la
 //!   derecha y abajo, con su tamaño en píxeles. Aquí no se usan nunca: todo va en el
 //!   centro, en divisiones que se reparten la ventana, así que ninguno se queda con el
@@ -22,7 +22,7 @@ use gpui::{App, Pixels, Size, px, size};
 use gpui_component::dock::{DockAreaState, DockLayout, PanelInfo, PanelState};
 use tg_types::{
     Axis, LayoutError, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, Split,
-    SplitChild,
+    SplitChild, Surface,
 };
 use tg_ui::sizes;
 
@@ -45,11 +45,6 @@ const TOLERANCE: f64 = 0.5;
 /// ancho mínimo. Es también lo menos que el dock deja medir a un panel.
 const SMALLEST: f64 = 100.;
 
-/// Lo menos que mide de ancho la zona de los agentes.
-fn agents_floor() -> f64 {
-    f64::from(sizes::SIDEBAR_MIN_WIDTH.as_f32())
-}
-
 /// Si ese trozo es la zona de los agentes, o una columna que la lleva. Dentro de otra
 /// división de lado a lado ya la mira esa.
 fn is_agents(node: &LayoutNode) -> bool {
@@ -61,12 +56,33 @@ fn is_agents(node: &LayoutNode) -> bool {
     }
 }
 
-/// Lo que mide cada hijo al repartir `total` píxeles: lo que dicen los pesos, menos la zona
-/// de los agentes, que no baja de [`SIDEBAR_MIN_WIDTH`](sizes::SIDEBAR_MIN_WIDTH) si a cada
-/// uno de los demás le quedan [`SMALLEST`]. Si no caben, solo los pesos.
+/// Lo menos y lo más que mide de ancho ese trozo de la disposición de `surface`. Solo tiene límites
+/// el que lleva la zona de los agentes.
 ///
-/// Los pesos no cambian: al ensanchar la ventana, la zona vuelve a su parte.
-fn extents(split: &Split, total: f64) -> Vec<f64> {
+/// El máximo es para cuando es una barra al lado de lo demás. No lo hay con los agentes delante, ni
+/// si en su sitio hay algo más, como un terminal en otra pestaña: se lo quitaría a él.
+fn limits(node: &LayoutNode, surface: Surface) -> (f64, f64) {
+    if !is_agents(node) {
+        return (0., f64::INFINITY);
+    }
+    let is_alone = match node {
+        LayoutNode::Tabs(tabs) => tabs.panels.iter().all(|one| one.kind == PanelKind::Agents),
+        LayoutNode::Split(_) => false,
+    };
+    let most = if is_alone && surface != Surface::AgentsFirst {
+        f64::from(sizes::SIDEBAR_MAX_WIDTH.as_f32())
+    } else {
+        f64::INFINITY
+    };
+    (f64::from(sizes::SIDEBAR_MIN_WIDTH.as_f32()), most)
+}
+
+/// Lo que mide cada hijo al repartir `total` píxeles: lo que dicen los pesos, menos la zona
+/// de los agentes, que no se sale de sus [`limits`]. Los demás se reparten lo que quede, en su
+/// proporción. Si para eso a alguno no le quedaran [`SMALLEST`], solo cuentan los pesos.
+///
+/// Los pesos no cambian: con otro ancho de ventana, la zona vuelve a su parte.
+fn extents(split: &Split, total: f64, surface: Surface) -> Vec<f64> {
     let whole = split.total_weight() as f64;
     let shares = split.children.iter();
     let shares: Vec<_> = shares
@@ -75,28 +91,31 @@ fn extents(split: &Split, total: f64) -> Vec<f64> {
     if split.axis == Axis::Vertical {
         return shares;
     }
-    let floor = agents_floor();
-    let agents: Vec<_> = (split.children.iter())
-        .map(|child| is_agents(&child.node))
+    let ends: Vec<_> = (split.children.iter())
+        .map(|child| limits(&child.node, surface))
         .collect();
-    let is_narrow = |at: usize| agents[at] && shares[at] < floor;
-    let (narrow, rest): (Vec<_>, Vec<_>) = (0..shares.len()).partition(|at| is_narrow(*at));
-    if narrow.is_empty() || rest.is_empty() {
+    let held = |at: usize| shares[at].clamp(ends[at].0, ends[at].1);
+    let is_held = |at: usize| held(at) != shares[at];
+    let (out, rest): (Vec<_>, Vec<_>) = (0..shares.len()).partition(|at| is_held(*at));
+    if out.is_empty() || rest.is_empty() {
         return shares;
     }
-    let left = total - floor * narrow.len() as f64;
+    let left = total - out.iter().map(|at| held(*at)).sum::<f64>();
     let before: f64 = rest.iter().map(|at| shares[*at]).sum();
-    let widened = (0..shares.len()).map(|at| {
-        if is_narrow(at) {
-            floor
+    let settled = (0..shares.len()).map(|at| {
+        if is_held(at) {
+            held(at)
         } else {
             shares[at] * left / before
         }
     });
-    let widened: Vec<_> = widened.collect();
-    let fits = |at: &usize| widened[*at] >= if agents[*at] { floor } else { SMALLEST };
+    let settled: Vec<_> = settled.collect();
+    let fits = |at: &usize| {
+        let (now, least) = (settled[*at], ends[*at].0.max(SMALLEST));
+        now >= shares[*at] || now >= least
+    };
     if rest.iter().all(fits) {
-        widened
+        settled
     } else {
         shares
     }
@@ -117,20 +136,19 @@ fn agents_share(node: &LayoutNode) -> Option<f64> {
 }
 
 /// Los pesos de unos hijos de lado a lado que ahora miden `now`. Si la zona de los agentes
-/// está en su ancho mínimo, y no porque la haya dejado ahí el usuario, le queda la parte que
+/// está en uno de sus [`limits`], y no porque la haya dejado ahí el usuario, le queda la parte que
 /// tenía (`before`): si no, mover otro borde en una ventana estrecha la ensancharía para
-/// siempre.
-fn moved(nodes: &[LayoutNode], now: &[f64], before: Option<f64>) -> Vec<u16> {
+/// siempre, y en una ancha la estrecharía.
+fn moved(nodes: &[LayoutNode], now: &[f64], before: Option<f64>, surface: Surface) -> Vec<u16> {
     let total: f64 = now.iter().sum();
-    let floor = agents_floor();
-    let kept = before
-        .map(|share| share * total)
-        .filter(|kept| *kept < floor);
     let at = nodes.iter().position(is_agents);
-    let Some((at, kept)) = at.zip(kept) else {
+    let Some((at, share)) = at.zip(before) else {
         return tree::weights(now);
     };
-    if (now[at] - floor).abs() > TOLERANCE || total <= now[at] {
+    let (least, most) = limits(&nodes[at], surface);
+    let kept = share * total;
+    let held = kept.clamp(least, most);
+    if kept == held || (now[at] - held).abs() > TOLERANCE || total <= now[at] {
         return tree::weights(now);
     }
     let rest = (total - kept) / (total - now[at]);
@@ -205,11 +223,15 @@ fn panel_spec(state: &PanelState) -> Result<PanelSpec, DockError> {
     read().ok_or_else(|| DockError::UnknownPanel(state.panel_name.clone()))
 }
 
-/// El estado del dock para esa disposición, si mide `available`.
-pub(crate) fn to_dock(spec: &LayoutSpec, available: Size<Pixels>) -> DockAreaState {
+/// El estado del dock para esa disposición, que es la de `surface`, si mide `available`.
+pub(crate) fn to_dock(
+    spec: &LayoutSpec,
+    surface: Surface,
+    available: Size<Pixels>,
+) -> DockAreaState {
     let measured = available.width > px(0.) && available.height > px(0.);
     let available = if measured { available } else { UNKNOWN };
-    let mut center = node_state(spec.root(), available);
+    let mut center = node_state(spec.root(), surface, available);
     if let LayoutNode::Tabs(_) = spec.root() {
         let mut root = PanelState::new(SPLIT);
         root.info = PanelInfo::stack(vec![available.width], gpui::Axis::Horizontal);
@@ -225,13 +247,14 @@ pub(crate) fn to_dock(spec: &LayoutSpec, available: Size<Pixels>) -> DockAreaSta
 /// Los hijos de una división que mide `available`, con lo que mide cada uno.
 fn parts(
     split: &Split,
+    surface: Surface,
     available: Size<Pixels>,
 ) -> impl Iterator<Item = (&LayoutNode, Size<Pixels>)> {
     let total = match split.axis {
         Axis::Horizontal => available.width,
         Axis::Vertical => available.height,
     };
-    let extents = extents(split, f64::from(total.as_f32()));
+    let extents = extents(split, f64::from(total.as_f32()), surface);
     split
         .children
         .iter()
@@ -246,24 +269,31 @@ fn parts(
         })
 }
 
-/// Lo que mediría un panel puesto en `place`, visto desde `beside`, que está en `spec`, en un
-/// dock que mide `available`. Es lo de dentro, sin su barra. Al ir a pintarlo puede faltarle el
-/// píxel de la línea que lo separa de otro.
+/// Lo que mediría un panel puesto en `place`, visto desde `beside`, que está en `spec`, la de
+/// `surface`, en un dock que mide `available`. Es lo de dentro, sin su barra. Al ir a pintarlo
+/// puede faltarle el píxel de la línea que lo separa de otro.
 pub(crate) fn room(
     spec: &LayoutSpec,
+    surface: Surface,
     available: Size<Pixels>,
     beside: PanelSpec,
     place: Place,
 ) -> Option<Size<Pixels>> {
-    fn find(node: &LayoutNode, area: Size<Pixels>, panel: PanelSpec) -> Option<Size<Pixels>> {
+    fn find(
+        node: &LayoutNode,
+        surface: Surface,
+        area: Size<Pixels>,
+        panel: PanelSpec,
+    ) -> Option<Size<Pixels>> {
         match node {
             LayoutNode::Tabs(tabs) => tabs.panels.contains(&panel).then_some(area),
             LayoutNode::Split(split) => {
-                parts(split, area).find_map(|(node, own)| find(node, own, panel))
+                let mut parts = parts(split, surface, area);
+                parts.find_map(|(node, own)| find(node, surface, own, panel))
             }
         }
     }
-    let mut area = find(spec.root(), available, beside)?;
+    let mut area = find(spec.root(), surface, available, beside)?;
     match place {
         Place::Tab => {}
         Place::Right => area.width /= 2.,
@@ -273,7 +303,7 @@ pub(crate) fn room(
     Some(area)
 }
 
-fn node_state(node: &LayoutNode, available: Size<Pixels>) -> PanelState {
+fn node_state(node: &LayoutNode, surface: Surface, available: Size<Pixels>) -> PanelState {
     let mut state;
     match node {
         LayoutNode::Tabs(tabs) => {
@@ -284,12 +314,12 @@ fn node_state(node: &LayoutNode, available: Size<Pixels>) -> PanelState {
         LayoutNode::Split(split) => {
             state = PanelState::new(SPLIT);
             let mut sizes = Vec::with_capacity(split.children.len());
-            for (node, own) in parts(split, available) {
+            for (node, own) in parts(split, surface, available) {
                 sizes.push(match split.axis {
                     Axis::Horizontal => own.width,
                     Axis::Vertical => own.height,
                 });
-                state.children.push(node_state(node, own));
+                state.children.push(node_state(node, surface, own));
             }
             let axis = match split.axis {
                 Axis::Horizontal => gpui::Axis::Horizontal,
@@ -301,10 +331,11 @@ fn node_state(node: &LayoutNode, available: Size<Pixels>) -> PanelState {
     state
 }
 
-/// La disposición que hay en el dock. `before` es la que había: de ella salen los pesos
-/// de lo que no se ha movido.
+/// La disposición que hay en el dock, que es la de `surface`. `before` es la que había: de ella
+/// salen los pesos de lo que no se ha movido.
 pub(crate) fn to_spec(
     state: &DockAreaState,
+    surface: Surface,
     before: Option<&LayoutSpec>,
 ) -> Result<LayoutSpec, DockError> {
     let sides = [&state.left_dock, &state.right_dock, &state.bottom_dock];
@@ -313,31 +344,33 @@ pub(crate) fn to_spec(
     }
     let before = before.map(LayoutSpec::root);
     let agents = before.and_then(agents_share);
-    let root = node_spec(&state.center, before, agents)?.ok_or(DockError::Empty)?;
+    let root = node_spec(&state.center, surface, before, agents)?.ok_or(DockError::Empty)?;
     LayoutSpec::new(root).map_err(DockError::Layout)
 }
 
-/// Si el dock reparte el sitio como dice `spec`, que es la disposición que lleva.
+/// Si el dock reparte el sitio como dice `spec`, que es la disposición que lleva, la de `surface`.
 ///
 /// No basta con que [`to_spec`] dé la misma: de una zona de los agentes que se ha dejado más
-/// estrecha que su mínimo salen los pesos que ya tenía.
-pub(crate) fn is_as_told(state: &DockAreaState, spec: &LayoutSpec) -> bool {
-    fn is_unmoved(state: &PanelState, node: &LayoutNode) -> bool {
+/// estrecha que su mínimo, o más ancha que su máximo, salen los pesos que ya tenía.
+pub(crate) fn is_as_told(state: &DockAreaState, surface: Surface, spec: &LayoutSpec) -> bool {
+    fn is_unmoved(state: &PanelState, surface: Surface, node: &LayoutNode) -> bool {
         let (LayoutNode::Split(split), PanelInfo::Stack { sizes, .. }) = (node, &state.info) else {
             return true;
         };
         let sizes: Vec<_> = sizes.iter().map(|size| f64::from(size.as_f32())).collect();
         let mut children = split.children.iter().zip(&state.children);
-        unmoved(split, &sizes).is_some()
-            && children.all(|(one, state)| is_unmoved(state, &one.node))
+        unmoved(split, &sizes, surface).is_some()
+            && children.all(|(one, state)| is_unmoved(state, surface, &one.node))
     }
-    to_spec(state, Some(spec)).as_ref() == Ok(spec) && is_unmoved(&state.center, spec.root())
+    to_spec(state, surface, Some(spec)).as_ref() == Ok(spec)
+        && is_unmoved(&state.center, surface, spec.root())
 }
 
 /// `None` si no queda ningún panel debajo. `agents` es la parte que tenía la zona de los
 /// agentes en su división.
 fn node_spec(
     state: &PanelState,
+    surface: Surface,
     before: Option<&LayoutNode>,
     agents: Option<f64>,
 ) -> Result<Option<LayoutNode>, DockError> {
@@ -367,7 +400,7 @@ fn node_spec(
             let (mut shares, mut nodes) = (Vec::new(), Vec::new());
             for (index, child) in state.children.iter().enumerate() {
                 let old = before.map(|split| &split.children[index].node);
-                if let Some(node) = node_spec(child, old, agents)? {
+                if let Some(node) = node_spec(child, surface, old, agents)? {
                     let share = sizes.get(index).map_or(0., |size| f64::from(size.as_f32()));
                     shares.push(share);
                     nodes.push(node);
@@ -376,8 +409,8 @@ fn node_spec(
             // Con un solo hijo, `split` da ese hijo: así va la raíz en pestañas.
             let agents = agents.filter(|_| axis == Axis::Horizontal);
             let weights = before
-                .and_then(|split| unmoved(split, &shares))
-                .unwrap_or_else(|| moved(&nodes, &shares, agents));
+                .and_then(|split| unmoved(split, &shares, surface))
+                .unwrap_or_else(|| moved(&nodes, &shares, agents, surface));
             let children = weights.into_iter().zip(nodes);
             Ok(tree::split(
                 axis,
@@ -390,8 +423,8 @@ fn node_spec(
 }
 
 /// Los pesos de `split`, si es lo que miden ahora sus hijos.
-fn unmoved(split: &Split, now: &[f64]) -> Option<Vec<u16>> {
-    let told = extents(split, now.iter().sum());
+fn unmoved(split: &Split, now: &[f64], surface: Surface) -> Option<Vec<u16>> {
+    let told = extents(split, now.iter().sum(), surface);
     let near = |(told, now): (&f64, &f64)| (told - now).abs() <= TOLERANCE;
     let same = now.len() == told.len() && told.iter().zip(now).all(near);
     same.then(|| split.children.iter().map(|child| child.weight).collect())
@@ -432,29 +465,36 @@ pub(crate) fn layout(
 #[cfg(test)]
 mod tests {
     use gpui_component::dock::{DockPlacement, DockState};
-    use tg_types::{Surface, preset};
+    use tg_types::preset;
 
     use super::*;
-    use crate::testing::{Random, column, deepest, row, session, spec, tabs, terminal, widest};
+    use crate::testing::{
+        Random, column, deepest, row, session, spec, tabs, terminal, three, widest,
+    };
 
     const WINDOW: Size<Pixels> = size(px(1920.), px(1080.));
+    const FRONT: Surface = Surface::TerminalFirst;
 
-    /// Ida y vuelta sin que se mueva nada, con y sin la de antes.
+    /// Ida y vuelta sin que se mueva nada, con y sin la de antes, sea la de la superficie que sea.
     fn check(spec: &LayoutSpec, available: Size<Pixels>) {
-        let state = to_dock(spec, available);
-        assert_eq!(to_spec(&state, Some(spec)).as_ref(), Ok(spec));
+        for surface in Surface::ALL {
+            let state = to_dock(spec, surface, available);
+            assert_eq!(to_spec(&state, surface, Some(spec)).as_ref(), Ok(spec));
 
-        let fresh = to_spec(&state, None).unwrap();
-        assert!(tree::same_shape(&fresh, spec), "{fresh:?}");
-        // Los pesos calculados reparten lo mismo: al volver al dock mide igual.
-        let again = to_dock(&fresh, available);
-        assert_eq!(to_spec(&again, Some(&fresh)).as_ref(), Ok(&fresh));
+            let fresh = to_spec(&state, surface, None).unwrap();
+            assert!(tree::same_shape(&fresh, spec), "{fresh:?}");
+            // Los pesos calculados reparten lo mismo: al volver al dock mide igual.
+            let again = to_dock(&fresh, surface, available);
+            let same = to_spec(&again, surface, Some(&fresh));
+            assert_eq!(same.as_ref(), Ok(&fresh));
+        }
     }
 
     #[test]
     fn ida_y_vuelta_de_las_de_fabrica() {
         for surface in Surface::ALL {
             check(&preset(surface), WINDOW);
+            check(&three(surface), WINDOW);
         }
     }
 
@@ -543,7 +583,7 @@ mod tests {
 
     #[test]
     fn la_raiz_en_pestanas_va_dentro_de_una_division() {
-        let state = to_dock(&spec(tabs(1, [1, 2])), WINDOW);
+        let state = to_dock(&spec(tabs(1, [1, 2])), FRONT, WINDOW);
         assert_eq!(state.center.panel_name, SPLIT);
         assert_eq!(state.center.info.sizes(), Some(&vec![WINDOW.width]));
         assert_eq!(state.center.children.len(), 1);
@@ -552,29 +592,34 @@ mod tests {
 
     #[test]
     fn los_pixeles_salen_de_los_pesos() {
-        let state = to_dock(&preset(Surface::EditorFirst), size(px(1000.), px(500.)));
+        let surface = Surface::EditorFirst;
+        let state = to_dock(&three(surface), surface, size(px(1000.), px(500.)));
         // De ancho, menos la zona de los agentes, que tiene un mínimo.
         assert_eq!(state.center.info.sizes(), Some(&vec![px(200.), px(800.)]));
         let right = &state.center.children[1];
         assert_eq!(right.info.sizes(), Some(&vec![px(340.), px(160.)]));
         assert_eq!(right.info.axis(), Some(gpui::Axis::Vertical));
-        let state = to_dock(&preset(Surface::EditorFirst), size(px(2000.), px(500.)));
+        let state = to_dock(&three(surface), surface, size(px(2000.), px(500.)));
         assert_eq!(state.center.info.sizes(), Some(&vec![px(360.), px(1640.)]));
     }
 
-    /// Lo que miden de ancho los hijos de la raíz.
+    /// Lo que miden de ancho los hijos de la raíz, con el terminal delante.
     fn widths(spec: &LayoutSpec, window: f32) -> Vec<f64> {
+        widths_in(FRONT, spec, window)
+    }
+
+    fn widths_in(surface: Surface, spec: &LayoutSpec, window: f32) -> Vec<f64> {
         let LayoutNode::Split(root) = spec.root() else {
             panic!("no es una división");
         };
-        extents(root, f64::from(window))
+        extents(root, f64::from(window), surface)
     }
 
     /// Los agentes no bajan de 200 px, y los demás se reparten el resto como antes. Va y vuelve
     /// sin que cambie un peso.
     #[test]
     fn la_zona_de_los_agentes_tiene_un_minimo() {
-        let first = preset(Surface::TerminalFirst);
+        let first = three(FRONT);
         for (window, agents) in [
             (1920., 345.6),
             (1280., 230.4),
@@ -614,55 +659,130 @@ mod tests {
         let LayoutNode::Split(stack) = stack else {
             panic!("no es una división");
         };
-        assert_eq!(extents(&stack, 300.), [150., 150.]);
+        assert_eq!(extents(&stack, 300., FRONT), [150., 150.]);
+    }
+
+    /// La barra de sesiones no pasa de 480 px, y los demás se reparten el resto como antes. Va y
+    /// vuelve sin que cambie un peso.
+    #[test]
+    fn la_barra_tiene_un_maximo() {
+        let first = three(FRONT);
+        for (window, agents) in [(2600., 468.), (2700., 480.), (3840., 480.)] {
+            let widths = widths(&first, window);
+            assert!((widths[0] - agents).abs() < 1e-3, "{window}: {widths:?}");
+            assert!((widths.iter().sum::<f64>() - f64::from(window)).abs() < 1e-3);
+            let ratio = widths[1] / widths[2];
+            assert!((ratio - 52. / 30.).abs() < 1e-3, "{widths:?}");
+            check(&first, size(px(window), px(500.)));
+        }
+        let editor = three(Surface::EditorFirst);
+        assert_eq!(
+            widths_in(Surface::EditorFirst, &editor, 4000.),
+            [480., 3520.]
+        );
+        // Con los agentes delante no es una barra.
+        let agents = three(Surface::AgentsFirst);
+        let widths_there = widths_in(Surface::AgentsFirst, &agents, 4000.);
+        assert_eq!(widths_there, [2200., 1800.]);
+
+        // Uno que mide menos de 100 porque lo dicen sus pesos no se lo quita: gana sitio.
+        let one = |panel| LayoutNode::tabs(0, [panel]);
+        let bar = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
+        let thin = spec(row([(30, one(bar)), (69, tabs(0, [1])), (1, tabs(0, [2]))]));
+        assert_eq!(widths(&thin, 2000.)[0], 480.);
+
+        // Con otra cosa en su sitio, en otra pestaña o encima, no lo hay: se lo quitaría a ella.
+        let covered = LayoutNode::tabs(0, [bar, terminal(4)]);
+        let stack = column([(1, one(bar)), (1, tabs(0, [4]))]);
+        for shared in [covered, stack] {
+            let layout = spec(row([(1, shared), (1, tabs(0, [1]))]));
+            assert_eq!(widths(&layout, 2000.), [1000., 1000.]);
+        }
+        // Sola en una división que está dentro de otra, sí.
+        let inner = row([(1, one(bar)), (1, tabs(0, [1]))]);
+        let nested = spec(column([(1, inner), (1, tabs(0, [2]))]));
+        let state = to_dock(&nested, FRONT, size(px(2000.), px(500.)));
+        let sizes = state.center.children[0].info.sizes();
+        assert_eq!(sizes, Some(&vec![px(480.), px(1520.)]));
     }
 
     /// Mover otro borde con la zona de los agentes en su mínimo no le cambia su parte, y al
     /// ensanchar la ventana la recupera. Moverle el suyo, sí.
     #[test]
     fn mover_otro_borde_no_ensancha_a_los_agentes() {
-        let before = preset(Surface::TerminalFirst);
+        let before = three(FRONT);
         let narrow = size(px(800.), px(500.));
         let moved = |sizes: [f32; 3]| {
-            let mut state = to_dock(&before, narrow);
+            let mut state = to_dock(&before, FRONT, narrow);
             *sizes_mut(&mut state.center) = sizes.map(px).into();
-            let after = to_spec(&state, Some(&before)).unwrap();
+            let after = to_spec(&state, FRONT, Some(&before)).unwrap();
             // Lo que se guarda es lo que se ve.
-            assert_eq!(is_as_told(&state, &after), sizes[0] >= 200., "{sizes:?}");
+            let is_told = is_as_told(&state, FRONT, &after);
+            assert_eq!(is_told, sizes[0] >= 200., "{sizes:?}");
             after
         };
         let after = moved([200., 300., 300.]);
         assert!((widths(&after, 1920.)[0] - 345.6).abs() < 0.5);
         assert_eq!(widths(&after, 800.)[1].round(), 300.);
         let after = moved([260., 300., 240.]);
-        assert_eq!(widths(&after, 1600.)[0].round(), 520.);
+        assert_eq!(widths(&after, 1400.)[0].round(), 455.);
 
         // Al llevar la pestaña de uno a otra división, los hijos son otros.
-        let mut state = to_dock(&before, narrow);
+        let mut state = to_dock(&before, FRONT, narrow);
         state.center.children.truncate(2);
         *sizes_mut(&mut state.center) = vec![px(200.), px(600.)];
-        let after = to_spec(&state, Some(&before)).unwrap();
+        let after = to_spec(&state, FRONT, Some(&before)).unwrap();
         assert!((widths(&after, 1920.)[0] - 345.6).abs() < 0.5);
 
         // Con sitio de sobra, los 200 los ha elegido él.
-        let mut state = to_dock(&before, WINDOW);
+        let mut state = to_dock(&before, FRONT, WINDOW);
         *sizes_mut(&mut state.center) = vec![px(200.), px(1144.), px(576.)];
-        let after = to_spec(&state, Some(&before)).unwrap();
+        let after = to_spec(&state, FRONT, Some(&before)).unwrap();
         assert!((widths(&after, 3840.)[0] - 400.).abs() < 0.5);
+    }
+
+    /// Lo mismo en su máximo: mover otro borde en una ventana ancha no la deja más estrecha en una
+    /// de serie. Moverle el suyo, sí, y más allá del máximo hay que volver a poner la disposición.
+    #[test]
+    fn mover_otro_borde_no_estrecha_la_barra() {
+        let before = three(FRONT);
+        let wide = size(px(3840.), px(500.));
+        for (sizes, usual, told) in [
+            ([480., 2360., 1000.], 230.4, true),
+            ([400., 2440., 1000.], 400. / 3., true),
+            ([960., 1880., 1000.], 320., false),
+        ] {
+            let mut state = to_dock(&before, FRONT, wide);
+            *sizes_mut(&mut state.center) = sizes.map(px).into();
+            let after = to_spec(&state, FRONT, Some(&before)).unwrap();
+            assert_eq!(is_as_told(&state, FRONT, &after), told, "{sizes:?}");
+            // Lo que le toca por sus pesos en una de 1.280.
+            let share = agents_share(after.root()).unwrap() * 1280.;
+            assert!((share - usual).abs() < 0.5, "{sizes:?}: {share}");
+            let others = widths(&after, 3840.);
+            let ratio = f64::from(sizes[1] / sizes[2]);
+            assert!((others[1] / others[2] - ratio).abs() < 0.01, "{others:?}");
+        }
+        // Con los agentes delante, los 480 los ha elegido él.
+        let before = three(Surface::AgentsFirst);
+        let mut state = to_dock(&before, Surface::AgentsFirst, wide);
+        *sizes_mut(&mut state.center) = vec![px(480.), px(3360.)];
+        let after = to_spec(&state, Surface::AgentsFirst, Some(&before)).unwrap();
+        assert!((agents_share(after.root()).unwrap() - 0.125).abs() < 1e-3);
     }
 
     /// De una zona que se deja por debajo del mínimo dos veces en el mismo sitio salen los
     /// mismos pesos, y aun así hay que volver a poner la disposición.
     #[test]
     fn mas_estrecha_que_el_minimo_no_es_como_se_dijo() {
-        let mut before = preset(Surface::TerminalFirst);
+        let mut before = three(FRONT);
         for turn in 0..2 {
-            let mut state = to_dock(&before, size(px(800.), px(500.)));
-            assert!(is_as_told(&state, &before));
+            let mut state = to_dock(&before, FRONT, size(px(800.), px(500.)));
+            assert!(is_as_told(&state, FRONT, &before));
             *sizes_mut(&mut state.center) = vec![px(150.), px(410.), px(240.)];
-            let after = to_spec(&state, Some(&before)).unwrap();
+            let after = to_spec(&state, FRONT, Some(&before)).unwrap();
             assert_eq!(after == before, turn == 1);
-            assert!(!is_as_told(&state, &after));
+            assert!(!is_as_told(&state, FRONT, &after));
             before = after;
         }
     }
@@ -678,7 +798,7 @@ mod tests {
             (82, column([(3, tabs(0, [1])), (1, tabs(0, [2]))])),
         ]));
         let window = size(px(800.), px(432.));
-        let of = |beside: PanelSpec, place| room(&layout, window, beside, place);
+        let of = |beside: PanelSpec, place| room(&layout, FRONT, window, beside, place);
         let bar = sizes::BAR_HEIGHT;
         for (beside, place, width, height) in [
             (terminal(1), Place::Tab, 600., 324.),
@@ -695,12 +815,12 @@ mod tests {
     /// La ventana sin medir da un reparto con su proporción, y ningún cero.
     #[test]
     fn sin_medida_no_salen_ceros() {
-        let before = preset(Surface::TerminalFirst);
+        let before = three(FRONT);
         for available in [Size::default(), size(px(0.), px(600.))] {
-            let state = to_dock(&before, available);
+            let state = to_dock(&before, FRONT, available);
             let sizes = state.center.info.sizes().unwrap();
             assert!(sizes.iter().all(|size| *size > px(0.)), "{sizes:?}");
-            assert_eq!(to_spec(&state, Some(&before)), Ok(before.clone()));
+            assert_eq!(to_spec(&state, FRONT, Some(&before)), Ok(before.clone()));
         }
     }
 
@@ -713,10 +833,11 @@ mod tests {
 
     #[test]
     fn solo_cambia_la_division_que_se_mueve() {
-        let before = preset(Surface::EditorFirst);
-        let mut state = to_dock(&before, size(px(1000.), px(500.)));
+        let surface = Surface::EditorFirst;
+        let before = three(surface);
+        let mut state = to_dock(&before, surface, size(px(1000.), px(500.)));
         *sizes_mut(&mut state.center.children[1]) = vec![px(250.), px(250.)];
-        let after = to_spec(&state, Some(&before)).unwrap();
+        let after = to_spec(&state, surface, Some(&before)).unwrap();
         let LayoutNode::Split(root) = after.root() else {
             panic!("no es una división");
         };
@@ -730,13 +851,13 @@ mod tests {
 
     #[test]
     fn medio_pixel_no_es_mover_un_borde_y_uno_si() {
-        let before = preset(Surface::TerminalFirst);
+        let before = three(FRONT);
         let moved = |by: f32| {
-            let mut state = to_dock(&before, size(px(1000.), px(500.)));
+            let mut state = to_dock(&before, FRONT, size(px(1000.), px(500.)));
             let sizes = sizes_mut(&mut state.center);
             sizes[0] += px(by);
             sizes[1] -= px(by);
-            to_spec(&state, Some(&before)).unwrap() != before
+            to_spec(&state, FRONT, Some(&before)).unwrap() != before
         };
         assert!(!moved(0.4) && !moved(-0.4));
         assert!(moved(1.) && moved(-1.));
@@ -745,10 +866,10 @@ mod tests {
     /// Un panel sin sitio pesa lo mínimo, no cero, y sigue estando.
     #[test]
     fn un_panel_aplastado_no_desaparece() {
-        let before = preset(Surface::TerminalFirst);
-        let mut state = to_dock(&before, WINDOW);
+        let before = three(FRONT);
+        let mut state = to_dock(&before, FRONT, WINDOW);
         *sizes_mut(&mut state.center) = vec![px(0.), px(1920.), px(0.)];
-        let after = to_spec(&state, Some(&before)).unwrap();
+        let after = to_spec(&state, FRONT, Some(&before)).unwrap();
         let LayoutNode::Split(root) = after.root() else {
             panic!("no es una división");
         };
@@ -758,16 +879,16 @@ mod tests {
 
     #[test]
     fn lo_que_no_es_una_disposicion_se_rechaza() {
-        let good = to_dock(&preset(Surface::TerminalFirst), WINDOW);
+        let good = to_dock(&three(FRONT), FRONT, WINDOW);
 
         let empty = DockAreaState::default();
         assert!(matches!(
-            to_spec(&empty, None),
+            to_spec(&empty, FRONT, None),
             Err(DockError::UnknownPanel(_))
         ));
         let mut empty = good.clone();
         empty.center.children.clear();
-        assert_eq!(to_spec(&empty, None), Err(DockError::Empty));
+        assert_eq!(to_spec(&empty, FRONT, None), Err(DockError::Empty));
 
         // Los tres docks de los lados: lo que llevan no se tira sin decirlo.
         let dock = |placement| {
@@ -789,12 +910,12 @@ mod tests {
                 bottom_dock,
                 ..good.clone()
             };
-            assert_eq!(to_spec(&state, None), Err(DockError::SideDocks));
+            assert_eq!(to_spec(&state, FRONT, None), Err(DockError::SideDocks));
         }
 
         let mut unknown = good.clone();
         unknown.center.children[0].children[0].panel_name = "otro".to_owned();
-        let error = to_spec(&unknown, None).unwrap_err();
+        let error = to_spec(&unknown, FRONT, None).unwrap_err();
         assert_eq!(error, DockError::UnknownPanel("otro".to_owned()));
         assert_eq!(error.to_string(), "tiene un panel desconocido, «otro»");
 
@@ -802,7 +923,7 @@ mod tests {
         let first = repeated.center.children[0].clone();
         repeated.center.children[1] = first;
         assert!(matches!(
-            to_spec(&repeated, None),
+            to_spec(&repeated, FRONT, None),
             Err(DockError::Layout(LayoutError::DuplicatePanelId { .. }))
         ));
     }

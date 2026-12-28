@@ -953,7 +953,8 @@ fn la_de_fabrica_no_mata_a_nadie(cx: &mut TestAppContext) {
     let pids = [ONE, TWO].map(|panel| bench.pid(panel));
     bench.press(&keys("layout.reset"));
     let panels = bench.panels();
-    assert_eq!(panels.len(), 4, "{panels:?}");
+    let agents = panels.iter().find(|panel| panel.kind == PanelKind::Agents);
+    assert!(agents.is_some(), "{panels:?}");
     assert!([ONE, TWO].iter().all(|panel| panels.contains(panel)));
     assert!(pids.into_iter().all(is_alive));
     assert_eq!(bench.next_terminal(), 3);

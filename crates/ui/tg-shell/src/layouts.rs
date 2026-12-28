@@ -5,7 +5,7 @@
 
 use tg_core::Command;
 use tg_types::{
-    LayoutError, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, Surface, preset,
+    LayoutError, LayoutSpec, PanelId, PanelKind, PanelSpec, SessionId, Surface, preset,
 };
 
 use crate::tree;
@@ -184,34 +184,49 @@ impl Layouts {
         self.load()
     }
 
-    /// Quita un panel de las tres. La que se quede sin ninguno pasa a tener uno nuevo,
-    /// del tipo que esa superficie pone delante: no hay disposición sin paneles.
+    /// Lo que queda de la de `surface` al quitar un panel. `None` si hace falta otro en su
+    /// sitio, porque era el único o porque solo quedaría la barra de sesiones: ocupando la
+    /// ventana entera solo vale con los agentes delante.
+    pub(crate) fn rest(
+        surface: Surface,
+        spec: &LayoutSpec,
+        panel: PanelSpec,
+    ) -> Option<LayoutSpec> {
+        let rest = tree::without(spec, panel)?;
+        let is_enough = surface == Surface::AgentsFirst
+            || rest.panels().any(|one| one.kind != PanelKind::Agents);
+        is_enough.then_some(rest)
+    }
+
+    /// Quita un panel de las tres. En la que haga falta otro ([`rest`](Self::rest)) pone uno
+    /// nuevo en su sitio, del tipo que esa superficie pone delante.
     pub(crate) fn close(&mut self, panel: PanelSpec) -> Vec<Command> {
         if self.current().is_none() {
             return Vec::new();
         }
         for surface in Surface::ALL {
-            let Some(spec) = &self.slots[surface as usize].spec else {
+            let Some(spec) = self.slots[surface as usize].spec.clone() else {
                 continue;
             };
             if !spec.panels().any(|one| *one == panel) {
                 continue;
             }
-            let next = tree::without(spec, panel).or_else(|| {
-                let id = self.new_id();
-                LayoutSpec::new(LayoutNode::panel(id, surface.front())).ok()
+            let next = Self::rest(surface, &spec, panel).or_else(|| {
+                let new = PanelSpec::new(self.new_id(), surface.front());
+                tree::replaced(&spec, panel, new)
             });
             self.slot(surface).spec = next;
         }
         self.unsaved()
     }
 
-    /// Devuelve la que se ve a la de fábrica, con todos sus paneles: ver [`tree::fill`].
-    /// Con `front` a la vista, si está en ella. No cambia nada si no cabe.
+    /// Devuelve la que se ve a la de fábrica, con todos sus terminales y sesiones: ver
+    /// [`tree::fill`]. Con `front` a la vista, si está en ella. No cambia nada si no cabe.
     ///
+    /// Una zona de una clase que la de fábrica no lleva, como la vacía del editor, se quita.
     /// De la clase de la que no quede ninguno se pone el de otra superficie, que en las de
-    /// fábrica son los mismos en las tres. Si no hay, o su número ya es de otro panel de
-    /// esta, uno nuevo.
+    /// fábrica es el mismo en todas las que lo llevan. Si no hay, o su número ya es de otro
+    /// panel de esta, uno nuevo.
     pub(crate) fn reset(&mut self, front: Option<PanelSpec>) -> Result<Vec<Command>, LayoutError> {
         let Some(spec) = self.current() else {
             return Ok(Vec::new());
@@ -263,18 +278,33 @@ impl Layouts {
 
 #[cfg(test)]
 mod tests {
+    use tg_types::LayoutNode;
+
     use super::*;
-    use crate::testing::{row, session, spec, tabs, terminal};
+    use crate::testing::{factory, row, session, spec, tabs, terminal, three};
 
     const FRONT: Surface = Surface::TerminalFirst;
 
-    /// Con las tres leídas y sin ninguna guardada en el disco.
-    fn ready() -> Layouts {
-        let mut layouts = Layouts::new(FRONT);
+    /// Con las de [`three`] leídas.
+    fn ready(active: Surface) -> Layouts {
+        let mut layouts = Layouts::new(active);
         for surface in Surface::ALL {
-            layouts.loaded(surface, None);
+            layouts.loaded(surface, Some(three(surface)));
         }
         layouts
+    }
+
+    /// Los paneles de la que se ve.
+    fn now(layouts: &Layouts) -> Vec<PanelSpec> {
+        layouts.current().unwrap().panels().copied().collect()
+    }
+
+    /// Los números de los paneles de [`three`].
+    const EDITOR: PanelSpec = PanelSpec::new(PanelId::new(2), PanelKind::Editor);
+    const AGENTS: PanelSpec = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
+
+    fn one(panel: PanelSpec) -> LayoutNode {
+        LayoutNode::tabs(0, [panel])
     }
 
     fn save(surface: Surface, layout: &LayoutSpec) -> Command {
@@ -307,7 +337,7 @@ mod tests {
 
     #[test]
     fn una_que_llega_tarde_no_pisa_lo_que_hay() {
-        let mut layouts = ready();
+        let mut layouts = ready(FRONT);
         let mine = spec(tabs(0, [1]));
         assert_eq!(layouts.change(mine.clone()), [save(FRONT, &mine)]);
         assert!(!layouts.loaded(FRONT, Some(spec(tabs(0, [9])))));
@@ -316,19 +346,19 @@ mod tests {
 
     #[test]
     fn solo_se_guarda_lo_que_cambia() {
-        let mut layouts = ready();
-        assert_eq!(layouts.change(preset(FRONT)), []);
+        let mut layouts = ready(FRONT);
+        assert_eq!(layouts.change(three(FRONT)), []);
         let mine = spec(tabs(0, [1]));
         assert_eq!(layouts.change(mine.clone()), [save(FRONT, &mine)]);
         assert_eq!(layouts.change(mine), []);
         // Volver a la de antes también es un cambio, aunque la otra no haya acabado.
-        let first = preset(FRONT);
+        let first = three(FRONT);
         assert_eq!(layouts.change(first.clone()), [save(FRONT, &first)]);
     }
 
     #[test]
     fn lo_que_no_se_pudo_guardar_se_vuelve_a_mandar() {
-        let mut layouts = ready();
+        let mut layouts = ready(FRONT);
         let mine = spec(tabs(0, [1]));
         assert_eq!(layouts.change(mine.clone()).len(), 1);
         layouts.answered(FRONT, false);
@@ -344,7 +374,7 @@ mod tests {
     /// El fallo puede llegar cuando ya se ve otra superficie.
     #[test]
     fn un_fallo_de_otra_superficie_tambien_se_vuelve_a_mandar() {
-        let mut layouts = ready();
+        let mut layouts = ready(FRONT);
         let mine = spec(tabs(0, [1]));
         assert_eq!(layouts.change(mine.clone()).len(), 1);
         assert_eq!(layouts.show(Surface::EditorFirst), []);
@@ -356,7 +386,7 @@ mod tests {
 
     #[test]
     fn un_fallo_con_otra_detras_no_cuenta() {
-        let mut layouts = ready();
+        let mut layouts = ready(FRONT);
         let (one, two) = (spec(tabs(0, [1])), spec(tabs(0, [2])));
         assert_eq!(layouts.change(one).len(), 1);
         assert_eq!(layouts.change(two.clone()).len(), 1);
@@ -386,7 +416,7 @@ mod tests {
     /// Lo que se estaba guardando pudo fallar, y el fallo se ha perdido con lo demás.
     #[test]
     fn lo_que_no_se_sabe_si_se_guardo_se_vuelve_a_mandar() {
-        let mut layouts = ready();
+        let mut layouts = ready(FRONT);
         let mine = spec(tabs(0, [1]));
         assert_eq!(layouts.change(mine.clone()).len(), 1);
         assert!(layouts.lost().is_empty());
@@ -401,9 +431,8 @@ mod tests {
 
     #[test]
     fn cerrar_un_panel_lo_quita_de_las_tres() {
-        let mut layouts = ready();
-        let editor = PanelSpec::new(PanelId::new(2), PanelKind::Editor);
-        let commands = layouts.close(editor);
+        let mut layouts = ready(FRONT);
+        let commands = layouts.close(EDITOR);
         assert_eq!(commands.len(), 3);
         for (surface, command) in Surface::ALL.into_iter().zip(commands) {
             layouts.show(surface);
@@ -413,7 +442,7 @@ mod tests {
             assert_eq!(kinds.len(), 2);
             assert!(!kinds.contains(&PanelKind::Editor));
         }
-        assert!(layouts.close(editor).is_empty());
+        assert!(layouts.close(EDITOR).is_empty());
     }
 
     /// Dos paneles de la misma sesión, en la misma disposición o en dos, son uno. El que se
@@ -421,7 +450,6 @@ mod tests {
     #[test]
     fn una_sesion_no_tiene_dos_paneles() {
         let mut layouts = Layouts::new(Surface::EditorFirst);
-        let one = |panel| LayoutNode::tabs(0, [panel]);
         let twice = row([
             (1, one(session(8, 7))),
             (1, one(session(9, 7))),
@@ -436,9 +464,6 @@ mod tests {
         assert_eq!(layouts.panel_of(SessionId::new(7)), Some(session(8, 7)));
         assert_eq!(layouts.panel_of(SessionId::new(6)), Some(session(5, 6)));
         assert_eq!(layouts.panel_of(SessionId::new(1)), None);
-        let now = |layouts: &Layouts| -> Vec<_> {
-            layouts.current().unwrap().panels().copied().collect()
-        };
         assert_eq!(now(&layouts), [session(8, 7), session(5, 6)]);
         layouts.show(Surface::AgentsFirst);
         assert_eq!(now(&layouts), [terminal(1)]);
@@ -460,7 +485,7 @@ mod tests {
 
         assert_eq!(layouts.close(terminal(8)).len(), 3);
         let only = |layouts: &Layouts| {
-            let panels: Vec<_> = layouts.current().unwrap().panels().copied().collect();
+            let panels = now(layouts);
             assert_eq!(panels.len(), 1);
             panels[0]
         };
@@ -477,15 +502,44 @@ mod tests {
         assert_eq!(layouts.new_id(), PanelId::new(13));
     }
 
+    /// La barra de sesiones no se queda sola ocupando la ventana: en el sitio del que se cierra va
+    /// uno nuevo, con lo que medía. Con los agentes delante sí, que es lo que se ha pedido.
+    #[test]
+    fn la_barra_no_se_queda_sola() {
+        let bar_and = |panel| spec(row([(260, one(AGENTS)), (1020, one(panel))]));
+        for closed in [terminal(1), session(1, 7)] {
+            for (surface, left) in [
+                (Surface::TerminalFirst, bar_and(terminal(4))),
+                (
+                    Surface::EditorFirst,
+                    bar_and(PanelSpec::new(PanelId::new(5), PanelKind::Editor)),
+                ),
+                (Surface::AgentsFirst, spec(one(AGENTS))),
+            ] {
+                let mut layouts = Layouts::new(surface);
+                for surface in Surface::ALL {
+                    layouts.loaded(surface, Some(bar_and(closed)));
+                }
+                assert_eq!(layouts.close(closed).len(), 3);
+                assert_eq!(layouts.current(), Some(&left), "{surface:?} {closed:?}");
+            }
+        }
+        // Con algo más al lado, aunque sea una zona vacía, no hace falta otro.
+        let mut layouts = ready(FRONT);
+        layouts.close(terminal(1));
+        assert_eq!(now(&layouts), [AGENTS, EDITOR]);
+    }
+
     #[test]
     fn los_numeros_nuevos_dan_la_vuelta() {
         let mut layouts = Layouts::new(FRONT);
         layouts.loaded(FRONT, Some(spec(tabs(0, [u64::MAX]))));
         let zero = row([(1, tabs(0, [0])), (1, tabs(0, [1]))]);
         layouts.loaded(Surface::EditorFirst, Some(spec(zero)));
-        layouts.loaded(Surface::AgentsFirst, None);
+        let third = Surface::AgentsFirst;
+        layouts.loaded(third, Some(three(third)));
         layouts.close(terminal(u64::MAX));
-        // El 2 y el 3 son de la de fábrica.
+        // El 2 y el 3 son del editor y de los agentes.
         assert_eq!(
             layouts.current(),
             Some(&spec(tabs(0, [4]))),
@@ -495,68 +549,88 @@ mod tests {
 
     #[test]
     fn volver_a_la_de_fabrica_conserva_los_paneles() {
-        let mut layouts = ready();
-        // Sin tocar nada no hay nada que guardar.
-        assert_eq!(layouts.reset(None), Ok(vec![]));
-        let editor = PanelSpec::new(PanelId::new(2), PanelKind::Editor);
-        let agents = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
-
+        // La del editor, que lleva uno de cada.
+        let surface = Surface::EditorFirst;
+        let mut layouts = ready(surface);
         // Sin la zona de los agentes, que sigue en las otras dos, y con otro terminal.
-        let mine = row([(1, tabs(0, [7, 1])), (1, LayoutNode::tabs(0, [editor]))]);
+        let mine = row([(1, tabs(0, [7, 1])), (1, one(EDITOR))]);
         layouts.change(spec(mine));
         let commands = layouts.reset(Some(terminal(1))).unwrap();
-        let expected = spec(row([
-            (18, LayoutNode::tabs(0, [agents])),
-            (52, tabs(1, [7, 1])),
-            (30, LayoutNode::tabs(0, [editor])),
-        ]));
-        assert_eq!(commands, [save(FRONT, &expected)]);
+        let expected = factory(surface, |kind| match kind {
+            PanelKind::Agents => one(AGENTS),
+            PanelKind::Editor => one(EDITOR),
+            _ => tabs(1, [7, 1]),
+        });
+        assert_eq!(commands, [save(surface, &expected)]);
         assert_eq!(layouts.current(), Some(&expected));
 
         // Un terminal que no está en ninguna es otro: el número del 1 no se vuelve a dar.
         layouts.close(terminal(7));
         layouts.close(terminal(1));
         layouts.reset(None).unwrap();
-        let kinds: Vec<_> = layouts.current().unwrap().panels().copied().collect();
-        assert_eq!(kinds, [agents, terminal(4), editor]);
+        assert_eq!(now(&layouts), [AGENTS, EDITOR, terminal(4)]);
     }
 
     /// Un archivo que se perdió vuelve con los números de fábrica, que ya pueden ser de
     /// otros paneles. El que falta no trae un número repetido.
     #[test]
     fn la_de_fabrica_no_repite_numeros() {
-        let mut layouts = ready();
+        let mut layouts = ready(Surface::EditorFirst);
         // El 2 es el editor de las otras dos, y el 3, su zona de agentes.
         layouts.change(spec(tabs(0, [1, 2, 3])));
         layouts.reset(None).unwrap();
-        let panels: Vec<_> = layouts.current().unwrap().panels().copied().collect();
         let agents = PanelSpec::new(PanelId::new(4), PanelKind::Agents);
         let editor = PanelSpec::new(PanelId::new(5), PanelKind::Editor);
         let terminals = [1, 2, 3].map(terminal);
-        assert_eq!(panels, [&[agents][..], &terminals, &[editor]].concat());
+        assert_eq!(now(&layouts), [&[agents, editor][..], &terminals].concat());
     }
 
     /// Ni los que faltan se repiten entre ellos.
     #[test]
     fn dos_que_faltan_con_el_mismo_numero() {
-        let mut layouts = Layouts::new(FRONT);
-        let one = |kind| spec(LayoutNode::panel(PanelId::new(5), kind));
-        layouts.loaded(FRONT, Some(spec(tabs(0, [1]))));
-        layouts.loaded(Surface::EditorFirst, Some(one(PanelKind::Editor)));
-        layouts.loaded(Surface::AgentsFirst, Some(one(PanelKind::Agents)));
+        let mut layouts = Layouts::new(Surface::EditorFirst);
+        let five = |kind| PanelSpec::new(PanelId::new(5), kind);
+        layouts.loaded(Surface::EditorFirst, Some(spec(tabs(0, [1]))));
+        layouts.loaded(FRONT, Some(spec(one(five(PanelKind::Editor)))));
+        let agents = five(PanelKind::Agents);
+        layouts.loaded(Surface::AgentsFirst, Some(spec(one(agents))));
         layouts.reset(None).unwrap();
-        let panels: Vec<_> = layouts.current().unwrap().panels().copied().collect();
-        let agents = PanelSpec::new(PanelId::new(5), PanelKind::Agents);
         let editor = PanelSpec::new(PanelId::new(6), PanelKind::Editor);
-        assert_eq!(panels, [agents, terminal(1), editor]);
+        assert_eq!(now(&layouts), [agents, editor, terminal(1)]);
     }
 
-    /// Las tres vuelven a la suya, y con sus tres paneles es la de fábrica tal cual.
+    /// Quien tenga guardada la de antes, con su zona vacía del editor, se la quita volviendo a la de
+    /// fábrica, si en ella no la hay. Un terminal o una sesión, no.
+    #[test]
+    fn volver_a_la_de_fabrica_quita_la_zona_que_ya_no_esta() {
+        let mut layouts = ready(FRONT);
+        let mine = row([
+            (1, one(AGENTS)),
+            (2, one(terminal(1))),
+            (1, one(EDITOR)),
+            (1, one(session(8, 7))),
+        ]);
+        layouts.change(spec(mine));
+        layouts.reset(Some(EDITOR)).unwrap();
+        let expected = factory(FRONT, |kind| match kind {
+            PanelKind::Agents => one(AGENTS),
+            PanelKind::Editor => one(EDITOR),
+            _ => LayoutNode::tabs(0, [terminal(1), session(8, 7)]),
+        });
+        assert_eq!(layouts.current(), Some(&expected));
+    }
+
+    /// Las tres vuelven a la suya, y con sus paneles es la de fábrica tal cual.
     #[test]
     fn la_de_fabrica_de_cada_superficie() {
-        let mut layouts = ready();
+        let mut layouts = Layouts::new(FRONT);
+        for surface in Surface::ALL {
+            layouts.loaded(surface, None);
+        }
         for surface in Surface::ALL {
             layouts.show(surface);
+            // Sin tocar nada no hay nada que guardar.
+            assert_eq!(layouts.reset(None), Ok(vec![]));
             let shuffled: Vec<_> = preset(surface).panels().copied().collect();
             layouts.change(spec(LayoutNode::tabs(1, shuffled)));
             assert_eq!(

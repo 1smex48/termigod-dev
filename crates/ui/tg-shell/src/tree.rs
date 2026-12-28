@@ -106,8 +106,8 @@ pub(crate) fn front(spec: &LayoutSpec, surface: Surface) -> Option<PanelSpec> {
         .or_else(|| shown(spec).next())
 }
 
-/// Dónde se abre el panel de una sesión, y visto desde cuál: en una pestaña junto al que
-/// tiene el foco, si es de una sesión o un terminal; si no, junto a la primera sesión a la
+/// Dónde se abre el panel de una sesión, o un terminal en una pestaña, y visto desde cuál: junto al
+/// que tiene el foco, si es de una sesión o un terminal; si no, junto a la primera sesión a la
 /// vista, o junto al primer terminal; y si no hay ninguno, a la derecha del último panel.
 pub(crate) fn home(spec: &LayoutSpec, focused: Option<PanelSpec>) -> Option<(PanelSpec, Place)> {
     let is_kin = |panel: &PanelSpec| class(panel.kind) == PanelKind::Terminal;
@@ -200,6 +200,27 @@ pub(crate) fn without(spec: &LayoutSpec, panel: PanelSpec) -> Option<LayoutSpec>
     }
     // Quitar un panel de una disposición que vale da otra que vale.
     LayoutSpec::new(prune(spec.root(), panel)?).ok()
+}
+
+/// La disposición con `new` en el sitio de `old`. `None` si ya hay otro con su número.
+pub(crate) fn replaced(spec: &LayoutSpec, old: PanelSpec, new: PanelSpec) -> Option<LayoutSpec> {
+    fn put(node: &mut LayoutNode, old: PanelSpec, new: PanelSpec) {
+        match node {
+            LayoutNode::Split(split) => {
+                for child in &mut split.children {
+                    put(&mut child.node, old, new);
+                }
+            }
+            LayoutNode::Tabs(tabs) => {
+                if let Some(panel) = tabs.panels.iter_mut().find(|panel| **panel == old) {
+                    *panel = new;
+                }
+            }
+        }
+    }
+    let mut root = spec.root().clone();
+    put(&mut root, old, new);
+    LayoutSpec::new(root).ok()
 }
 
 /// Dónde va un panel nuevo, visto desde otro.
@@ -423,7 +444,7 @@ mod tests {
     use tg_types::{PanelId, PanelKind, preset};
 
     use super::*;
-    use crate::testing::{Random, column, row, session, spec, tabs, terminal};
+    use crate::testing::{Random, column, row, session, spec, tabs, terminal, three};
 
     fn panel(id: u64, kind: PanelKind) -> PanelSpec {
         PanelSpec::new(PanelId::new(id), kind)
@@ -448,8 +469,10 @@ mod tests {
     #[test]
     fn el_foco_va_al_panel_de_la_superficie() {
         for surface in Surface::ALL {
-            let front = front(&preset(surface), surface).unwrap();
-            assert_eq!(front.kind, surface.front());
+            for spec in [preset(surface), three(surface)] {
+                let front = front(&spec, surface).unwrap();
+                assert_eq!(front.kind, surface.front());
+            }
         }
     }
 
@@ -532,7 +555,7 @@ mod tests {
             areas.collect::<Vec<_>>()
         };
         for surface in Surface::ALL {
-            let before = preset(surface);
+            let before = three(surface);
             let found = before.panels().find(|panel| panel.kind == Terminal);
             let beside = *found.unwrap();
             for place in [Place::Right, Place::Below] {
@@ -567,6 +590,19 @@ mod tests {
         let two = spec(row([(50, tabs(0, [1])), (50, tabs(0, [2]))]));
         assert_eq!(without(&two, terminal(1)), Some(spec(tabs(0, [2]))));
         assert_eq!(without(&spec(tabs(0, [2])), terminal(2)), None);
+    }
+
+    #[test]
+    fn cambiar_un_panel_por_otro_no_mueve_nada() {
+        let layout = |id| {
+            spec(row([
+                (3, one(1, Agents)),
+                (5, column([(1, tabs(1, [2, id])), (2, tabs(0, [4]))])),
+            ]))
+        };
+        let changed = replaced(&layout(3), terminal(3), terminal(9));
+        assert_eq!(changed, Some(layout(9)));
+        assert_eq!(replaced(&layout(3), terminal(3), terminal(4)), None);
     }
 
     #[test]
@@ -611,7 +647,7 @@ mod tests {
             heir(before, &after, closed).unwrap()
         };
         for surface in Surface::ALL {
-            let before = preset(surface);
+            let before = three(surface);
             let found = before.panels().find(|panel| panel.kind == Terminal);
             let beside = *found.unwrap();
             for place in [Place::Tab, Place::Right, Place::Below] {
@@ -768,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn la_de_fabrica_se_llena_con_los_que_hay() {
+    fn una_forma_se_llena_con_los_que_hay() {
         let editor = PanelSpec::new(PanelId::new(9), PanelKind::Editor);
         let known = [terminal(7), editor, terminal(1)];
         let agents = PanelSpec::new(PanelId::new(20), PanelKind::Agents);
@@ -776,7 +812,7 @@ mod tests {
             assert_eq!(kind, PanelKind::Agents);
             agents
         };
-        let shape = preset(Surface::TerminalFirst);
+        let shape = three(Surface::TerminalFirst);
         let now = fill(&shape, &known, Some(terminal(1)), missing).unwrap();
         let expected = LayoutNode::split(
             Axis::Horizontal,
@@ -817,7 +853,7 @@ mod tests {
         let known = [session(8, 7), panel(9, Editor), terminal(1), session(5, 6)];
         let agents = panel(20, Agents);
         let front = Some(session(5, 6));
-        let now = fill(&preset(Surface::TerminalFirst), &known, front, |_| agents);
+        let now = fill(&three(Surface::TerminalFirst), &known, front, |_| agents);
         let together = LayoutNode::tabs(2, [session(8, 7), terminal(1), session(5, 6)]);
         let expected = spec(row([
             (18, alone(agents)),

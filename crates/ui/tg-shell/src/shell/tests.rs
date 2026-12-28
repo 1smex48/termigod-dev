@@ -18,7 +18,7 @@ use tg_vt::ColorScheme;
 
 use super::*;
 use crate::Panel;
-use crate::testing::{Random, column, deepest, row, session, spec, tabs, terminal, widest};
+use crate::testing::{Random, column, deepest, row, session, spec, tabs, terminal, three, widest};
 
 actions!(tests, [Shortcut]);
 
@@ -189,14 +189,14 @@ impl<'a> Bench<'a> {
         }
     }
 
-    /// Con las tres leídas: `layout` es la que se ve, y las otras, las de fábrica.
+    /// Con las tres leídas: `layout` es la que se ve, y las otras, las de [`three`].
     fn with(cx: &'a mut TestAppContext, surface: Surface, layout: LayoutSpec) -> Self {
         let mut bench = Self::loading(cx, surface);
         for other in Surface::ALL {
             let layout = if other == surface {
                 layout.clone()
             } else {
-                preset(other)
+                three(other)
             };
             bench.event(Event::LayoutLoaded {
                 surface: other,
@@ -207,8 +207,8 @@ impl<'a> Bench<'a> {
         bench
     }
 
-    fn preset(cx: &'a mut TestAppContext, surface: Surface) -> Self {
-        Self::with(cx, surface, preset(surface))
+    fn three(cx: &'a mut TestAppContext, surface: Surface) -> Self {
+        Self::with(cx, surface, three(surface))
     }
 
     fn update<R>(
@@ -250,9 +250,9 @@ impl<'a> Bench<'a> {
         self.update(|shell, _, cx| {
             let state = shell.area.read(cx).dump(cx);
             let known = shell.layouts.current().unwrap();
-            let fresh = convert::to_spec(&state, None).unwrap();
+            let fresh = convert::to_spec(&state, shell.surface(), None).unwrap();
             assert!(tree::same_shape(&fresh, known), "{fresh:?}\n{known:?}");
-            convert::to_spec(&state, Some(known)).unwrap()
+            convert::to_spec(&state, shell.surface(), Some(known)).unwrap()
         })
     }
 
@@ -409,7 +409,7 @@ fn no_se_hace_ningun_panel_hasta_tener_las_tres(cx: &mut TestAppContext) {
     assert_eq!(*bench.log.sent.borrow(), asked);
 
     for surface in [Surface::TerminalFirst, Surface::AgentsFirst] {
-        let layout = None;
+        let layout = Some(three(surface));
         bench.event(Event::LayoutLoaded { surface, layout });
         assert!(bench.log.made.borrow().is_empty());
     }
@@ -420,7 +420,7 @@ fn no_se_hace_ningun_panel_hasta_tener_las_tres(cx: &mut TestAppContext) {
     });
     // Los de la que se ve, y no los de las otras.
     assert_eq!(bench.alive(), HashSet::from([TERMINAL, EDITOR, AGENTS]));
-    assert_eq!(bench.docked(), preset(Surface::TerminalFirst));
+    assert_eq!(bench.docked(), three(Surface::TerminalFirst));
     bench.assert_typing_into(TERMINAL);
 
     bench.show(Surface::EditorFirst);
@@ -431,7 +431,7 @@ fn no_se_hace_ningun_panel_hasta_tener_las_tres(cx: &mut TestAppContext) {
 /// Poner una disposición no es cambiarla: no se guarda nada, y vuelve idéntica.
 #[gpui::test]
 fn ida_y_vuelta_por_el_dock(cx: &mut TestAppContext) {
-    let mut layouts: Vec<_> = Surface::ALL.map(preset).into();
+    let mut layouts: Vec<_> = Surface::ALL.map(three).into();
     layouts.extend([
         spec(tabs(1, [1, 2])),
         spec(tabs(0, [1])),
@@ -440,7 +440,7 @@ fn ida_y_vuelta_por_el_dock(cx: &mut TestAppContext) {
         spec(row([(1, tabs(0, [1])), (u16::MAX, tabs(0, [2]))])),
     ]);
     layouts.extend((0..40).map(|seed| Random::new(seed).layout(12)));
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     for layout in layouts {
         bench.update(|shell, window, cx| {
             shell.layouts.change(layout.clone());
@@ -509,7 +509,7 @@ fn los_paneles_de_sesion_no_se_pierden(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn un_panel_es_la_misma_entidad_al_ir_y_volver(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let before = [TERMINAL, EDITOR, AGENTS].map(|panel| bench.entity(panel));
     for surface in [
         Surface::EditorFirst,
@@ -517,7 +517,7 @@ fn un_panel_es_la_misma_entidad_al_ir_y_volver(cx: &mut TestAppContext) {
         Surface::TerminalFirst,
     ] {
         bench.show(surface);
-        assert_eq!(bench.docked(), preset(surface));
+        assert_eq!(bench.docked(), three(surface));
         // `entity` mira además que no se haya hecho dos veces.
         let now = [TERMINAL, EDITOR, AGENTS].map(|panel| bench.entity(panel));
         assert_eq!(now, before);
@@ -532,7 +532,7 @@ fn un_panel_es_la_misma_entidad_al_ir_y_volver(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn cada_superficie_vuelve_como_se_dejo(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let (from, to) = (bench.title(EDITOR), bench.rest(TERMINAL));
     bench.drag(from, to);
     let first = bench.layout();
@@ -549,7 +549,7 @@ fn cada_superficie_vuelve_como_se_dejo(cx: &mut TestAppContext) {
     bench.show(Surface::AgentsFirst);
     assert_eq!(bench.docked(), third);
     bench.show(Surface::EditorFirst);
-    assert_eq!(bench.docked(), preset(Surface::EditorFirst));
+    assert_eq!(bench.docked(), three(Surface::EditorFirst));
     assert_eq!(bench.saved(), []);
 }
 
@@ -570,7 +570,7 @@ fn un_panel_que_no_se_ve_no_se_suelta(cx: &mut TestAppContext) {
 /// cada uno se pinta ya con su tamaño.
 #[gpui::test]
 fn una_disposicion_se_pone_de_una_vez(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     for step in 0..7 {
         let surface = Surface::ALL[step % 3];
         if step == 3 {
@@ -597,7 +597,7 @@ fn una_disposicion_se_pone_de_una_vez(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn lo_que_se_cierra_se_suelta(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.show(Surface::EditorFirst);
     bench.show(Surface::TerminalFirst);
     bench.focus(AGENTS);
@@ -659,10 +659,10 @@ fn cerrar_una_tapada_no_cambia_la_que_se_ve(cx: &mut TestAppContext) {
 /// Pulsar la cruz y soltar en otro sitio ni cierra ni arrastra.
 #[gpui::test]
 fn la_cruz_no_arrastra_la_pestana(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let (from, to) = (bench.bounds("close", EDITOR).center(), bench.rest(TERMINAL));
     bench.drag(from, to);
-    assert_eq!(bench.docked(), preset(Surface::TerminalFirst));
+    assert_eq!(bench.docked(), three(Surface::TerminalFirst));
     assert_eq!(bench.saved(), []);
     bench.assert_typing_into(TERMINAL);
 }
@@ -683,11 +683,10 @@ fn al_cerrar_el_que_tiene_el_foco_pasa_al_vecino(cx: &mut TestAppContext) {
 }
 
 /// Cerrar lo que se acaba de dividir devuelve el foco y el sitio al terminal de antes, y no
-/// a la zona vacía que tiene al lado. Con la disposición de fábrica del editor, que tiene uno
-/// de cada.
+/// a la zona vacía que tiene al lado. Con la del editor, que tiene uno de cada.
 #[gpui::test]
 fn cerrar_lo_que_se_acaba_de_dividir(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::EditorFirst);
+    let mut bench = Bench::three(cx, Surface::EditorFirst);
     bench.focus(TERMINAL);
     let before = [TERMINAL, EDITOR, AGENTS].map(|panel| bench.body(panel));
     for place in [Place::Right, Place::Below] {
@@ -733,7 +732,7 @@ fn cerrar_uno_que_no_se_ve_no_toca_lo_que_se_ve(cx: &mut TestAppContext) {
     bench.focus(AGENTS);
     bench.close(terminal(10));
     bench.assert_typing_into(AGENTS);
-    assert_eq!(bench.docked(), preset(Surface::EditorFirst));
+    assert_eq!(bench.docked(), three(Surface::EditorFirst));
     let left = spec(tabs(0, [11]));
     assert_eq!(bench.saved(), [(Surface::TerminalFirst, left)]);
 
@@ -745,14 +744,14 @@ fn cerrar_uno_que_no_se_ve_no_toca_lo_que_se_ve(cx: &mut TestAppContext) {
     bench.release(to);
     assert!(!tree::same_shape(
         &bench.docked(),
-        &preset(Surface::EditorFirst)
+        &three(Surface::EditorFirst)
     ));
     bench.assert_typing_into(AGENTS);
 }
 
 #[gpui::test]
 fn al_soltar_la_vista_no_queda_nada_vivo(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.show(Surface::EditorFirst);
     let (shell, log) = (bench.shell.downgrade(), Rc::clone(&bench.log));
     let area = bench.update(|shell, _, _| shell.area.downgrade());
@@ -849,18 +848,18 @@ fn ordenar_las_pestanas_de_un_grupo(cx: &mut TestAppContext) {
 /// Soltar fuera de la ventana, o donde no cambia nada, deja todo como estaba.
 #[gpui::test]
 fn soltar_en_ningun_sitio_no_pierde_el_foco(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let outside = [point(px(-50.), px(400.)), point(px(400.), px(5000.))];
     for to in outside {
         let from = bench.title(EDITOR);
         bench.drag(from, to);
-        assert_eq!(bench.docked(), preset(Surface::TerminalFirst));
+        assert_eq!(bench.docked(), three(Surface::TerminalFirst));
         bench.assert_typing_into(EDITOR);
     }
     // En su sitio, encima de sí misma.
     let from = bench.title(TERMINAL);
     bench.drag(from, from + point(px(20.), px(3.)));
-    assert_eq!(bench.docked(), preset(Surface::TerminalFirst));
+    assert_eq!(bench.docked(), three(Surface::TerminalFirst));
     bench.assert_typing_into(TERMINAL);
     assert_eq!(bench.saved(), []);
 
@@ -879,7 +878,7 @@ fn soltar_en_ningun_sitio_no_pierde_el_foco(cx: &mut TestAppContext) {
 #[gpui::test]
 fn un_cambio_corta_el_arrastre(cx: &mut TestAppContext) {
     // Un panel que está en las dos: sin cortarlo, al soltar se movería en la nueva.
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let (from, to) = (bench.title(EDITOR), bench.rest(TERMINAL));
     bench.press(from);
     bench.travel(from, to);
@@ -887,7 +886,7 @@ fn un_cambio_corta_el_arrastre(cx: &mut TestAppContext) {
     let to = bench.rest(AGENTS);
     bench.travel(from, to);
     bench.release(to);
-    assert_eq!(bench.docked(), preset(Surface::AgentsFirst));
+    assert_eq!(bench.docked(), three(Surface::AgentsFirst));
     assert_eq!(bench.saved(), []);
     bench.assert_typing_into(AGENTS);
 }
@@ -902,7 +901,7 @@ fn lo_que_ya_no_esta_no_se_suelta(cx: &mut TestAppContext) {
     bench.travel(from, to);
     bench.show(Surface::EditorFirst);
     bench.release(to);
-    assert_eq!(bench.docked(), preset(Surface::EditorFirst));
+    assert_eq!(bench.docked(), three(Surface::EditorFirst));
     bench.assert_typing_into(EDITOR);
 
     bench.show(Surface::TerminalFirst);
@@ -986,7 +985,7 @@ fn las_pestanas_del_kit_pierden_el_foco(cx: &mut TestAppContext) {
 /// Algo de fuera del dock, como una paleta de comandos, coge el foco y desaparece.
 #[gpui::test]
 fn el_foco_que_se_pierde_vuelve_a_un_panel(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.focus(AGENTS);
     bench.update(|_, window, cx| window.blur(cx));
     bench.assert_typing_into(AGENTS);
@@ -1021,7 +1020,7 @@ fn el_foco_que_se_pierde_vuelve_a_un_panel(cx: &mut TestAppContext) {
 /// Si lo tiene algo de dentro del panel, ahí se queda.
 #[gpui::test]
 fn el_foco_de_dentro_de_un_panel_no_se_toca(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let fake = bench.log.made.borrow()[1].1.upgrade().unwrap();
     let (panel, inner) = fake.read_with(bench.cx, |fake, _| (fake.panel, fake.inner.clone()));
     assert_eq!(panel, TERMINAL);
@@ -1054,9 +1053,9 @@ fn elegir_una_pestana_le_da_el_foco_y_se_guarda(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn arrastrar_un_borde_guarda_una_vez_al_soltarlo(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let edge = bench.body(TERMINAL).left();
-    let (from, to) = (point(edge, px(500.)), point(edge + px(200.), px(500.)));
+    let (from, to) = (point(edge, px(500.)), point(edge + px(100.), px(500.)));
     bench.press(from);
     for _ in 0..5 {
         bench.travel(from, to);
@@ -1066,7 +1065,7 @@ fn arrastrar_un_borde_guarda_una_vez_al_soltarlo(cx: &mut TestAppContext) {
     assert_eq!(bench.saved(), []);
     bench.release(to);
     let moved = bench.body(TERMINAL).left() - edge;
-    assert!((moved - px(200.)).abs() <= px(1.), "{moved:?}");
+    assert!((moved - px(100.)).abs() <= px(1.), "{moved:?}");
     let layout = bench.layout();
     assert_eq!(bench.saved(), [(Surface::TerminalFirst, layout.clone())]);
     bench.assert_typing_into(TERMINAL);
@@ -1120,7 +1119,7 @@ fn lo_guardado_tras_mover_es_lo_que_se_ve(cx: &mut TestAppContext) {
 /// encoger la ventana no encogía, y se comía el editor.
 #[gpui::test]
 fn el_panel_de_abajo_encoge_con_la_ventana(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::EditorFirst);
+    let mut bench = Bench::three(cx, Surface::EditorFirst);
     let root = |bench: &mut Bench| {
         bench.update(|shell, _, cx| {
             let center = shell.area.read(cx).layout(DockPlacement::Center);
@@ -1151,7 +1150,7 @@ fn el_panel_de_abajo_encoge_con_la_ventana(cx: &mut TestAppContext) {
 /// hasta el tope. Es la marca que usa GPUI Kit para lo que no ha medido.
 #[gpui::test]
 fn un_panel_al_minimo_crece_en_proporcion(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     for (surface, last, axis) in [
         (Surface::TerminalFirst, EDITOR, Axis::Horizontal),
         (Surface::EditorFirst, TERMINAL, Axis::Vertical),
@@ -1197,6 +1196,42 @@ fn un_panel_al_minimo_crece_en_proporcion(cx: &mut TestAppContext) {
     }
 }
 
+/// La barra de sesiones no pasa de 480 px aunque por sus pesos le toquen más: ni al ensanchar la
+/// ventana, que no cambia lo guardado, ni al soltar su borde más allá. Con los agentes delante no
+/// es una barra, y mide lo que se le deje.
+#[gpui::test]
+fn la_barra_tiene_un_maximo(cx: &mut TestAppContext) {
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
+    let bar = |bench: &mut Bench| bench.body(AGENTS).size.width.as_f32();
+    for surface in [Surface::TerminalFirst, Surface::EditorFirst] {
+        bench.show(surface);
+        for (window, expected) in [(1920., 345.6), (3840., 480.), (2560., 460.8), (3840., 480.)] {
+            bench.cx.simulate_resize(size(px(window), px(1080.)));
+            bench.cx.run_until_parked();
+            let now = bar(&mut bench);
+            assert!((now - expected).abs() <= 1., "{surface:?} {window}: {now}");
+            assert_eq!(bench.docked(), three(surface), "{surface:?} {window}");
+        }
+        assert_eq!(bench.saved(), []);
+
+        for (to, expected) in [(1500., 480.), (300., 300.), (700., 480.)] {
+            let edge = point(px(bar(&mut bench)), px(500.));
+            bench.drag(edge, point(px(to), px(500.)));
+            let now = bar(&mut bench);
+            assert!((now - expected).abs() <= 1., "{surface:?} {to}: {now}");
+            let layout = bench.layout();
+            assert_eq!(bench.docked(), layout);
+            assert_eq!(bench.saved(), [(surface, layout)]);
+        }
+    }
+
+    bench.show(Surface::AgentsFirst);
+    assert!((bar(&mut bench) - 2112.).abs() <= 1.);
+    let edge = point(px(bar(&mut bench)), px(500.));
+    bench.drag(edge, point(px(1500.), px(500.)));
+    assert!((bar(&mut bench) - 1500.).abs() <= 1.);
+}
+
 /// En una ventana en la que no caben, el dock mide lo que puede y no lo que se le dice. Elegir
 /// una pestaña no vuelve a poner la disposición sin parar, ni la cambia.
 #[gpui::test]
@@ -1228,7 +1263,7 @@ fn pasar_por_el_minimo_no_cambia_el_reparto(cx: &mut TestAppContext) {
     let tenth = |inner| row([(9, inner), (1, tabs(0, [9]))]);
     let nested = tenth(tabs(0, [1]));
     let nested = column([(1, nested), (1, tabs(0, [2]))]);
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     for layout in [
         spec(tenth(tabs(0, [1]))),
         // El que mide 100 está dentro de otra división que no es la última: se entera de
@@ -1292,6 +1327,21 @@ fn un_cambio_que_no_cabe_se_deshace(cx: &mut TestAppContext) {
     bench.assert_typing_into(terminal(101));
 }
 
+/// Volver a la de fábrica quita la zona del editor, si ya no la lleva, y si tenía el foco pasa al
+/// terminal.
+#[gpui::test]
+fn la_de_fabrica_quita_la_zona_que_tiene_el_foco(cx: &mut TestAppContext) {
+    let surface = Surface::TerminalFirst;
+    let mut bench = Bench::three(cx, surface);
+    bench.focus(EDITOR);
+    bench.assert_typing_into(EDITOR);
+    bench.update(|shell, window, cx| shell.reset_layout(window, cx));
+    let factory = preset(surface);
+    let is_kept = factory.panels().any(|one| *one == EDITOR);
+    assert_eq!(bench.docked(), factory);
+    bench.assert_typing_into(if is_kept { EDITOR } else { TERMINAL });
+}
+
 // Los avisos.
 
 #[gpui::test]
@@ -1314,10 +1364,7 @@ fn si_no_se_puede_leer_se_dice_y_se_usa_la_de_fabrica(cx: &mut TestAppContext) {
     assert_eq!(bench.saved(), []);
 
     // Cada aviso ocupa su tira debajo del dock, y se puede quitar.
-    let bottom = bench
-        .body(TERMINAL)
-        .bottom()
-        .max(bench.body(EDITOR).bottom());
+    let bottom = bench.body(AGENTS).bottom();
     let first = bench.find("notice-0".to_owned()).unwrap();
     assert!(first.top() >= bottom, "{first:?} {bottom:?}");
     let cross = bench.find("dismiss-0".to_owned()).unwrap().center();
@@ -1329,7 +1376,7 @@ fn si_no_se_puede_leer_se_dice_y_se_usa_la_de_fabrica(cx: &mut TestAppContext) {
 #[gpui::test]
 fn si_no_se_puede_guardar_se_dice_y_se_vuelve_a_intentar(cx: &mut TestAppContext) {
     let surface = Surface::TerminalFirst;
-    let mut bench = Bench::preset(cx, surface);
+    let mut bench = Bench::three(cx, surface);
     let (from, to) = (bench.title(EDITOR), bench.rest(TERMINAL));
     bench.drag(from, to);
     let layout = bench.layout();
@@ -1365,13 +1412,13 @@ fn si_no_se_puede_guardar_se_dice_y_se_vuelve_a_intentar(cx: &mut TestAppContext
 /// Una respuesta que llega tarde, o que ha pedido otro, no pisa lo que hay.
 #[gpui::test]
 fn una_lectura_que_llega_tarde_no_cambia_nada(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     for surface in Surface::ALL {
         let layout = Some(spec(tabs(0, [50])));
         bench.event(Event::LayoutLoaded { surface, layout });
         bench.event(failed(Request::LoadLayout(surface)));
     }
-    assert_eq!(bench.docked(), preset(Surface::TerminalFirst));
+    assert_eq!(bench.docked(), three(Surface::TerminalFirst));
     assert!(bench.notices().is_empty());
 }
 
@@ -1411,7 +1458,7 @@ fn read_settings(text: &str) -> LoadedSettings {
 /// Lo que está mal en los ajustes se dice en un solo aviso, que se va al arreglarlo.
 #[gpui::test]
 fn los_errores_de_los_ajustes(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let settings = |bench: &mut Bench, text: &str| {
         bench.event(Event::Settings(Arc::new(read_settings(text))));
         bench.notices()
@@ -1437,7 +1484,7 @@ fn los_errores_de_los_ajustes(cx: &mut TestAppContext) {
 /// La apariencia se aplica, y qué shells hay se pregunta una vez, y solo si hace falta.
 #[gpui::test]
 fn lo_que_se_hace_con_los_ajustes(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let detects = |bench: &mut Bench, text: &str| {
         bench.event(Event::Settings(Arc::new(read_settings(text))));
         let mut sent = std::mem::take(&mut *bench.log.sent.borrow_mut());
@@ -1465,13 +1512,14 @@ fn lo_que_se_hace_con_los_ajustes(cx: &mut TestAppContext) {
 /// Que no se haya podido apuntar qué superficie se ve deja de importar al ir a otra.
 #[gpui::test]
 fn si_no_se_apunta_la_superficie_se_dice(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.show(Surface::EditorFirst);
     bench.event(failed(Request::SaveSurface));
     let text = "No se pudo recordar la disposición que se ve: no queda sitio";
     assert_eq!(bench.notices(), [text]);
-    // La pide quien abre la ventana, y ya lo dice él.
+    // Las pide quien abre la ventana, y ya lo dice él.
     bench.event(failed(Request::LoadSurface));
+    bench.event(failed(Request::LoadMainSurface));
     assert_eq!(bench.notices(), [text]);
     bench.show(Surface::AgentsFirst);
     assert_eq!(bench.notices(), [""; 0]);
@@ -1545,7 +1593,7 @@ fn el_subrayado_se_desliza_con_su_curva(cx: &mut TestAppContext) {
 /// Mientras se arrastra una pestaña se ve dónde caerá, y al soltarla ya no.
 #[gpui::test]
 fn se_ve_donde_caera_la_pestana(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let mark = |bench: &mut Bench| bench.find("drop-mark".to_owned());
     let (from, body) = (bench.title(EDITOR), bench.body(TERMINAL));
     bench.press(from);
@@ -1585,7 +1633,7 @@ fn se_ve_donde_caera_la_pestana(cx: &mut TestAppContext) {
 /// los iconos no los deja mirar GPUI en lo que pinta un test.
 #[gpui::test]
 fn los_colores_son_los_del_tema(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.event(failed(Request::SaveLayout(Surface::TerminalFirst)));
     bench.frames(30);
     for choice in [tg_settings::Theme::Light, tg_settings::Theme::Dark] {
@@ -1634,7 +1682,7 @@ fn los_colores_son_los_del_tema(cx: &mut TestAppContext) {
 /// queda: en ellos hay terminales.
 #[gpui::test]
 fn un_aviso_entra_y_se_queda_quieto(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.frames(1);
     bench.log.painted.borrow_mut().clear();
     bench.event(failed(Request::SaveLayout(Surface::TerminalFirst)));
@@ -1681,7 +1729,7 @@ fn un_aviso_entra_y_se_queda_quieto(cx: &mut TestAppContext) {
 /// Los que quedan bajan en el acto, y lo que se pulsa es lo de debajo.
 #[gpui::test]
 fn un_aviso_se_va_con_su_curva(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let whole = bench.body(TERMINAL).size;
     bench.event(failed(Request::SaveLayout(Surface::TerminalFirst)));
     bench.event(failed(Request::SaveLayout(Surface::EditorFirst)));
@@ -1732,7 +1780,7 @@ fn un_aviso_se_va_con_su_curva(cx: &mut TestAppContext) {
 /// reducido, tampoco.
 #[gpui::test]
 fn un_aviso_que_cambia_no_se_va(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let detail = |text: &str| {
         Event::Error(Error {
             request: Request::SaveLayout(Surface::TerminalFirst),
@@ -1778,7 +1826,7 @@ impl Render for Late {
 /// no, nadie pediría el fotograma en el que se suelta, y se quedaría guardado.
 #[gpui::test]
 fn lo_que_acaba_a_mitad_de_pintarse_no_se_queda(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.event(failed(Request::SaveLayout(Surface::TerminalFirst)));
     bench.update(|shell, _, cx| shell.dismiss(About::Stored(Surface::TerminalFirst), cx));
     let seen = Rc::new(Cell::default());
@@ -1838,7 +1886,7 @@ fn una_pestana_se_enciende_poco_a_poco(cx: &mut TestAppContext) {
 /// lo deja mirar GPUI, y se cuentan los fotogramas.
 #[gpui::test]
 fn las_cruces_se_encienden_poco_a_poco(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.event(failed(Request::SaveLayout(Surface::TerminalFirst)));
     bench.frames(30);
     // A su cruz se va desde la propia pestaña, que ya está encendida, y a la del aviso, desde
@@ -1858,7 +1906,7 @@ fn las_cruces_se_encienden_poco_a_poco(cx: &mut TestAppContext) {
 /// dejarla.
 #[gpui::test]
 fn la_paleta_corta_el_arrastre(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let (from, to) = (bench.title(EDITOR), bench.rest(TERMINAL));
     bench.press(from);
     bench.travel(from, to);
@@ -1866,14 +1914,14 @@ fn la_paleta_corta_el_arrastre(cx: &mut TestAppContext) {
     bench.update(Shell::toggle_palette);
     assert!(!bench.cx.update(|_, cx| cx.has_active_drag()));
     bench.release(to);
-    assert_eq!(bench.docked(), preset(Surface::TerminalFirst));
+    assert_eq!(bench.docked(), three(Surface::TerminalFirst));
 }
 
 /// La paleta devuelve el foco a lo que lo tenía, aunque sea algo de dentro de un panel, como
 /// un campo de búsqueda.
 #[gpui::test]
 fn la_paleta_devuelve_el_foco_a_lo_de_dentro(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let inner = {
         let made = bench.log.made.borrow();
         let fake = made.iter().find(|(panel, _)| *panel == EDITOR).unwrap();
@@ -1896,7 +1944,7 @@ fn la_paleta_devuelve_el_foco_a_lo_de_dentro(cx: &mut TestAppContext) {
 /// Un panel que se abre se pinta siempre con el mismo tamaño, y los demás, una vez.
 #[gpui::test]
 fn abrir_y_cerrar_cambian_de_tamano_una_vez(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     bench.frames(5);
     let sizes = |bench: &mut Bench, change: &dyn Fn(&mut Bench)| {
         bench.log.painted.borrow_mut().clear();
@@ -1926,7 +1974,7 @@ fn abrir_y_cerrar_cambian_de_tamano_una_vez(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn las_medidas_son_las_del_tema(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
     let (tab, body) = (bench.bounds("tab", TERMINAL), bench.body(TERMINAL));
     assert_eq!(body.top(), sizes::BAR_HEIGHT);
     assert_eq!(tab.size.height, sizes::BAR_HEIGHT - sizes::SEPARATOR);
@@ -2006,7 +2054,7 @@ fn las_zonas_vacias_tambien_son_paneles(cx: &mut TestAppContext) {
         cx,
     };
     for surface in Surface::ALL {
-        let layout = None;
+        let layout = Some(three(surface));
         bench.event(Event::LayoutLoaded { surface, layout });
     }
     for surface in Surface::ALL {
@@ -2029,10 +2077,9 @@ fn las_zonas_vacias_tambien_son_paneles(cx: &mut TestAppContext) {
 /// panel y el teclado llega a uno que se ve.
 #[gpui::test]
 fn al_azar_no_se_pierde_ningun_panel_ni_el_foco(cx: &mut TestAppContext) {
-    let mut bench = Bench::preset(cx, Surface::TerminalFirst);
-    let mut stored: std::collections::HashMap<_, _> = Surface::ALL
-        .map(|surface| (surface, preset(surface)))
-        .into();
+    let mut bench = Bench::three(cx, Surface::TerminalFirst);
+    let mut stored: std::collections::HashMap<_, _> =
+        Surface::ALL.map(|surface| (surface, three(surface))).into();
     for seed in 4..12 {
         let mut random = Random::new(seed);
         let layout = random.layout(9);

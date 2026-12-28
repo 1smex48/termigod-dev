@@ -11,13 +11,15 @@ use gpui::{
 use gpui_component::Root;
 use tg_core::{Event, SessionCommand};
 use tg_settings::{Binding, LoadedSettings};
-use tg_types::{Axis, LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, Surface, preset};
+use tg_types::{LayoutNode, LayoutSpec, PanelId, PanelKind, PanelSpec, Surface, preset};
 use tg_vt::{CellPixels, CellPos, GridSize};
 
 use super::*;
 use crate::actions::{ACTIONS, ClosePanel};
-use crate::testing::{column, keys, repeat, row, spec, stopped_core, tabs, terminal};
-use crate::{Panels, Shell};
+use crate::testing::{
+    column, factory, keys, repeat, row, spec, stopped_core, tabs, terminal, three,
+};
+use crate::{Panels, Shell, tree};
 
 type Sent = Rc<RefCell<Vec<Command>>>;
 type Orders = Rc<RefCell<Vec<SessionCommand>>>;
@@ -115,7 +117,7 @@ fn somewhere(name: &str) -> (PathBuf, TermEvent) {
 }
 
 impl<'a> Bench<'a> {
-    /// Con `layout` en la primera superficie y las de fábrica en las otras.
+    /// Con `layout` en la primera superficie y las de [`three`] en las otras.
     pub(crate) fn new(cx: &'a mut TestAppContext, layout: LayoutSpec) -> Self {
         cx.update(tg_ui::init);
         let sent = Sent::default();
@@ -157,7 +159,7 @@ impl<'a> Bench<'a> {
             let layout = if surface == Surface::TerminalFirst {
                 layout.clone()
             } else {
-                preset(surface)
+                three(surface)
             };
             bench.event(Event::LayoutLoaded {
                 surface,
@@ -1332,15 +1334,12 @@ fn la_de_fabrica_conserva_los_terminales(cx: &mut TestAppContext) {
     bench.press(&keys("layout.reset"));
     let agents = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
     let editor = PanelSpec::new(PanelId::new(2), PanelKind::Editor);
-    let expected = LayoutNode::split(
-        Axis::Horizontal,
-        [
-            (18, LayoutNode::tabs(0, [agents])),
-            (52, LayoutNode::tabs(1, [ONE, second])),
-            (30, LayoutNode::tabs(0, [editor])),
-        ],
-    );
-    assert_eq!(bench.layout(), spec(expected));
+    let expected = factory(Surface::TerminalFirst, |kind| match kind {
+        PanelKind::Agents => LayoutNode::tabs(0, [agents]),
+        PanelKind::Editor => LayoutNode::tabs(0, [editor]),
+        _ => LayoutNode::tabs(1, [ONE, second]),
+    });
+    assert_eq!(bench.layout(), expected);
     bench.assert_view_focused(second);
     let sent = bench.sent();
     assert!(
@@ -1350,6 +1349,104 @@ fn la_de_fabrica_conserva_los_terminales(cx: &mut TestAppContext) {
         "{sent:?}"
     );
     assert_eq!([ONE, second].map(|panel| bench.id(panel)), [id, other]);
+}
+
+/// La barra de sesiones a la izquierda y ese panel, como de fábrica.
+fn bar_and(panel: PanelSpec) -> LayoutSpec {
+    let agents = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
+    let [bar, one] = [agents, panel].map(|panel| LayoutNode::tabs(0, [panel]));
+    spec(row([(260, bar), (1020, one)]))
+}
+
+/// `exit` en el único terminal lo deja parado aunque al lado esté la barra de sesiones: cerrarlo
+/// abriría otro. Y cerrarlo a propósito lo abre en su sitio, con el foco.
+#[gpui::test]
+fn el_unico_terminal_junto_a_la_barra(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx, bar_and(ONE));
+    let id = bench.open_one();
+    bench.press("a");
+    bench.wait(LONG);
+    bench.tell(id, exits(ProgramExit::Code(0)));
+    assert_eq!(bench.layout(), bar_and(ONE));
+    assert!(bench.ended(ONE).is_some());
+
+    bench.press(&keys("panel.close"));
+    let new = terminal(4);
+    assert_eq!(bench.layout(), bar_and(new));
+    bench.assert_view_focused(new);
+    assert_eq!(bench.opens().len(), 1);
+}
+
+/// Con los agentes delante, la barra sí se queda sola, y `exit` cierra el panel. En la otra
+/// superficie, que no se ve, hay uno nuevo en su sitio, que no se abre hasta que se va a ella.
+#[gpui::test]
+fn con_los_agentes_delante_la_barra_se_queda_sola(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx, bar_and(ONE));
+    let id = bench.open_one();
+    bench.press(&keys("layout.agents_first"));
+    let editor = PanelSpec::new(PanelId::new(2), PanelKind::Editor);
+    bench.update(|shell, window, cx| shell.close(editor, window, cx));
+    bench.wait(LONG);
+    bench.tell(id, exits(ProgramExit::Code(0)));
+    let agents = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
+    assert_eq!(bench.panels(), [agents]);
+    assert_eq!(bench.focused(), Some(agents));
+    assert_eq!(bench.opens(), []);
+
+    bench.press(&keys("layout.terminal_first"));
+    assert_eq!(bench.layout(), bar_and(terminal(4)));
+    assert_eq!(bench.opens().len(), 1);
+}
+
+/// Desde la barra de sesiones, un terminal nuevo no la tapa: va junto a otro o, si no hay ninguno,
+/// a su derecha. Dividir, en cambio, parte el sitio de lo que tenga el foco.
+#[gpui::test]
+fn un_terminal_nuevo_no_tapa_la_barra(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx, bar_and(ONE));
+    let agents = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
+    let bar = || LayoutNode::tabs(0, [agents]);
+    let id = bench.open_one();
+    bench.tell(id, says(somewhere("proyecto").1));
+    bench.press(&keys("panel.focus_left"));
+    assert_eq!(bench.focused(), Some(agents));
+    bench.press(&keys("terminal.new"));
+    let beside = spec(row([(260, bar()), (1020, tabs(1, [1, 4]))]));
+    assert_eq!(bench.layout(), beside);
+    bench.assert_view_focused(terminal(4));
+    // En la carpeta de siempre: la del terminal de al lado no la ha elegido nadie.
+    assert_eq!(bench.opens()[0].cwd, None);
+
+    let mut bench = Bench::new(cx, spec(bar()));
+    bench.press(&keys("terminal.new"));
+    let layout = bench.layout();
+    let panels: Vec<_> = tree::shown(&layout).collect();
+    assert_eq!(panels, [agents, terminal(4)]);
+    bench.assert_view_focused(terminal(4));
+    assert!(tree::same_shape(&layout, &bar_and(terminal(4))));
+
+    bench.press(&keys("panel.focus_left"));
+    bench.press(&keys("panel.split_down"));
+    let stack = column([(1, bar()), (1, tabs(0, [5]))]);
+    let split = spec(row([(1, stack), (1, tabs(0, [4]))]));
+    assert!(tree::same_shape(&bench.layout(), &split));
+}
+
+/// Con dos terminales uno al lado del otro, el nuevo va detrás del que tiene el foco, sea cual sea.
+#[gpui::test]
+fn un_terminal_nuevo_va_junto_al_que_tiene_el_foco(cx: &mut TestAppContext) {
+    let layout = spec(row([(1, tabs(0, [1])), (1, tabs(0, [2]))]));
+    let mut bench = Bench::new(cx, layout);
+    bench.press(&keys("panel.focus_right"));
+    assert_eq!(bench.focused(), Some(terminal(2)));
+    bench.press(&keys("terminal.new"));
+    let second = spec(row([(1, tabs(0, [1])), (1, tabs(1, [2, 4]))]));
+    assert_eq!(bench.layout(), second);
+    bench.assert_view_focused(terminal(4));
+
+    bench.press(&keys("panel.focus_left"));
+    bench.press(&keys("terminal.new"));
+    let both = spec(row([(1, tabs(1, [1, 5])), (1, tabs(1, [2, 4]))]));
+    assert_eq!(bench.layout(), both);
 }
 
 /// Lo que no cabe se dice, y no cambia nada.
@@ -1371,11 +1468,16 @@ fn si_no_cabe_otro_se_dice(cx: &mut TestAppContext) {
     assert_eq!(notices(&mut bench), 1);
     bench.press(&keys("terminal.new"));
     assert_eq!(notices(&mut bench), 0);
-    // En la de fábrica van también el editor y los agentes, que tampoco caben.
+    // En la de fábrica van también los agentes, que tampoco caben.
     bench.press(&keys("layout.reset"));
     assert_eq!(notices(&mut bench), 1);
-    bench.press(&keys("panel.close"));
-    bench.press(&keys("panel.close"));
+    let factory = preset(Surface::TerminalFirst);
+    for _ in factory
+        .panels()
+        .filter(|panel| panel.kind != PanelKind::Terminal)
+    {
+        bench.press(&keys("panel.close"));
+    }
     bench.press(&keys("layout.reset"));
     assert_eq!(notices(&mut bench), 0);
     assert_eq!(bench.panels().len(), LayoutSpec::MAX_PANELS);

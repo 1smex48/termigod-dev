@@ -255,9 +255,9 @@ impl Shell {
     /// terminal, se cierra, con lo que tenga en marcha. Si es de una sesión, ella sigue como
     /// esté. En los dos casos, sin preguntar.
     ///
-    /// Si era el único de una, esa pasa a tener uno nuevo, del tipo que su superficie
-    /// pone delante. El foco se queda donde estaba, o pasa a otro cercano si lo tenía el que
-    /// se cierra: a uno de su clase, si lo hay.
+    /// Si era el único de una, o en ella solo quedaría la barra de sesiones, en su sitio va uno
+    /// nuevo, del tipo que su superficie pone delante ([`Layouts::rest`]). El foco se queda donde
+    /// estaba, o pasa a otro cercano si lo tenía el que se cierra: a uno de su clase, si lo hay.
     pub fn close(&mut self, panel: PanelSpec, window: &mut Window, cx: &mut Context<Self>) {
         let Some(before) = self.layouts.current().cloned() else {
             return;
@@ -300,7 +300,7 @@ impl Shell {
     /// Un terminal ha acabado bien: su panel se cierra.
     ///
     /// Menos si con eso se abriría otro, que con un shell que se muere solo haría lo mismo.
-    /// Entonces se queda parado, y lo vuelve a abrir el usuario. Pasa con el único panel de
+    /// Entonces se queda parado, y lo vuelve a abrir el usuario. Pasa con el único terminal de
     /// la superficie, que al cerrarse deja uno nuevo, y con el que tapa una pestaña que
     /// nadie ha elegido todavía. En ese segundo caso, si el usuario ha tecleado algo en el
     /// que acaba (`typed`), como `exit`, sí se cierra: el siguiente espera a que teclee en
@@ -315,7 +315,7 @@ impl Shell {
         let current = self.layouts.current();
         // Si acaba mientras se ve otra superficie, lo que se ve no cambia.
         let shown = current.filter(|spec| spec.panels().any(|one| *one == panel));
-        let stays = shown.is_some_and(|spec| match tree::without(spec, panel) {
+        let stays = shown.is_some_and(|spec| match Layouts::rest(self.surface(), spec, panel) {
             Some(after) => !typed && tree::shown(&after).any(|one| self.is_unopened(one, cx)),
             None => true,
         });
@@ -388,18 +388,22 @@ impl Shell {
     }
 
     /// Abre un terminal donde diga `place`, visto desde el panel que tiene el foco, y se
-    /// lo da. Empieza en la carpeta de ese panel, si es un terminal que ha dicho cuál es.
+    /// lo da ([`beside`](Self::beside)). Empieza en la carpeta de ese panel, si es un terminal
+    /// que ha dicho cuál es.
     pub(crate) fn open_terminal(
         &mut self,
         place: Place,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(beside) = self.here(window, cx) else {
+        let Some(here) = self.here(window, cx) else {
+            return;
+        };
+        let Some((beside, place)) = self.beside(here, place) else {
             return;
         };
         let new = PanelSpec::new(self.layouts.new_id(), PanelKind::Terminal);
-        let folder = self.panels.get(beside).and_then(|handle| handle.terminal());
+        let folder = self.panels.get(here).and_then(|handle| handle.terminal());
         let folder = folder.and_then(|terminal| terminal.read(cx).folder());
         if !self.put(new, beside, place, window, cx) {
             return;
@@ -411,6 +415,15 @@ impl Shell {
             });
         }
         self.focus(Some(new), window, cx);
+    }
+
+    /// Junto a qué va un terminal que se abre desde `here`, y dónde. Al dividir, junto a él. En una
+    /// pestaña, con los suyos ([`tree::home`]): desde la barra de sesiones la taparía.
+    pub(crate) fn beside(&self, here: PanelSpec, place: Place) -> Option<(PanelSpec, Place)> {
+        match place {
+            Place::Tab => tree::home(self.layouts.current()?, Some(here)),
+            Place::Right | Place::Below => Some((here, place)),
+        }
     }
 
     /// Pone `new` en la disposición que se ve, donde diga `place` visto desde `beside`. Dice si
@@ -488,8 +501,9 @@ impl Shell {
         self.focus(panel, window, cx);
     }
 
-    /// Devuelve la superficie que se ve a la disposición de fábrica, sin cerrar ninguno de
-    /// sus paneles. El que tiene el foco se sigue viendo, y con él.
+    /// Devuelve la superficie que se ve a la disposición de fábrica, con todos sus terminales y
+    /// sus sesiones ([`Layouts::reset`]). El panel que tiene el foco se sigue viendo, y con él. Si
+    /// es el de una zona que la de fábrica no lleva, y que por eso se quita, pasa al de delante.
     pub(crate) fn reset_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let here = self.here(window, cx);
         match self.layouts.reset(here) {
@@ -521,7 +535,7 @@ impl Shell {
             self.adopt(panel, &terminal, window, cx);
         }
         let measured = self.area.read(cx).bounds().size;
-        let state = convert::to_dock(spec, measured);
+        let state = convert::to_dock(spec, self.surface(), measured);
         let layout = convert::layout(&state.center, self.panels.live(), cx);
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
@@ -599,7 +613,7 @@ impl Shell {
             return;
         };
         let state = self.area.read(cx).dump(cx);
-        if !convert::is_as_told(&state, spec) {
+        if !convert::is_as_told(&state, self.surface(), spec) {
             cx.defer_in(window, Self::apply);
         }
     }
@@ -611,11 +625,12 @@ impl Shell {
             return;
         };
         let state = self.area.read(cx).dump(cx);
-        match convert::to_spec(&state, Some(&before)) {
+        match convert::to_spec(&state, self.surface(), Some(&before)) {
             Ok(after) => {
                 let moved = !tree::same_shape(&before, &after);
-                // La zona de los agentes no se queda más estrecha que su mínimo.
-                let is_as_told = convert::is_as_told(&state, &after);
+                // La zona de los agentes no se queda más estrecha que su mínimo ni, si es una
+                // barra, más ancha que su máximo.
+                let is_as_told = convert::is_as_told(&state, self.surface(), &after);
                 let commands = self.layouts.change(after);
                 self.send(commands);
                 if moved {
@@ -691,15 +706,14 @@ impl Shell {
             Event::Sessions(photo) => self.on_sessions(photo, window, cx),
             // Al pararse el núcleo se cierra la ventana.
             Event::Stopped => self.forget_sessions(window, cx),
-            // `LoadSurface` la manda otro.
+            // Son respuestas a lo que pregunta quien abre la ventana, y a lo que pide la barra
+            // de sesiones.
             Event::SurfaceLoaded { .. }
-            // Son respuestas a lo que pide la barra de sesiones, y a elegir la pantalla
-            // principal, que es de P47 (`docs/plan-hito-2.md`).
+            | Event::MainSurfaceLoaded { .. }
             | Event::SessionCreated { .. }
             | Event::WouldLose { .. }
             | Event::Agents(_)
-            | Event::FolderLooked { .. }
-            | Event::MainSurfaceLoaded { .. } => {}
+            | Event::FolderLooked { .. } => {}
         }
     }
 
@@ -796,8 +810,8 @@ impl Shell {
                 self.layouts.answered(surface, false);
                 self.notify(About::Stored(surface), capitalized(&error.to_string()), cx);
             }
-            // Una ya estaba leída, y la otra la pide quien abre la ventana.
-            Request::LoadLayout(_) | Request::LoadSurface => {}
+            // Una ya estaba leída, y las otras las pide quien abre la ventana.
+            Request::LoadLayout(_) | Request::LoadSurface | Request::LoadMainSurface => {}
             request if request.session().is_some() || request == Request::LoadSessions => {
                 if self.on_session_error(error, window, cx) {
                     self.tell(error, cx);
@@ -822,7 +836,8 @@ impl Shell {
     }
 
     /// Avisa de algo que no se ha podido hacer y que no ha pedido esta vista, sino quien
-    /// abre la ventana: leer qué superficie se veía. Los demás errores le llegan solos.
+    /// abre la ventana: leer qué superficie se veía o cuál se eligió, o probar a guardarla. Los
+    /// demás errores le llegan solos.
     pub fn tell(&mut self, error: &Error, cx: &mut Context<Self>) {
         let text = capitalized(&error.to_string());
         self.notify(About::Failed(error.request), text, cx);
