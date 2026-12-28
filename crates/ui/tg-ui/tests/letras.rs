@@ -203,7 +203,7 @@ mod tests {
     fn sin_ligaduras_cada_caracter_es_el_suyo(system: &Arc<dyn PlatformTextSystem>) {
         let glyphs = |font: &Font, text: &str| -> Vec<_> {
             let layout = layout(system, font, text);
-            let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
+            let glyphs = layout.runs.iter().flat_map(|run| run.glyphs.iter());
             glyphs.map(|glyph| glyph.id).collect()
         };
         for style in [NORMAL, ITALIC, BOLD, BOLD_ITALIC] {
