@@ -323,7 +323,7 @@ Valen las de `docs/plan-hito-1.md:75-94` y las de `docs/plan-hito-2.md:189-200`.
 - **Toda orden nueva de `tg-git` dice qué puede ejecutar**, y va en `Trap::nothing_runs` o en `adding_runs_nothing` (`crates/core/tg-git/tests/git/hostile.rs:67`). La única que sí ejecuta cosas del repositorio es el commit, y también se prueba que ejecuta esas y no otras.
 - **El texto de un comentario es del usuario**: no se registra en ningún sitio, ni sale en un `Debug`.
 - **Un comentario, una ruta y un trozo de código pueden llevar cualquier carácter.** Al pintarlos se quitan los que cambian el sentido de la escritura, como ya hacen los nombres (`tg_ui::names`).
-- **Lo de GPUI y GPUI Kit se lee en `reference/`**, ya en la 1.2.0: P51 mueve las copias.
+- **Lo de GPUI y GPUI Kit se lee en `reference/` o en la caché de cargo**, que trae el mismo código sin los ejemplos (`AGENTS.md:78`), y siempre en la versión fijada: una copia de antes del 2026-12-28 es de otra.
 - **Ningún test usa la configuración de git de quien lo lanza, ni lanza un agente de verdad, ni usa la red.**
 - **La nota siguiente es la 0020.** Se reservan: 0020, `tg-review` y cómo se manda un lote (P58); 0021, `tg-review-view` (P63); 0022, el editor: `tg-doc`, `tg-project` y `tg-editor-view` (P67); y 0023, `tg-ide-mcp` (P74). Lo de un crate que ya tiene nota va al final de la suya.
 

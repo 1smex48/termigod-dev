@@ -306,7 +306,7 @@ Cada hito termina en algo que se puede usar a diario en Windows y en criterios d
 
 - **Entra**: `tg-agent`, adaptadores PTY para Claude Code, Codex y opencode; `tg-git`, `tg-worktree`; barra de sesiones con estado (el que cuenta el agente con OSC 7501, y si su proceso ha acabado; sin heurísticas ni leer la pantalla, y los avisos OSC 9 y 777 se enseñan sin cambiarlo; OSC 99 no llega: `docs/plan-hito-2.md`, «Lo que ya no cuadra con el plan general», 1 y 2, y nota 0015), anillos de atención, notificaciones del sistema, rama y metadatos; reanudar con la opción de reanudación de cada CLI. Aparece el selector de pantalla principal.
 - **Fuera**: ACP, revisión de diffs, editor, demonio.
-- **Sale cuando**: tres sesiones en paralelo en tres worktrees; matar y relanzar la app las restaura; un worktree con ruta de 300 caracteres en Windows funciona o falla con aviso claro; la batería de `fake-agent` pasa en los tres sistemas. El plan detallado, con sus paquetes y lo que cambia respecto a este, está en `docs/plan-hito-2.md`, escrito el 2026-12-26.
+- **Sale cuando**: tres sesiones en paralelo en tres worktrees; matar y relanzar la app las restaura; un worktree con ruta de 300 caracteres en Windows funciona o falla con aviso claro; la batería de `fake-agent` pasa en los tres sistemas. El plan detallado, con sus paquetes y lo que cambia respecto a este, está en `docs/plan-hito-2.md`, escrito el 2026-12-26; lo que falta para cerrarlo, en su tabla de criterios.
 
 ### Hito 3 — Ciclo de revisión (unos 3 meses)
 

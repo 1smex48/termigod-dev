@@ -15,7 +15,7 @@ Los dos commits son los que llevan escritos los crates publicados (`.cargo_vcs_i
 
 ## Versiones que encajan entre sí
 
-**Desde el 2026-12-28**: `gpui-component` y `gpui-kit-assets` 1.2.0, con `gpui` y `gpui_platform` 0.3.0. Son las que fija el `Cargo.toml` raíz, para `crates/ui/*` (nota 0011). `gpui-component` pide `gpui = "=0.3.0"`, y no depende de `gpui_platform`: hay que fijarla aparte, a la misma. GPUI Kit dejó los ensayos semanales `gpui-pre` por los crates que publica Zed en la 1.1.0, y con la 0.3.x de unos no encaja la de los otros, aunque se parezcan los números.
+**Desde el 2026-12-28**: `gpui-component` y `gpui-kit-assets` 1.2.0, con `gpui` y `gpui_platform` 0.3.0. Son las que fija el `Cargo.toml` raíz, para `crates/ui/*` (nota 0011). Su código está también en la caché de cargo de quien haya compilado (`registry/src/`), y para consultar una API basta con él. `gpui-component` pide `gpui = "=0.3.0"`, y no depende de `gpui_platform`: hay que fijarla aparte, a la misma. GPUI Kit dejó los ensayos semanales `gpui-pre` por los crates que publica Zed en la 1.1.0, y con la 0.3.x de unos no encaja la de los otros, aunque se parezcan los números.
 
 **Del 2026-12-04 al 2026-12-28**, comprobado en `reference/gpui-kit/Cargo.toml` y compilando el prototipo S1, que sigue con ellas:
 

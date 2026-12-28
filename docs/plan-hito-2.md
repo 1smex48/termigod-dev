@@ -37,8 +37,8 @@ Los cuatro primeros son los de `docs/plan.md:309`. Los demás salen de `docs/ide
 | 6 | Un aviso del sistema llega cuando una sesión necesita respuesta con la app sin foco, y al pulsarlo se va a esa sesión | Un test con la plataforma de mentira de GPUI, y una vez a mano en Windows (P50) | El test pasa. El 2026-12-28 Windows recibió el aviso, con sus textos, y lo quitó al ir a la sesión (nota 0017, punto 24). Falta verlo en la pantalla y pulsarlo |
 | 7 | La barra no gasta en reposo | Con una sesión en «trabajando» que no escribe nada: como mucho 2 renders por segundo con la ventana activa, y 0 sin foco (`docs/identidad-visual.md:392`). Y se apunta lo que sube la CPU, que hasta ahora es una estimación (`:397`) | Nada: 2 renders por segundo delante y 0 detrás, y la CPU, en la nota 0017, punto 25 (2026-12-28) |
 | 8 | Termigod no lee ni escribe nada de los agentes | Un test ejecuta la batería con una carpeta de usuario de mentira, con archivos trampa donde guardan lo suyo los tres agentes, y comprueba que no ha cambiado ninguno ni ha aparecido otro. Que no se **leen** no lo ve un test: lo mira la revisión de cada paquete, buscando esas rutas en el código | Nada: pasa en los cuatro runners, en todas las pruebas de sesiones de `tg-core` *[ejecución 52177549947, commit `5987e13`]* |
-| 9 | `cargo xtask check`, `vt-suite` y `bench --quick`, en verde | CI en los cuatro runners. Ninguna cuenta de instrucciones sube más de un 2 % sin decirlo | Que esté todo lo anterior |
-| 10 | El usuario ha visto lo nuevo pintado | La app, en los dos modos: los puntos 4 y 5 de `docs/identidad-visual.md:524-534`, y las propuestas de este hito, que están en el punto 5 de «Lo que es del usuario» | P44 a P48 |
+| 9 | `cargo xtask check`, `vt-suite` y `bench --quick`, en verde | CI en los cuatro runners. Ninguna cuenta de instrucciones sube más de un 2 % sin decirlo | Nada: en verde en los cuatro, ya con GPUI 0.3.0 *[ejecución 52348339672, commit `98b9ebf`]* |
+| 10 | El usuario ha visto lo nuevo pintado | La app, en los dos modos: los puntos 4 y 5 de `docs/identidad-visual.md:524-534`, y las propuestas de este hito, que están en el punto 5 de «Lo que es del usuario» | Que la mire: está todo pintado |
 | 11 | Una semana de uso propio en Windows, con sesiones | Lo hace el usuario (`docs/plan.md:419`). Los fallos se arreglan o se apuntan con su causa antes de cerrar | Todo lo anterior |
 
 ## Lo que se sabe de cada agente
@@ -452,7 +452,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
 
 - **Depende de**: todo. **Tamaño**: 2 a 3, más la semana del usuario.
 - **Qué**: la semana de uso; los criterios, uno a uno; `AGENTS.md`, `README.md` y `docs/plan.md` al día; y subir GPUI, como en cada hito (`AGENTS.md:76`), con lo que pida Rust antes y aparte.
-- **Hecho cuando**: cada criterio tiene su prueba citada.
+- **Hecho cuando**: cada criterio tiene su prueba citada. **Al día el 2026-12-28**, por delegación del usuario: la tabla de «Criterios de salida» dice de cada uno dónde está su prueba, y GPUI está subida (nota 0011). El hito **no está cerrado**: faltan los agentes de verdad (criterios 1, en su parte (b), y 5), ver y pulsar un aviso en la pantalla (6), y que el usuario mire lo nuevo y lo use una semana (10 y 11).
 
 ## Orden, y qué va a la vez
 
