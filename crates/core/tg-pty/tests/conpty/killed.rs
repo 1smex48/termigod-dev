@@ -25,8 +25,8 @@ use windows_sys::Win32::System::Threading::{DEBUG_ONLY_THIS_PROCESS, THREAD_SET_
 use windows_sys::core::{s, w};
 
 use crate::support::{
-    LIMIT, Watched, first_thread, is_part, is_suspended, open_thread, part_command, processes,
-    spec, system,
+    LIMIT, Watched, created_by, first_thread, is_part, is_suspended, open_thread, part_command,
+    processes, spec, system,
 };
 
 /// Lo que se puede hacer con un programa que nace parado: meterlo en un job y ponerlo en
@@ -146,6 +146,8 @@ fn si_lo_matan_mientras_lanza_algo_no_queda_nada() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        // Todavía no ha hecho nada: espera a quien lo depura.
+        let strangers = created_by(launcher.id(), &[]);
         // Si se queda, muere al soltarlo.
         let created = kill_while_launching(&mut launcher);
         launcher.wait().unwrap();
@@ -154,8 +156,7 @@ fn si_lo_matan_mientras_lanza_algo_no_queda_nada() {
         // Y tampoco queda el anfitrión, si tenía un terminal.
         let start = Instant::now();
         loop {
-            let mut left = processes();
-            left.retain(|process| process.parent == launcher.id());
+            let left = created_by(launcher.id(), &strangers);
             if left.is_empty() {
                 break;
             }

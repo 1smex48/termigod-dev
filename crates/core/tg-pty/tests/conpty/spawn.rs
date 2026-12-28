@@ -12,7 +12,7 @@ use tg_testkit::fake_agent::{self, LIFETIME_VAR, Order, Report};
 use windows_sys::Win32::System::Environment::GetCommandLineW;
 
 use crate::support::{
-    LIMIT, Session, in_own_process, is_part, part_spec, processes, say, spec, spec_of, system,
+    LIMIT, Session, created_by, in_own_process, is_part, part_spec, say, spec, spec_of, system,
 };
 
 /// Un texto de Windows en ASCII, para que quepa cualquiera en un aviso.
@@ -150,6 +150,8 @@ fn el_programa_y_su_carpeta_pueden_llevar_espacios_y_tildes() {
 fn lo_que_no_se_puede_lanzar_es_un_error_y_no_deja_nada() {
     const TEST: &str = "spawn::lo_que_no_se_puede_lanzar_es_un_error_y_no_deja_nada";
     in_own_process(TEST, 0, |dir| {
+        let me = std::process::id();
+        let strangers = created_by(me, &[]);
         let agent = fake_agent::path().unwrap();
         let missing = dir.join("no-esta.exe");
         for (program, cwd, cols, what, code) in [
@@ -176,11 +178,7 @@ fn lo_que_no_se_puede_lanzar_es_un_error_y_no_deja_nada() {
         // Los anfitriones que llegaron a abrirse tardan un momento en irse.
         let start = Instant::now();
         loop {
-            let me = std::process::id();
-            let left: Vec<_> = processes()
-                .into_iter()
-                .filter(|process| process.parent == me)
-                .collect();
+            let left = created_by(me, &strangers);
             if left.is_empty() {
                 break;
             }

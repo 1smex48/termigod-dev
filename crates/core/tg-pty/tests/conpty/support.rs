@@ -758,6 +758,17 @@ impl Listed {
     }
 }
 
+/// Los que ha creado `pid` y no están en `strangers`, que es lo que esto mismo daba antes de que
+/// pudiera crear ninguno.
+///
+/// De cada proceso, Windows guarda el número de quien lo creó aunque ese ya no esté, y ese número
+/// se lo puede dar a otro: a un programa recién lanzado le salen a veces hijos que no son suyos.
+pub fn created_by(pid: u32, strangers: &[Listed]) -> Vec<Listed> {
+    let mut all = processes();
+    all.retain(|one| one.parent == pid && strangers.iter().all(|other| other.pid != one.pid));
+    all
+}
+
 /// Los procesos que hay.
 pub fn processes() -> Vec<Listed> {
     let mut entry = PROCESSENTRY32W {
