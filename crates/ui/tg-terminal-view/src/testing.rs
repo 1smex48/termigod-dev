@@ -226,7 +226,7 @@ impl PlatformTextSystem for Fonts {
                 Some(run) if run.font_id == font => run.glyphs.push(glyph),
                 _ => layout.runs.push(ShapedRun {
                     font_id: font,
-                    glyphs: vec![glyph],
+                    glyphs: std::iter::once(glyph).collect(),
                 }),
             }
             layout.width += font_size * advance;
