@@ -226,6 +226,7 @@ mod tests {
         let failed = Failed::default();
         cx.update(|cx| give_up("algo", &failed, cx));
         assert!(failed.get());
+        cx.run_until_parked();
         assert_eq!(cx.windows().len(), 1);
     }
 
