@@ -537,3 +537,13 @@ Al elegir se ponen los paneles y después se guarda, con `SaveSurface` y `SaveMa
 - **Los guiones** solo se han comprobado sueltos: que se dejan leer, y que lo que escriben antes de abrir es lo que se espera.
 
 **Sin probar**: nada de esto se ha visto en una ventana de verdad, ni cuánto tarda el núcleo la primera vez que se abre la app recién instalada, que es cuando podría verse vacía un momento. Es de P50.
+
+## Decisiones (2026-12-28), la ventana puede tardar en estar
+
+Lo decidió un agente por delegación del usuario. Es preparar la subida de GPUI: desde la 0.3.0, `App::open_window` devuelve una tarea, y la ventana puede no estar todavía al volver. Con la versión fijada no cambia nada de lo que se ve.
+
+- **Las ventanas se abren con `tg_ui::open_window`**, que ya se porta como la nueva. Al subir solo cambia ella.
+- **Lo que se pone en la ventana mientras se abre espera a que esté**, y sale en su primer fotograma: si llega el selector, por ejemplo, antes de que se haya abierto vacía, no se ve vacía. Si llegan dos cosas, vale la última (`Stage`, en `src/window.rs`).
+- **Si no se puede abrir se sabe después**, y se dice igual: con un mensaje si se puede, por la consola, y acaba con 1. Lo que cambia es que, si además había una superficie apuntada que no se entendía, se sustituye aunque no se haya podido decir; la de antes queda en su `.bak`.
+- **`mark name=open` de `--perf-log` se apunta cuando la ventana está**, y no al volver de pedirla.
+- Los tests de las vistas abren sus ventanas con `TestAppContext::add_window`, que da la ventana ya abierta en las dos versiones.

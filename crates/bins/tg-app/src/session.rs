@@ -57,9 +57,9 @@ pub(crate) enum Scene {
     },
 }
 
-/// Pone algo en la ventana, que se ha abierto vacía. No hace nada si ya no está.
+/// Pone algo en la ventana, que se ha abierto vacía o se está abriendo. No hace nada si ya no está.
 pub(crate) type Put = Box<dyn Fn(Scene, &mut App)>;
-type Open = Box<dyn FnOnce(Option<Scene>, &mut App) -> Option<Put>>;
+type Open = Box<dyn FnOnce(Option<Scene>, &mut App) -> Put>;
 type End = Box<dyn Fn(Ending, &mut App)>;
 
 /// Cómo acaba el programa.
@@ -101,10 +101,11 @@ struct Asked {
 impl Session {
     /// Empieza a arrancar. Las órdenes para el núcleo van a `send`, y sus eventos se le dan a
     /// [`on_event`](Self::on_event). `open` abre la ventana, una sola vez, con lo que va en ella
-    /// o, si no se sabe todavía, vacía, y da con qué ponerlo después; `end` acaba el programa.
+    /// o, si no se sabe todavía, vacía, y da con qué ponerlo después; `end` acaba el programa. Si
+    /// no se puede abrir, lo dice y acaba quien da `open`.
     pub(crate) fn start(
         send: impl Fn(Command) + 'static,
-        open: impl FnOnce(Option<Scene>, &mut App) -> Option<Put> + 'static,
+        open: impl FnOnce(Option<Scene>, &mut App) -> Put + 'static,
         end: impl Fn(Ending, &mut App) + 'static,
         log: Option<Rc<PerfLog>>,
         cx: &mut App,
@@ -268,8 +269,7 @@ impl Session {
         }
         if let Some(open) = self.open.take() {
             self.mark("opening");
-            self.put = open(scene, cx);
-            self.mark("open");
+            self.put = Some(open(scene, cx));
         }
     }
 
@@ -300,7 +300,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::sync::Arc;
 
-    use gpui::{AnyWindowHandle, Empty, TestAppContext};
+    use gpui::{AnyWindowHandle, Empty, TestAppContext, Window};
     use tg_core::Error;
     use tg_settings::{Binding, LoadedSettings, Theme as ThemeSetting};
     use tg_types::preset;
@@ -339,10 +339,10 @@ mod tests {
                     let shown = Rc::clone(&shown);
                     move |scene: Option<Scene>, cx: &mut App| {
                         opened.borrow_mut().push(Theme::of(cx).scheme);
-                        window.set(Some(open_empty(cx)));
+                        open_empty(&window, cx);
                         shown.borrow_mut().extend(scene);
                         let put = move |scene, _: &mut App| shown.borrow_mut().push(scene);
-                        Some(Box::new(put) as Put)
+                        Box::new(put) as Put
                     }
                 };
                 let end = {
@@ -398,9 +398,22 @@ mod tests {
         }
     }
 
-    fn open_empty(cx: &mut App) -> AnyWindowHandle {
-        let window = cx.open_window(Default::default(), |_, cx| cx.new(|_| Empty));
-        window.unwrap().into()
+    /// Abre una ventana vacía, y la deja en `slot` cuando está.
+    fn open_empty(slot: &Rc<Cell<Option<AnyWindowHandle>>>, cx: &mut App) {
+        let slot = Rc::clone(slot);
+        let build = move |window: &mut Window, cx: &mut App| {
+            slot.set(Some(window.window_handle()));
+            cx.new(|_| Empty)
+        };
+        tg_ui::open_window(Default::default(), build, cx).detach();
+    }
+
+    /// Otra ventana de la app, que no es la suya.
+    fn open_other(cx: &mut TestAppContext) -> AnyWindowHandle {
+        let slot = Rc::default();
+        cx.update(|cx| open_empty(&slot, cx));
+        cx.run_until_parked();
+        slot.get().unwrap()
     }
 
     fn close(window: AnyWindowHandle, cx: &mut TestAppContext) {
@@ -741,7 +754,7 @@ mod tests {
         let app = Fixture::new(cx);
         app.sent();
         app.usual(cx);
-        let other = cx.update(open_empty);
+        let other = open_other(cx);
         app.close_window(cx);
         assert_eq!(app.sent(), []);
         close(other, cx);
@@ -753,7 +766,7 @@ mod tests {
         let app = Fixture::new(cx);
         app.sent();
         // Una que no es la nuestra, y que se cierra antes de que el núcleo conteste.
-        let other = cx.update(open_empty);
+        let other = open_other(cx);
         close(other, cx);
         app.answer(None, Some(FIRST), cx);
         wait(PATIENCE, cx);

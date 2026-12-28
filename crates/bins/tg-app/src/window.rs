@@ -12,9 +12,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Size, StyleRefinement, Styled as _, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowOptions, div, px,
+    AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    IntoElement, ParentElement as _, Render, SharedString, Size, StyleRefinement, Styled as _,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px,
 };
 use gpui_component::Root;
 use tg_agents_view::{AgentsView, NewSession, Outside};
@@ -85,11 +85,23 @@ impl Render for AgentsPanel {
 struct Stage {
     core: Arc<CoreHandle>,
     alerts: Entity<Alerts>,
+    /// Su ventana. `None` mientras se está abriendo.
+    window: Option<AnyWindowHandle>,
+    /// Lo que hay que poner en cuanto esté.
+    waiting: Option<Scene>,
     /// `None` mientras no se sabe.
     inside: Option<AnyView>,
 }
 
 impl Stage {
+    /// Ya está su ventana, sin pintar todavía: lo que se le ponga aquí sale en el primer fotograma.
+    fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = Some(window.window_handle());
+        if let Some(scene) = self.waiting.take() {
+            self.put(scene, window, cx);
+        }
+    }
+
     fn put(&mut self, scene: Scene, window: &mut Window, cx: &mut Context<Self>) {
         let inside: AnyView = match scene {
             Scene::Panels { surface, problems } => {
@@ -142,14 +154,29 @@ impl Render for Stage {
     }
 }
 
-/// Abre la ventana con `scene` dentro o, sin ella, vacía. Da con qué ponerle algo después.
+/// Pone `scene` en la ventana de `stage` o, si se está abriendo, cuando esté. No hace nada si ya no
+/// está.
+fn put(stage: &WeakEntity<Stage>, scene: Scene, cx: &mut App) {
+    let window = stage.read_with(cx, |stage, _| stage.window);
+    if let Ok(Some(window)) = window {
+        _ = window.update(cx, |_, window, cx| {
+            stage.update(cx, |stage, cx| stage.put(scene, window, cx))
+        });
+    } else {
+        _ = stage.update(cx, |stage, _| stage.waiting = Some(scene));
+    }
+}
+
+/// Abre la ventana con `scene` dentro o, sin ella, vacía. Da con qué ponerle algo después, que vale
+/// desde ya, aunque la ventana no esté todavía. Si no se puede abrir se le dice a `failed`.
 pub(crate) fn open(
     core: Arc<CoreHandle>,
     scene: Option<Scene>,
     alerts: &Entity<Alerts>,
     log: Option<Rc<PerfLog>>,
+    failed: impl FnOnce(String, &mut App) + 'static,
     cx: &mut App,
-) -> Result<Put, String> {
+) -> Put {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, WINDOW.map(px), cx)),
         window_min_size: Some(SMALLEST.map(px)),
@@ -163,29 +190,36 @@ pub(crate) fn open(
     let stage = cx.new(|_| Stage {
         core,
         alerts: alerts.clone(),
+        window: None,
+        waiting: scene,
         inside: None,
     });
     let kept = stage.downgrade();
-    let window = cx
-        .open_window(options, |window, cx| {
-            // Antes del primer fotograma, para que no se vea la ventana vacía.
-            if let Some(scene) = scene {
-                stage.update(cx, |stage, cx| stage.put(scene, window, cx));
+    let measured = log.clone();
+    let build = move |window: &mut Window, cx: &mut App| {
+        // Antes del primer fotograma, para que no se vea la ventana vacía.
+        stage.update(cx, |stage, cx| stage.begin(window, cx));
+        let content: AnyView = match measured {
+            Some(log) => cx.new(|cx| Measured::new(stage.into(), log, cx)).into(),
+            None => stage.into(),
+        };
+        cx.new(|cx| Root::new(content, window, cx))
+    };
+    let opening = tg_ui::open_window(options, build, cx);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| match opened {
+            Ok(_) => {
+                if let Some(log) = log {
+                    log.mark("open");
+                }
+                cx.activate(true);
             }
-            let content: AnyView = match log {
-                Some(log) => cx.new(|cx| Measured::new(stage.into(), log, cx)).into(),
-                None => stage.into(),
-            };
-            cx.new(|cx| Root::new(content, window, cx))
-        })
-        .map_err(|error| format!("no se pudo abrir la ventana: {error:#}"))?;
-    cx.activate(true);
-    Ok(Box::new(move |scene, cx| {
-        // Con la ventana cerrada ya no están.
-        _ = window.update(cx, |_, window, cx| {
-            kept.update(cx, |stage, cx| stage.put(scene, window, cx))
+            Err(error) => failed(format!("no se pudo abrir la ventana: {error:#}"), cx),
         });
-    }))
+    })
+    .detach();
+    Box::new(move |scene, cx| put(&kept, scene, cx))
 }
 
 /// Hace los paneles, la barra y lo que los une.
@@ -299,7 +333,7 @@ mod tests {
         put: Put,
         /// La carpeta del usuario.
         home: &'a Path,
-        core: &'a CoreHandle,
+        core: &'a Arc<CoreHandle>,
     }
 
     /// Una ventana recién abierta con un núcleo de verdad, sin ninguna sesión y con los agentes de
@@ -320,11 +354,13 @@ mod tests {
         let events = RefCell::new(core.subscribe());
         let put = cx.update(|cx| {
             let alerts = Alerts::start(cx);
-            open(Arc::clone(&core), scene, &alerts, None, cx)
+            let failed = |error, _: &mut App| panic!("{error}");
+            open(Arc::clone(&core), scene, &alerts, None, failed, cx)
         });
+        cx.run_until_parked();
         let window = VisualTestContext::from_window(cx.windows()[0], cx);
         let opened = Opened {
-            put: put.unwrap(),
+            put,
             home: folder.path(),
             core: &core,
         };
@@ -401,6 +437,31 @@ mod tests {
                 .update(|window, _| window.remove_window());
             cx.update(|cx| put(picker(), cx));
             assert_eq!(cx.windows(), []);
+        });
+    }
+
+    /// Mientras se abre se le puede poner algo, y sale en su primer fotograma. Vale lo último.
+    #[gpui::test]
+    fn lo_que_se_pone_mientras_se_abre_sale_al_abrirse(cx: &mut TestAppContext) {
+        with_new_window("mientras", None, None, cx, |opened, _, cx| {
+            let stage = cx.update(|cx| {
+                let alerts = Alerts::start(cx);
+                cx.new(|_| Stage {
+                    core: Arc::clone(opened.core),
+                    alerts,
+                    window: None,
+                    waiting: Some(panels(None)),
+                    inside: None,
+                })
+            });
+            cx.update(|cx| put(&stage.downgrade(), picker(), cx));
+            assert!(stage.read_with(cx, |stage, _| stage.inside.is_none()));
+            let window = cx.add_window(|window, cx| {
+                stage.update(cx, |stage, cx| stage.begin(window, cx));
+                Root::new(stage, window, cx)
+            });
+            let window = RefCell::new(VisualTestContext::from_window(window.into(), cx));
+            assert!(sees(&window, "picker"));
         });
     }
 

@@ -54,9 +54,18 @@ pub(crate) fn show(text: String) {
 /// Lo que hace [`show`] en cuanto arranca GPUI.
 fn only_message(text: &str, exe: Option<&Path>, cx: &mut App) {
     init(exe, None, cx);
-    if tg_ui::show_message(text, cx).is_err() {
-        cx.quit();
-    }
+    tell_or_quit(text, cx);
+}
+
+/// Enseña `text` en una ventana o, si no se puede, acaba: sin ninguna no lo cerraría nadie.
+fn tell_or_quit(text: &str, cx: &mut App) {
+    let opening = tg_ui::show_message(text, cx);
+    cx.spawn(async move |cx| {
+        if opening.await.is_err() {
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
 }
 
 /// Lo que hace [`run`] en cuanto arranca GPUI.
@@ -132,13 +141,10 @@ fn launch(files: Files, log: Log, failed: &Failed, cx: &mut App) -> Result<(), S
     let alerts = Alerts::start(cx);
     let open = {
         let (log, failed, alerts) = (log.clone(), Rc::clone(failed), alerts.clone());
-        move |scene, cx: &mut App| match window::open(core, scene, &alerts, log, cx) {
-            Ok(put) => Some(put),
-            Err(error) => {
-                give_up(&format!("{NOT_STARTED}{error}"), &failed, cx);
-                None
-            }
-        }
+        let give_up = move |error: String, cx: &mut App| {
+            give_up(&format!("{NOT_STARTED}{error}"), &failed, cx);
+        };
+        move |scene, cx: &mut App| window::open(core, scene, &alerts, log, give_up, cx)
     };
     let end = {
         let failed = Rc::clone(failed);
@@ -170,9 +176,7 @@ fn launch(files: Files, log: Log, failed: &Failed, cx: &mut App) -> Result<(), S
 fn give_up(text: &str, failed: &Failed, cx: &mut App) {
     failed.set(true);
     console::complain(text);
-    if tg_ui::show_message(text, cx).is_err() {
-        cx.quit();
-    }
+    tell_or_quit(text, cx);
     cx.on_window_closed(|cx, _| cx.quit()).detach();
 }
 
@@ -246,6 +250,8 @@ mod tests {
             // Cada vez con una aplicación nueva, que no recuerde las de antes.
             let cx = TestAppContext::build(cx.dispatcher.clone(), None);
             cx.update(|cx| start(&exe, &crashes, cx));
+            // Que acabe de abrir lo que abra, antes de soltar la aplicación.
+            cx.run_until_parked();
             cx.update(|cx| {
                 let kit = cx.theme();
                 let families = [&kit.font_family, &kit.mono_font_family];
