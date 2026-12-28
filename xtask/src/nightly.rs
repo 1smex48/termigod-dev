@@ -32,8 +32,26 @@ fn jobs(text: &str) -> BTreeMap<&str, Vec<&str>> {
     jobs
 }
 
+/// Cuándo van solos: todos menos el canario, cada noche; y él, los domingos.
+const EVERY_NIGHT: &str = "23 2 * * *";
+const SUNDAYS: &str = "41 3 * * 0";
+
+/// La condición de un trabajo: que lo pida quien lo lanza a mano, o que sea su hora. A mano no
+/// hay hora ninguna, y a cada hora no van los de la otra.
+fn condition(name: &str) -> String {
+    let other = if name == "canario-gpui" {
+        EVERY_NIGHT
+    } else {
+        SUNDAYS
+    };
+    format!(
+        "contains(fromJSON('[\"todos\", \"{name}\"]'), inputs.trabajo || 'todos') && \
+         github.event.schedule != '{other}'"
+    )
+}
+
 #[test]
-fn solo_se_lanza_a_mano_y_cada_trabajo_se_puede_lanzar_suelto() {
+fn van_solos_a_su_hora_y_cada_trabajo_se_puede_lanzar_suelto() {
     let text = workflow();
     let on: Vec<&str> = text
         .lines()
@@ -41,10 +59,9 @@ fn solo_se_lanza_a_mano_y_cada_trabajo_se_puede_lanzar_suelto() {
         .skip(1)
         .take_while(|line| line.starts_with(' '))
         .collect();
-    assert_eq!(on[0], "  workflow_dispatch:");
-    // El otro disparador está escrito, pero en un comentario.
-    assert!(on.iter().all(|line| !line.contains("schedule")), "{on:?}");
-    assert!(text.contains("\n#   schedule:\n"), "{text}");
+    let times = [EVERY_NIGHT, SUNDAYS].map(|time| format!("    - cron: \"{time}\""));
+    let expected = ["  schedule:", &times[0], &times[1], "  workflow_dispatch:"];
+    assert_eq!(on[..4], expected);
 
     let jobs = jobs(&text);
     let names: Vec<&str> = jobs.keys().copied().collect();
@@ -64,10 +81,8 @@ fn solo_se_lanza_a_mano_y_cada_trabajo_se_puede_lanzar_suelto() {
         // Ninguno espera a otro, menos el aviso.
         assert_eq!(has("    needs: "), *name == "canario-aviso", "{name}");
         if *name != "canario-aviso" {
-            let condition = format!(
-                "    if: contains(fromJSON('[\"todos\", \"{name}\"]'), inputs.trabajo || 'todos')"
-            );
-            assert!(has(&condition), "{name}: {lines:#?}");
+            let condition = format!("    if: {}", condition(name));
+            assert!(lines.contains(&&*condition), "{name}: {lines:#?}");
         }
     }
 }
@@ -135,18 +150,18 @@ fn un_fallo_se_ve_y_el_aviso_sale_solo_si_lo_hay() {
             .filter_map(|line| line.trim_start().strip_prefix("if: "))
             .collect()
     };
-    let own = |name: &str| {
-        format!("contains(fromJSON('[\"todos\", \"{name}\"]'), inputs.trabajo || 'todos')")
-    };
-    assert_eq!(conditions("entrada-aleatoria"), [own("entrada-aleatoria")]);
+    assert_eq!(
+        conditions("entrada-aleatoria"),
+        [condition("entrada-aleatoria")]
+    );
     // El resumen y la lista, aunque falle.
     assert_eq!(
         conditions("mutantes"),
-        [own("mutantes").as_str(), "always()", "always()"]
+        [condition("mutantes").as_str(), "always()", "always()"]
     );
     assert_eq!(
         conditions("canario-gpui"),
-        [own("canario-gpui").as_str(), "failure()"]
+        [condition("canario-gpui").as_str(), "failure()"]
     );
     assert_eq!(
         conditions("canario-aviso"),
@@ -156,7 +171,7 @@ fn un_fallo_se_ve_y_el_aviso_sale_solo_si_lo_hay() {
     let not_windows = "runner.os != 'Windows'";
     assert_eq!(
         conditions("agentes"),
-        [&own("agentes"), not_windows, not_windows, "always()"]
+        [&condition("agentes"), not_windows, not_windows, "always()"]
     );
 
     // Con una tubería, un paso de Linux falla por lo que hay delante solo si pide

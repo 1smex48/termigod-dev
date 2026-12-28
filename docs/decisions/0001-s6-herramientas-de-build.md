@@ -560,3 +560,12 @@ Lo decidió un agente por delegación del usuario.
 - **Lo que cuesta.** Para leer esa línea, cargo-nextest escribe en una tubería y no en el terminal, así que en local ya no salen su barra de progreso ni sus colores. En el CI sale lo mismo que antes.
 - **Un programa que un test deje en marcha no hace esperar a `check`**, aunque tenga la tubería abierta: cuando cargo-nextest acaba, se lee lo que quede y se sigue.
 - **Los demás pasos siguen mirando solo el código de salida.** Con los doctests, clippy y cargo-deny podría pasar lo mismo si los matan así; no se ha visto, y no tienen una última línea que lo diga igual de claro.
+
+## Decisiones (2026-12-28), los trabajos nocturnos van solos
+
+Lo decidió un agente por delegación del usuario. `nightly.yml` se lanzaba solo a mano, porque el canario de GPUI salía siempre en rojo: la versión nueva no encajaba con nada. Con la subida a GPUI 0.3.0 ya no hay ese motivo.
+
+- **Cada noche** van la entrada aleatoria, los mutantes y los agentes de verdad. Ninguno bloquea nada.
+- **El canario, los domingos.** GPUI Kit saca una versión cada pocos días y Termigod sube al cerrar cada hito: una que no encaje saldría en rojo todas las noches hasta entonces, y GitHub manda un correo por cada una. Una vez por semana basta para enterarse.
+- **Los mutantes se reparten en 17 trozos y no en 41.** Los 41 eran una estimación. Medido el 2026-12-27, uno de esos trozos eran 160 cambios y 17 minutos; con 17 son unos 400 y 40 minutos, de los 60 que tiene. El núcleo entero se recorre así en 17 noches *[deducido]*. Sigue siendo primo, por lo mismo que antes.
+- **GitHub apaga el horario** de un repositorio público que pasa 60 días sin actividad. Si eso ocurre, se enciende otra vez en la pestaña Actions.

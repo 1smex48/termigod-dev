@@ -6,22 +6,22 @@ name: Trabajos nocturnos
 # para los demás. Lo que dice cada uno sale en el resumen de la ejecución. Qué hacen y por qué está
 # en la nota 0001, «Decisiones (2026-12-26)», y lo de los agentes, en la 0015, «paquete P49».
 #
-# Todavía no son nocturnos: se lanzan a mano, todos o uno, con «Run workflow» en la pestaña Actions
-# o con `gh workflow run nightly.yml --ref RAMA -f trabajo=mutantes`. GitHub lo ofrece cuando este
-# archivo está en `main`. Desde que el repositorio es público no gastan minutos, y falta decidir que
-# vayan solos. Entonces se añade esto a `on`, a una hora que no sea en punto, que es cuando GitHub
-# va más cargado:
+# Van solos cada noche menos el canario, que va los domingos: GPUI Kit saca versiones cada pocos
+# días, y una que no encaje sale en rojo hasta la subida del cierre del hito. Las horas, que son
+# UTC, no son en punto, que es cuando GitHub va más cargado. Y se lanzan también a mano, todos o
+# uno, con «Run workflow» en la pestaña Actions o con
+# `gh workflow run nightly.yml --ref RAMA -f trabajo=mutantes`.
 #
-#   schedule:
-#     - cron: "23 2 * * *"
-#
-# Lo que tardarían, estimado con los tiempos del CI y sin que haya acabado ninguno: la entrada
-# aleatoria, 35 minutos; los mutantes, 70; el canario, de 4 a 16, o el doble cuando falle, porque
-# lo repite con las versiones fijadas; y los agentes, uno o dos en cada sistema, medido.
+# Lo que tardan, medido: la entrada aleatoria, 35 minutos; los mutantes, menos de una hora; el
+# canario, de 4 a 16, o el doble cuando falla, porque lo repite con las versiones fijadas,
+# estimado; y los agentes, uno o dos en cada sistema.
 #
 # Lo que deja una ejecución lo puede ver y bajar cualquiera: aquí, el resumen y la lista de
 # mutantes. Ningún trabajo sube la app ni nada que la lleve dentro.
 on:
+  schedule:
+    - cron: "23 2 * * *"
+    - cron: "41 3 * * 0"
   workflow_dispatch:
     inputs:
       trabajo:
@@ -45,8 +45,8 @@ jobs:
   # la orden que lo repite, que vale también en otro sistema.
   entrada-aleatoria:
     name: entrada aleatoria
-    # Con `schedule` no hay entradas, y van todos.
-    if: contains(fromJSON('["todos", "entrada-aleatoria"]'), inputs.trabajo || 'todos')
+    # Con `schedule` no hay entradas, y van todos los de esa hora.
+    if: contains(fromJSON('["todos", "entrada-aleatoria"]'), inputs.trabajo || 'todos') && github.event.schedule != '41 3 * * 0'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -83,7 +83,7 @@ jobs:
   # ejecución prueba un trozo distinto (xtask/src/mutants.rs). No falla porque los haya.
   mutantes:
     name: mutantes del núcleo
-    if: contains(fromJSON('["todos", "mutantes"]'), inputs.trabajo || 'todos')
+    if: contains(fromJSON('["todos", "mutantes"]'), inputs.trabajo || 'todos') && github.event.schedule != '41 3 * * 0'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -144,7 +144,7 @@ jobs:
   # puede escribir en el repositorio, y el aviso lo da el siguiente.
   canario-gpui:
     name: canario de GPUI
-    if: contains(fromJSON('["todos", "canario-gpui"]'), inputs.trabajo || 'todos')
+    if: contains(fromJSON('["todos", "canario-gpui"]'), inputs.trabajo || 'todos') && github.event.schedule != '23 2 * * *'
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -220,7 +220,7 @@ jobs:
   # de usuario vacía. De lo que pintan no se enseña ni se guarda nada, ni se les contesta.
   agentes:
     name: agentes (${{ matrix.os }})
-    if: contains(fromJSON('["todos", "agentes"]'), inputs.trabajo || 'todos')
+    if: contains(fromJSON('["todos", "agentes"]'), inputs.trabajo || 'todos') && github.event.schedule != '41 3 * * 0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:

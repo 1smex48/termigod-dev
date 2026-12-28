@@ -48,13 +48,12 @@ use crate::{metadata, tools};
 const USAGE: &str = "uso: cargo xtask mutants NÚMERO MINUTOS RESUMEN, con el número de la \
                      ejecución, los minutos que puede durar y el archivo del resumen";
 
-/// En cuántos trozos se reparten los cambios. Es una estimación, sin que haya acabado
-/// todavía ninguna pasada: unos 4.000 cambios, y 100 en una hora. La primera dice cuántos
-/// hay de verdad en su trozo.
+/// En cuántos trozos se reparten los cambios. Con 41, uno eran 160 y tardó 17 minutos en un
+/// runner (2026-12-27): con 17 son unos 400, y 40 minutos de la hora que se le da.
 ///
 /// Es primo a propósito: el número de la ejecución sube también con las que solo lanzan otro
 /// trabajo, y así, aunque se alternen siempre igual, a la larga tocan todos los trozos.
-const SHARDS: u64 = 41;
+const SHARDS: u64 = 17;
 
 /// Dónde deja cargo-mutants lo suyo: dentro, en `mutants.out/`.
 const OUTPUT: &str = "target/mutants";
@@ -342,7 +341,7 @@ mod tests {
                 "target/mutants",
                 "--no-times",
                 "--shard",
-                "5/41",
+                "2/17",
                 "--",
                 // La configuración vigilada, y ninguna otra; y que no haya tests es un fallo.
                 "--config-file",
@@ -537,7 +536,7 @@ mod tests {
             &lines,
         );
         for part in [
-            "trozo 7 de 41",
+            "trozo 7 de 17",
             "Se acabó el tiempo antes que el trozo. Cambios probados: 153, de 6.",
             "| tg-pty | 1 | 0 | 0 | 0 |\n| tg-vt | 2 | 150 | 0 | 0 |\n",
             "(100 de 150)",
