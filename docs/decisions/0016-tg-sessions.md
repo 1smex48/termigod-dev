@@ -182,3 +182,9 @@ Del diseño se ha cambiado además: deshacer va siempre por el camino de quitar,
 Lo decidió un agente por delegación del usuario. Un test falló una vez en Linux, y tenía razón: `quitar_espera_a_que_se_acabe_de_mirar_y_no_se_vuelve_a_mirar`. Al quitar una sesión con su carpeta, el turno de esa carpeta se soltaba antes de apuntar que ya no estaba, y la sesión sigue ahí mientras se cierra su terminal. En ese rato cabía lanzar git en una carpeta borrada, si el usuario había pedido mirarla. No se perdía nada: era trabajo de más y un error que nadie llegaba a ver.
 
 Ahora se apunta en la copia de trabajo que ya no está (`is_gone`), y el turno se suelta después. El test `una_carpeta_que_ya_no_esta_no_se_mira` lo repite siempre, parando el cierre del terminal.
+
+## Decisiones (2026-12-28), una lista de antes no vale
+
+Lo decidió un agente por delegación del usuario. Otro test que falló una vez en Linux, y también tenía razón: `las_carpetas_sin_sesion`. Los worktrees que hay se listan de fondo. Si se quitaba una carpeta con una lista a medias, esa lista llegaba después y la traía de vuelta: salía otra vez entre las que sobran, hasta que llegaba la siguiente. No se perdía nada, pero lo que se veía no era verdad.
+
+Ahora cada lista se acuerda de cuántas carpetas se habían quitado al pedirla (`removals`), y si después se ha quitado otra no se usa: quitarla ha pedido una lista nueva. El test `una_lista_de_antes_no_devuelve_la_carpeta_que_se_ha_quitado` lo repite siempre.

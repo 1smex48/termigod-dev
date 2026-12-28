@@ -880,10 +880,16 @@ impl WorktreeProvider for FakeTrees {
         })
     }
 
+    /// Lo que da es lo que había al pedirla, aunque se pare en «list». Con «lists» en los fallos
+    /// no se puede mirar.
     fn list(&self, repo: &Path) -> tg_worktree::Result<Vec<Listed>> {
         let what = format!("{} en {}", self.0.short(repo), self.0.short(&self.1));
-        self.0.call("list", &what);
         let trees = self.0.state().trees.clone();
+        let must_fail = must_fail(&mut self.0.state(), "lists");
+        self.0.call("list", &what);
+        if must_fail {
+            return Err(tg_worktree::Error::Broken(repo.to_owned()));
+        }
         let is_here = |tree: &Listed| tree.id.path.starts_with(&self.1);
         Ok(trees.into_iter().filter(is_here).collect())
     }

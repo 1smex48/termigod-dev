@@ -63,6 +63,8 @@ pub(crate) struct Registry {
     restore_skipped: bool,
     places: Vec<Listing>,
     list_wanted: bool,
+    /// Cuántas carpetas se han quitado.
+    removals: u64,
     /// Por orden de número.
     sessions: Vec<Session>,
     waiting: Vec<SessionId>,
@@ -913,7 +915,13 @@ impl Registry {
         for place in &mut self.places {
             place.found.retain(|one| !is_gone || one.id.path != folder);
         }
+        self.removals += u64::from(is_gone);
         self.list_wanted = true;
+    }
+
+    /// Cuántas carpetas se han quitado, para saber si una lista es de antes de la última.
+    pub(crate) fn removals(&self) -> u64 {
+        self.removals
     }
 
     pub(crate) fn has_leftover(&self, id: &WorktreeId) -> bool {
@@ -1311,7 +1319,13 @@ impl Registry {
 
     /// Los worktrees que hay en un sitio. Si la carpeta de una sesión parada ya no está o le
     /// faltan archivos, se dice sin esperar a que el usuario intente abrirla.
-    pub(crate) fn saw_list(&mut self, place: &Place, found: Vec<Listed>) {
+    ///
+    /// `removals` son las que se habían quitado al pedir la lista. Si después se ha quitado
+    /// otra, puede traerla todavía, y no vale: quitarla ha pedido una lista nueva.
+    pub(crate) fn saw_list(&mut self, place: &Place, found: Vec<Listed>, removals: u64) {
+        if removals != self.removals {
+            return;
+        }
         for Listed { id, state, .. } in &found {
             let why = match state {
                 State::Missing => Error::NoFolder(id.path.clone()),

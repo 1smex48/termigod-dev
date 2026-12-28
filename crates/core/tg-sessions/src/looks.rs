@@ -65,6 +65,7 @@ impl<T: Terminals> Shared<T> {
                 return;
             };
             let (outside, asked) = (Arc::clone(&self.outside), place.clone());
+            let removals = self.registry().removals();
             let found = blocking(permit, move || {
                 let trees = outside.worktrees(&asked.root)?;
                 Ok::<_, Error>(trees.list(&asked.repository)?)
@@ -72,7 +73,7 @@ impl<T: Terminals> Shared<T> {
             // De uno que no se puede mirar, porque ya no está o es de un disco sin conectar, se
             // queda lo último que se supo.
             if let Ok(found) = found.await {
-                self.change(|registry| registry.saw_list(&place, found));
+                self.change(|registry| registry.saw_list(&place, found, removals));
             }
         }
     }

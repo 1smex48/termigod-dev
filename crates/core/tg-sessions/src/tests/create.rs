@@ -674,6 +674,37 @@ fn las_carpetas_sin_sesion() {
     });
 }
 
+/// Una lista que se pidió antes de quitar una carpeta y llega después no la trae de vuelta.
+#[test]
+fn una_lista_de_antes_no_devuelve_la_carpeta_que_se_ha_quitado() {
+    run(async |world| {
+        let mut app = world.app().await;
+        app.create(1, "menú").await;
+        world.put_tree("suelta", State::Ready);
+        app.manager.shutdown().await;
+        let mut app = world.app().await;
+        let now = app
+            .until("la que sobra", |now| now.leftovers.len() == 1)
+            .await;
+        let loose = now.leftovers[0].id.clone();
+        // Un intento que no sale hace que se listen otra vez, y esa lista se queda a medias.
+        world.take_log();
+        world.hold("list");
+        world.fail("remove", 1);
+        let safe = tg_worktree::RemoveMode::Safe;
+        let failed = app.manager.remove_leftover(loose.clone(), safe.clone());
+        assert!(failed.await.is_err());
+        world.wait("list", 1).await;
+        app.manager.remove_leftover(loose, safe).await.unwrap();
+        assert_eq!(app.watch.now().leftovers, []);
+        // La siguiente no puede arreglar nada: lo que se ve es lo que dejó la de antes.
+        world.fail("lists", 1);
+        world.let_go("list");
+        world.wait("list", 2).await;
+        assert_eq!(app.watch.now().leftovers, []);
+    });
+}
+
 /// Una que se ha quedado sin carpeta, o a la que le faltan archivos, se dice al abrir la app.
 #[test]
 fn una_sesion_sin_su_carpeta_se_nota_sin_abrirla() {
