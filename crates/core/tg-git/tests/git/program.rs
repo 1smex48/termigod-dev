@@ -17,7 +17,7 @@ use crate::support::{LIMIT, Sandbox, link_folder};
 const FILE_NAME: &str = if cfg!(windows) { "git.exe" } else { "git" };
 
 /// Pone en `folder` un git de mentira.
-fn install(folder: &Path) {
+pub fn install(folder: &Path) {
     fs::create_dir_all(folder).unwrap();
     let (from, to) = (fake_agent::path().unwrap(), folder.join(FILE_NAME));
     #[cfg(windows)]

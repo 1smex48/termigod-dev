@@ -1,5 +1,6 @@
 //! Una carpeta temporal con repositorios, y el entorno con el que se usan.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tg_git::Git;
 
@@ -188,6 +189,47 @@ impl Sandbox {
         repo
     }
 
+    /// El árbol que daría un git corriente con lo que hay en la carpeta, que es el que iría al
+    /// commit. Trabaja con una copia del índice, pero **escribe en el repositorio**: se llama lo
+    /// último.
+    #[track_caller]
+    pub fn plain_tree(&self, repo: &Path, env: &[(&str, &OsStr)]) -> String {
+        let index = repo.join(".git").join("index");
+        let copy = self.path().join("índice de la prueba");
+        let _ = fs::remove_file(&copy);
+        if index.exists() {
+            fs::copy(&index, &copy).unwrap();
+            set_date(&copy, fs::metadata(&index).unwrap().modified().unwrap());
+        }
+        let run = |args: &[&str]| {
+            let mut command = self.command(repo, args);
+            command.envs(env.iter().copied());
+            let output = command.env("GIT_INDEX_FILE", &copy).output().unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "git {args:?}: {errors}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        run(&["-c", "core.longpaths=true", "add", "-A"]);
+        run(&["write-tree"]).trim().to_owned()
+    }
+
+    /// Una configuración del usuario con Git LFS. **Hace falta el de verdad**: lo que se
+    /// comprueba es dónde guarda él sus archivos.
+    #[track_caller]
+    pub fn lfs_config(&self) -> PathBuf {
+        let version = Command::new("git-lfs").arg("version").output();
+        assert!(
+            version.is_ok_and(|output| output.status.success()),
+            "para este test hace falta Git LFS en el `PATH`: viene con Git para Windows, y en los \
+             demás sistemas es el paquete `git-lfs`"
+        );
+        let text = "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\t\
+                    smudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\t\
+                    required = true\n";
+        write(self.path(), "global con lfs", text);
+        self.path().join("global con lfs")
+    }
+
     /// Lo que hay guardado en un repositorio, para saber si se ha bajado algo.
     #[track_caller]
     pub fn objects(&self, repo: &Path) -> String {
@@ -212,6 +254,60 @@ pub fn write(folder: &Path, file: &str, text: &str) {
     let path = folder.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
+}
+
+/// Todo lo que hay en una carpeta, con la fecha y lo que lleva dentro cada cosa. Para comprobar que
+/// no la ha tocado nadie.
+pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
+    let mut all = BTreeMap::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let data = fs::symlink_metadata(&path).unwrap();
+            let inside = if data.is_dir() {
+                folders.push(path.clone());
+                Vec::new()
+            } else {
+                fs::read(&path).unwrap()
+            };
+            all.insert(path, (data.modified().unwrap(), inside));
+        }
+    }
+    all
+}
+
+/// Le pone a los datos de un repositorio, que están en esa carpeta, una fecha de hace años: si
+/// alguien toca algo, se nota aunque lo deje igual. Al índice no, porque con una anterior a la de
+/// los archivos git tiene que compararlos todos cada vez.
+#[track_caller]
+pub fn age(folder: &Path) {
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1 << 30);
+    for path in everything_in(folder).into_keys() {
+        if path.is_file() && !path.ends_with("index") {
+            set_date(&path, old);
+        }
+    }
+}
+
+/// Cambia la fecha de un archivo, también si es de solo lectura.
+#[track_caller]
+pub fn set_date(path: &Path, date: SystemTime) {
+    let before = fs::metadata(path).unwrap().permissions();
+    let mut open = before.clone();
+    #[cfg(windows)]
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "en Windows es solo un atributo"
+    )]
+    open.set_readonly(false);
+    #[cfg(unix)]
+    std::os::unix::fs::PermissionsExt::set_mode(&mut open, 0o644);
+    fs::set_permissions(path, open).unwrap();
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(date).unwrap();
+    drop(file);
+    fs::set_permissions(path, before).unwrap();
 }
 
 /// La ruta sin el prefijo que le pone Windows al quitarle los enlaces.

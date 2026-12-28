@@ -8,9 +8,11 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
+use std::thread;
 use std::time::{Duration, SystemTime};
 
-use tg_git::{Base, Git, NewWorktree, Skipped};
+use tg_git::{Base, DiffOptions, Error, Git, LeftOutReason, NewWorktree, Skipped, Snapshot};
 
 use crate::support::{Sandbox, for_shell, write, write_script};
 
@@ -81,7 +83,32 @@ impl Trap {
         let _ = git.private(dir);
         let _ = git.is_in_a_ref(dir, &"0".repeat(40));
         let _ = git.ignored_matching(dir, &dir.join(".gitattributes"));
+        let _ = git.own_filters(dir);
         assert_eq!(self.take_marks(), "");
+        // Con algo nuevo, para que haya que guardarlo. Lo demás está sin tocar.
+        write(dir, "solo para la foto.txt", "nuevo\n");
+        let _ = self.photo(&git);
+        fs::remove_file(dir.join("solo para la foto.txt")).unwrap();
+        assert_eq!(self.take_marks(), "", "al sacar una foto");
+    }
+
+    /// Saca una foto en un almacén nuevo, y pregunta todo lo que se puede preguntar con ella.
+    fn photo(&self, git: &Git) -> Result<Snapshot, Error> {
+        self.date.set(self.date.get() + 1);
+        let folder = format!("almacén {}", self.date.get());
+        let store = git.store(&self.repo, &self.sandbox.path().join(folder))?;
+        let base = git.merge_base(&store, Some("refs/heads/vieja"), None);
+        let photo = git.snapshot(&store, &AtomicBool::new(false));
+        let empty = store.empty_tree();
+        let head = git.head_tree(&store);
+        // Con una basta: se pregunta desde el almacén, sin la configuración del repositorio.
+        let taken = photo.as_ref().ok().map(|photo| photo.tree.clone());
+        if let Some(tree) = taken.or(base.ok().flatten()).or(head.ok()) {
+            let _ = git.diff(&empty, &tree, &DiffOptions::default());
+            let _ = git.differences(&empty, &tree);
+            let _ = git.read(&tree, Path::new("a.txt"));
+        }
+        photo
     }
 
     /// Crea un worktree, si se puede, y lo quita. Da lo que git se ha saltado.
@@ -141,6 +168,16 @@ impl Trap {
 
 const STATUS: [&str; 2] = ["status", "--porcelain"];
 
+/// Prueba lo mismo con cada uno, todos a la vez: son muchos programas.
+fn at_once<const N: usize>(all: [&str; N], test: impl Fn(&str) + Sync) {
+    let test = &test;
+    thread::scope(|scope| {
+        for one in all {
+            scope.spawn(move || test(one));
+        }
+    });
+}
+
 #[test]
 fn ni_fsmonitor_ni_los_ganchos() {
     let trap = Trap::new();
@@ -190,7 +227,7 @@ fn ni_lo_demas_que_puede_llevar_una_orden() {
 
 #[test]
 fn ni_los_filtros() {
-    for key in ["clean", "process"] {
+    at_once(["clean", "process"], |key| {
         let trap = Trap::new();
         trap.config(&format!("filter.malo.{key}"), &trap.order(key));
         trap.config("filter.malo.required", "true");
@@ -199,22 +236,59 @@ fn ni_los_filtros() {
         assert_eq!(trap.sandbox.git().changes(&trap.repo).unwrap(), []);
         trap.is_avoided(&STATUS, key);
         trap.adding_runs_nothing().unwrap();
+    });
+}
+
+/// Con todo puesto a la vez, y con algo que guardar en cada sitio. La foto sale: que no se ejecute
+/// nada porque ha fallado antes no probaría nada.
+#[test]
+fn sacar_una_foto_tampoco_ejecuta_nada() {
+    let trap = Trap::new();
+    trap.sandbox.commit(&trap.repo, "b.md", "uno\n");
+    trap.sandbox.run(&trap.repo, &["branch", "vieja"]);
+    let hooks = trap.sandbox.folder("ganchos");
+    let hook = |name| format!("{} </dev/null", trap.order(name));
+    write_script(&hooks, "post-index-change", &hook("carpeta"));
+    trap.config("core.hooksPath", &for_shell(&hooks));
+    trap.config("hook.mío.event", "post-index-change");
+    trap.config("hook.mío.command", &hook("config"));
+    trap.config("filter.malo.clean", &trap.order("filtro"));
+    trap.config("diff.malo.textconv", &trap.order("textconv"));
+    trap.config("diff.malo.command", &trap.order("programa"));
+    trap.take_marks();
+    write(&trap.repo, "a.txt", "dos\n");
+    write(&trap.repo, "b.md", "dos\n");
+    write(&trap.repo, "nuevo.md", "tres\n");
+    for fsmonitor in [false, true] {
+        if fsmonitor {
+            trap.config("core.fsmonitor", &trap.order("fsmonitor"));
+        }
+        let photo = trap.photo(&trap.sandbox.git()).unwrap();
+        assert_eq!(trap.take_marks(), "");
+        assert_eq!(photo.left_out.len(), 1);
+        assert_eq!(photo.left_out[0].path, Path::new("a.txt"));
+    }
+    // Las mismas órdenes, con un git corriente.
+    for args in [&["add", "-A"][..], &["diff", "--cached"], &["status"]] {
+        let mut command = trap.sandbox.command(&trap.repo, args);
+        command.stdin(Stdio::null()).output().unwrap();
+    }
+    let marks = trap.take_marks();
+    for name in ["carpeta", "config", "filtro", "programa", "fsmonitor"] {
+        assert!(marks.contains(name), "«{name}» no salta: {marks:?}");
     }
 }
 
 /// El nombre lo pone quien hace el repositorio.
 #[test]
 fn ni_un_filtro_con_un_nombre_raro() {
-    let trap = Trap::new();
-    for name in ["a=b", "a.b.clean", "Ñu\u{1f600}", "-c", "a\"b"] {
-        write(
-            &trap.repo,
-            ".gitattributes",
-            &format!("*.txt filter={name}\n"),
-        );
+    at_once(["a=b", "a.b.clean", "Ñu\u{1f600}", "-c", "a\"b"], |name| {
+        let trap = Trap::new();
+        let attributes = format!("*.txt filter={name}\n");
+        write(&trap.repo, ".gitattributes", &attributes);
         trap.config(&format!("filter.{name}.clean"), &trap.order("filtro"));
         trap.is_avoided(&STATUS, "filtro");
-    }
+    });
 }
 
 /// Todos los ganchos que conoce git, en su carpeta y en la configuración. Lo segundo es nuevo,
@@ -429,9 +503,19 @@ fn el_filtro_del_usuario_se_usa() {
     let git = Git::find(trap.sandbox.env(&env)).unwrap();
     assert_eq!(git.changes(&trap.repo).unwrap(), []);
     assert!(trap.take_marks().contains("usuario"));
+    let photo = trap.photo(&git).unwrap();
+    assert_eq!(photo.left_out, []);
+    let committed = trap.sandbox.run(&trap.repo, &["rev-parse", "HEAD^{tree}"]);
+    assert_eq!(photo.tree.id(), committed.trim());
+    assert!(trap.take_marks().contains("usuario"));
     // Si el repositorio lo cambia por otro, ninguno de los dos.
     trap.config("filter.malo.clean", &trap.order("cambiado"));
     assert_eq!(git.changes(&trap.repo).unwrap().len(), 1);
+    let photo = trap.photo(&git).unwrap();
+    assert_eq!(
+        photo.left_out[0].reason,
+        LeftOutReason::Filtered("malo".to_owned())
+    );
     assert_eq!(trap.take_marks(), "");
 }
 
@@ -479,6 +563,16 @@ fn ni_las_extensiones_de_git_lfs() {
         trap.touch(&a);
         assert_eq!(git.changes(&trap.repo).unwrap(), [], "{key}");
         assert_eq!(trap.take_marks(), "", "{key}");
+        // Sin ese filtro no se sabe qué ha cambiado.
+        write(&trap.repo, "a.txt", "otra cosa\n");
+        let photo = trap.photo(&git).unwrap();
+        assert_eq!(
+            photo.left_out[0].reason,
+            LeftOutReason::Filtered("malo".to_owned())
+        );
+        assert_eq!(git.own_filters(&trap.repo).unwrap(), ["malo"]);
+        assert_eq!(trap.take_marks(), "", "{key}");
+        write(&trap.repo, "a.txt", "uno\n");
         // Y con un git corriente salta.
         let mut command = trap.sandbox.command(&trap.repo, &STATUS);
         command.envs(env).stdin(Stdio::null()).output().unwrap();
@@ -569,6 +663,16 @@ fn ni_lo_que_traiga_un_submodulo() {
         .run(&sub, &["config", "filter.sub.clean", &order]);
     trap.touch(&sub.join("a.txt"));
     trap.is_avoided(&STATUS, "submódulo");
+    // Y con el submódulo en otro commit, que eso sí se guarda.
+    trap.sandbox.commit(&sub, "b.txt", "dos\n");
+    trap.touch(&sub.join("a.txt"));
+    trap.take_marks();
+    let photo = trap.photo(&trap.sandbox.git()).unwrap();
+    assert_eq!(trap.take_marks(), "");
+    assert_eq!((photo.left_out.len(), photo.submodules.len()), (0, 1));
+    trap.sandbox.run(&trap.repo, &["add", "sub"]);
+    trap.sandbox.run(&trap.repo, &["commit", "-q", "-m", "sub"]);
+    trap.take_marks();
     trap.adding_runs_nothing().unwrap();
 }
 

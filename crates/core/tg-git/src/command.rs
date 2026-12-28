@@ -29,6 +29,12 @@
 //! | `core.sshCommand` y `lfs.customtransfer.*`, que los lanza Git LFS para bajar un archivo | Sacar los archivos | `GIT_LFS_SKIP_SMUDGE=1`: no baja ninguno |
 //! | Los filtros `clean` | Quitarlo, porque hace un `git status` | Se dejan en blanco |
 //!
+//! **Sacar una foto** (`src/snapshot.rs`) es un `git status` y un `git add` sobre una copia del
+//! índice: ejecutaría los filtros `clean`, `core.fsmonitor` y el gancho `post-index-change`, y se
+//! apaga igual. Con esos filtros apagados, lo que pase por ellos no se puede comparar, y se aparta.
+//! Y lanzaría otro git dentro de cada submódulo: a los que siguen en su commit no se le deja mirar.
+//! Entre dos árboles se pregunta desde el almacén, sin la configuración de nadie.
+//!
 //! Y todo eso puede estar en un trozo de la configuración que solo cuente dentro de la
 //! carpeta nueva (`includeIf`): por eso se pregunta desde ella antes de sacar los archivos.
 //!
@@ -104,7 +110,7 @@ pub(crate) const STATUS: [&str; 6] = [
 ];
 
 /// Los filtros y los ganchos que hay en la configuración, y las extensiones de Git LFS, con
-/// dónde está dicho cada uno.
+/// dónde está dicho cada uno. Y de paso, para la foto, si los atributos salen de otro sitio.
 ///
 /// Las mayúsculas van dichas porque hay versiones de Git LFS que no las distinguen
 /// *(de memoria; la 3.7.1 sí)*.
@@ -114,7 +120,7 @@ pub(crate) const PROGRAMS: [&str; 5] = [
     "-z",
     "--get-regexp",
     concat!(
-        r"^(filter\..*\.(clean|smudge|process)|hook\..*\.(command|event)",
+        r"^(attr\.tree|filter\..*\.(clean|smudge|process)|hook\..*\.(command|event)",
         r"|lfs\.[eE][xX][tT][eE][nN][sS][iI][oO][nN]\..*)$",
     ),
 ];
@@ -145,13 +151,16 @@ const EVENTS: [&str; 3] = [
     "reference-transaction",
 ];
 
-/// Lo que se le dice a git por encima de cualquier configuración.
-#[derive(Debug)]
-pub(crate) struct Settings(Vec<(OsString, OsString)>);
+/// Lo que se le dice a git por encima de cualquier configuración, y de su entorno.
+#[derive(Debug, Clone)]
+pub(crate) struct Settings {
+    config: Vec<(OsString, OsString)>,
+    env: Vec<(OsString, OsString)>,
+}
 
 impl Default for Settings {
     fn default() -> Self {
-        Self(vec![
+        let config = vec![
             ("core.fsmonitor".into(), "false".into()),
             // Un repositorio sin archivos puede venir dentro de otro como una carpeta más,
             // con su configuración: por ahí sí llega con un `git clone` corriente.
@@ -159,7 +168,9 @@ impl Default for Settings {
             // Solo cuenta en Windows. Sin esto no abre las carpetas de más de 259
             // caracteres, y lo que haya dentro no sale.
             ("core.longpaths".into(), "true".into()),
-        ])
+        ];
+        let env = Vec::new();
+        Self { config, env }
     }
 }
 
@@ -176,7 +187,8 @@ impl Settings {
                 ("process", ""),
                 ("required", "false"),
             ] {
-                all.0.push((full_key("filter", &name, key), value.into()));
+                all.config
+                    .push((full_key("filter", &name, key), value.into()));
             }
         }
         all
@@ -189,40 +201,53 @@ impl Settings {
         nowhere: PathBuf,
         names: &BTreeSet<OsString>,
     ) -> Self {
-        self.0.push(("core.hooksPath".into(), nowhere.into()));
+        self.config.push(("core.hooksPath".into(), nowhere.into()));
         let events = EVENTS.iter().map(OsStr::new);
         for name in events.chain(names.iter().map(OsString::as_os_str)) {
-            self.0
+            self.config
                 .push((full_key("hook", name, "enabled"), "false".into()));
         }
         // `git worktree remove` no miraría los archivos nuevos si el usuario los tiene
         // escondidos.
-        self.0
-            .push(("status.showUntrackedFiles".into(), "normal".into()));
+        self.and("status.showUntrackedFiles", "normal")
+    }
+
+    /// Y eso también.
+    pub(crate) fn and(mut self, key: &str, value: impl Into<OsString>) -> Self {
+        self.config.push((key.into(), value.into()));
+        self
+    }
+
+    /// Y con esa variable en el entorno, aunque ya tuviera otro valor.
+    pub(crate) fn and_env(mut self, name: &str, value: impl Into<OsString>) -> Self {
+        self.env.push((name.into(), value.into()));
         self
     }
 
     /// Lo de siempre, y con esos patrones en lugar de los del usuario.
-    pub(crate) fn and_ignoring(mut self, patterns: &Path) -> Self {
-        self.0.push(("core.excludesFile".into(), patterns.into()));
+    pub(crate) fn and_ignoring(self, patterns: &Path) -> Self {
         // Lo que git pone en un repositorio nuevo, según cómo sean los discos del sistema.
         let is_ignored = cfg!(any(windows, target_os = "macos"));
         let is_ignored = if is_ignored { "true" } else { "false" };
-        self.0.push(("core.ignoreCase".into(), is_ignored.into()));
-        self
+        self.and("core.excludesFile", patterns)
+            .and("core.ignoreCase", is_ignored)
     }
 
-    /// Van en variables y no con `-c`, que se parte por el primer `=`, y el nombre de un
-    /// filtro puede llevarlo.
+    /// La configuración va también en variables, y no con `-c`, que se parte por el primer `=`: el
+    /// nombre de un filtro puede llevarlo.
     pub(crate) fn variables(&self) -> impl Iterator<Item = (OsString, OsString)> {
-        let count = ("GIT_CONFIG_COUNT".into(), self.0.len().to_string().into());
-        let each = self.0.iter().enumerate().flat_map(|(at, (key, value))| {
+        let count = self.config.len().to_string();
+        let count = ("GIT_CONFIG_COUNT".into(), count.into());
+        let each = self.config.iter().enumerate();
+        let each = each.flat_map(|(at, (key, value))| {
             [
                 (format!("GIT_CONFIG_KEY_{at}").into(), key.clone()),
                 (format!("GIT_CONFIG_VALUE_{at}").into(), value.clone()),
             ]
         });
-        std::iter::once(count).chain(each)
+        std::iter::once(count)
+            .chain(each)
+            .chain(self.env.iter().cloned())
     }
 }
 

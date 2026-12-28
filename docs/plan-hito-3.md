@@ -345,7 +345,7 @@ El tamaño está en días, con la misma medida que en los hitos 1 y 2, para pode
   - Qué filtros propios tiene el repositorio, para decir qué no se puede comparar.
 - **Qué no**: no guarda nada en el repositorio, ni decide cuándo se llama, ni entiende el parche.
 - **Tests**: cada fila de la tabla medida, con las tres de lo que se aparta y la de Git LFS; un submódulo; un enlace; una ruta de más de 259 caracteres; un archivo de 21 MiB, nuevo y cambiado; con `core.autocrlf`, `diff.noprefix`, `diff.mnemonicPrefix`, `color.ui = always` y `core.quotePath` del usuario, el mismo parche; sin la rama de la que salió; un repositorio que a su vez toma los objetos de otro; dos fotos a la vez; un almacén borrado a mano; y las trampas de `hostile.rs`.
-- **Hecho cuando**: `cargo nextest run -p tg-git`, y un test compara el repositorio entero, byte a byte, antes y después de cien fotos. Lleva un archivo de Git LFS que cambia entre una y otra.
+- **Hecho cuando**: `cargo nextest run -p tg-git`, y un test compara el repositorio entero, byte a byte, antes y después de cien fotos. Lleva un archivo de Git LFS que cambia entre una y otra. **Hecho en local el 2026-12-28**, por delegación del usuario (nota 0018, «Decisiones (2026-12-28), paquete P52»). Cambia cuatro cosas de lo de arriba: la receta de «Cómo se mira lo que ha cambiado» le cambiaba la fecha a objetos del repositorio, así que se hace en más pasos y tarda más; Git LFS copia a una carpeta que se borra al acabar cada foto, y no al almacén; lo que pasa por un filtro del repositorio se aparta como lo demás; y hay una consulta más, `differences`, la lista de lo que cambia, para cuando el parche entero no cabe y para P53.
 
 #### P53. `tg-git`: el commit
 

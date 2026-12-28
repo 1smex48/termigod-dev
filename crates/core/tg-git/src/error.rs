@@ -34,6 +34,10 @@ pub enum ErrorKind {
     TimedOut,
     /// Contestó más de lo que se admite.
     TooMuchOutput,
+    /// Lo ha parado quien lo pidió.
+    Stopped,
+    /// Esa foto, o ese árbol, ya no está: alguien ha borrado el almacén, o no es suyo.
+    NoTree,
     /// Lo demás.
     Failed,
 }
@@ -103,6 +107,30 @@ impl Error {
         Some(Self::new(ErrorKind::Failed, message))
     }
 
+    /// Lo que git dice que se ha saltado, como en [`incomplete`](Self::incomplete), por sus rutas.
+    /// `None` si de alguna línea no se saca: un nombre puede llevar un salto.
+    pub(crate) fn skipped(said: &[u8]) -> Option<Vec<&[u8]>> {
+        let lines = said.split(|&byte| byte == b'\n');
+        let lines = lines.map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+        let lines = lines.filter(|line| is_skipped(&String::from_utf8_lossy(line)));
+        lines.map(skipped_path).collect()
+    }
+
+    /// Para git, los archivos de `dir` son los de `root`.
+    pub(crate) fn misplaced(dir: &Path, root: &Path) -> Self {
+        let (dir, root) = (dir.display(), root.display());
+        let message = format!(
+            "el repositorio pone los archivos de «{dir}» en «{root}»; quita `core.worktree` de su \
+             configuración"
+        );
+        Self::new(ErrorKind::Failed, message)
+    }
+
+    /// El almacén no tiene ese árbol.
+    pub(crate) fn no_tree() -> Self {
+        Self::new(ErrorKind::NoTree, "esa foto ya no está en su almacén")
+    }
+
     /// Git contestó algo que no tiene la forma que tendría que tener.
     pub(crate) fn unexpected(what: &str) -> Self {
         let message = format!("no se entiende lo que git dice de {what}");
@@ -158,8 +186,17 @@ fn is_skipped(line: &str) -> bool {
         || (!line.starts_with("warning: ") && line.rsplit_once(": ").is_some_and(is_reason))
 }
 
+/// La ruta de una de esas líneas, si la lleva entera.
+fn skipped_path(line: &[u8]) -> Option<&[u8]> {
+    let folder = line.strip_prefix(b"warning: could not open directory '");
+    let (line, end): (_, &[u8]) = folder.map_or((line, b": "), |line| (line, b"': "));
+    let at = line.windows(end.len()).rposition(|part| part == end)?;
+    let path = &line[..at];
+    Some(path.strip_suffix(b"/").unwrap_or(path))
+}
+
 /// La línea que dice qué pasó, y nada más.
-fn reason(said: &str) -> String {
+pub(crate) fn reason(said: &str) -> String {
     let lines = || said.lines().map(str::trim).filter(|line| !line.is_empty());
     let cause = |line: &'_ str| {
         let rest = line.strip_prefix("fatal: ");
@@ -292,6 +329,18 @@ mod tests {
         ] {
             assert_eq!(incomplete(harmless), None, "{harmless}");
         }
+    }
+
+    /// Y de esas líneas se saca la ruta, que en Linux puede no ser UTF-8.
+    #[test]
+    fn de_lo_que_se_salta_se_sabe_la_ruta() {
+        let said = b"warning: could not open directory 'a ': b/': Algo\r\nnada\n\
+                     x: y\xff.txt: Permission denied\n";
+        let expected = vec![&b"a ': b"[..], b"x: y\xff.txt"];
+        assert_eq!(Error::skipped(said), Some(expected));
+        // Una carpeta con un salto de línea en el nombre.
+        let said = b"warning: could not open directory 'a\nb/': Permission denied\n";
+        assert_eq!(Error::skipped(said), None);
     }
 
     /// Lo que dice git 2.55.0 en Windows si lee los datos de un worktree mientras otro los

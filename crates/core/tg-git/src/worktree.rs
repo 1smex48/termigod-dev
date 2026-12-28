@@ -1,6 +1,6 @@
 //! Crear y quitar worktrees, y lo que hay que mirar antes de quitar uno.
 //!
-//! Es lo único de este crate que escribe. **Tampoco ejecuta nada**: ni los ganchos, sean de
+//! Es lo único de este crate que escribe en un repositorio. **Tampoco ejecuta nada**: ni los ganchos, sean de
 //! quien sean, ni los filtros del repositorio. Los que se ha saltado los dice
 //! [`Git::fill_worktree`], y quien los quiera los ejecuta después.
 //!
@@ -146,12 +146,7 @@ impl Git {
         if real(&root).is_some() && real(&root) == real(path) {
             return Ok(());
         }
-        let (path, root) = (path.display(), root.display());
-        let message = format!(
-            "el repositorio pone los archivos de «{path}» en «{root}»; quita `core.worktree` de su \
-             configuración"
-        );
-        Err(Error::new(ErrorKind::Failed, message))
+        Err(Error::misplaced(path, &root))
     }
 
     /// Lo que guarda git solo para el worktree `dir`.
@@ -189,7 +184,7 @@ impl Git {
     }
 
     /// Lo que apaga todo lo que podría ejecutar un git que escribe en `dir`, y qué había.
-    fn without_programs(&self, dir: &Path) -> Result<(Settings, parse::Programs)> {
+    pub(crate) fn without_programs(&self, dir: &Path) -> Result<(Settings, parse::Programs)> {
         let programs = self.unsafe_programs(dir)?;
         // Dentro de un archivo no puede haber nada, y nadie puede ponerlo.
         let git = find::choose(&self.programs, &self.folders, dir)?.program;

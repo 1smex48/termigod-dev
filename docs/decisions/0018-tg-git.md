@@ -159,3 +159,107 @@ Lo de esta sección lo decidió también un agente por delegación del usuario. 
 - **En macOS, dos tests hacían un clon parcial y no le faltaba ningún archivo.** No es que git los bajara después: lleva la misma versión que en Linux, y `no_se_pide_nada_al_remoto` pasó en esa misma ejecución. Lo que queda es que `git clone --filter` los trajera ya *[deducido]*, y **no se sabe por qué**: Termigod no clona. Los tests montan ahora el clon a mano, sin esos archivos, y comprueban además que no se ha bajado nada. Si vuelven a fallar en macOS, el mensaje dice cuál de las dos cosas es.
 - **`escribir_tiene_su_propio_plazo` contaba con que a git no le diera tiempo a acabar.** Ahora pasa por un filtro del usuario que tarda diez segundos: de sobra para que se corte, y mucho menos que el plazo de las consultas. Si se escribiera con ese, el worktree se crearía y el test lo notaría *[medido, cambiándolo a propósito]*.
 - **Sin comprobar**: todo esto se ha ejecutado solo en Windows. Los dos tests que fallaban en Linux y en macOS, `ni_por_un_enlace` y el de la tubería, los confirmó el CI ese mismo día *[ejecución 52131328747]*.
+
+## Decisiones (2026-12-28), paquete P52
+
+Lo de esta sección lo decidió un agente por delegación del usuario. Es el paquete P52 de `docs/plan-hito-3.md`: sacar una foto de una carpeta sin tocar su repositorio, y saber qué hay entre dos. *[Medido]* es en Windows, con git 2.55.0.windows.5 y git-lfs 3.7.1, el 2026-12-28.
+
+### 1. Lo que se puede pedir
+
+| Qué | Para qué |
+|---|---|
+| `store(carpeta, almacén)` | Prepara el almacén, o abre el que haya. Da un `Store` |
+| `snapshot(almacén, parar)` | La foto: el árbol, lo que se ha quedado fuera con su motivo, y los submódulos |
+| `diff(árbol, árbol, opciones)` | El parche, con el contexto y de los archivos que se pidan |
+| `differences(árbol, árbol)` | Qué archivos cambian, y cómo |
+| `read(árbol, ruta)` | Un archivo como estaba |
+| `head_tree` y `merge_base` | Con qué se compara: el último commit, o el punto del que salió una tarea |
+| `own_filters(carpeta)` | Los filtros que pone el repositorio |
+
+- **Un `Tree` sabe de qué almacén es**, y comparar dos de almacenes distintos es un error, no una respuesta rara. Se guarda por su identificador (`Tree::id`) y se vuelve a tener con `Store::tree`. Si ya no está, el error es `ErrorKind::NoTree`, que quien lo use tiene que distinguir: hay que sacar otra foto.
+- **El almacén es de una carpeta de trabajo** y se abre con ella: a `snapshot` no se le dice de cuál es la foto, y no puede equivocarse. **Que cada una tenga el suyo es de quien llama.** Si se abre el de otra, solo se nota, y es un error, cuando los identificadores son de otra clase (SHA-1 o SHA-256): habría que cambiarle el formato, y las fotos que tuviera ya no se podrían leer. Si son de la misma, se juntan los objetos de las dos y no se estropea nada. No se apunta de qué repositorio es, porque mover el repositorio de sitio dejaría sin fotos a quien lo haga.
+- **`differences` no lo pedía el plan.** Hace falta cuando el parche entero no cabe: hay que saber qué archivos pedir. También es lo que dirá qué falta por guardar en un commit (P53), y no necesita sacar el parche.
+- **`merge_base` da `None` si no se sabe de dónde salió la tarea**: ni está la rama, ni se apuntó el commit, ni tienen nada en común. No se inventa otro punto, porque comparando solo con el último commit la revisión saldría vacía. Sin ningún commit, es el árbol de una carpeta vacía.
+
+### 2. La receta del plan tocaba el repositorio
+
+El plan la midió por lo que llevan los archivos, y no por sus fechas. Con `GIT_OBJECT_DIRECTORY` en el almacén y `GIT_ALTERNATE_OBJECT_DIRECTORIES` en el repositorio, el contenido queda igual, pero:
+
+| Qué pasa *[medido]* | Qué se hace |
+|---|---|
+| **`git add` y `git write-tree` le cambian la fecha a cada objeto que ya esté en el repositorio**, y si está en un paquete, al paquete entero. Basta un archivo que vuelve a lo de antes, uno nuevo igual que otro o uno tocado sin cambiarlo | Las dos órdenes no ven los objetos del repositorio, solo los del almacén |
+| Entonces, **un archivo con saltos de Windows sale cambiado entero**: con `core.autocrlf` o `text=auto`, git mira cómo era el que tenía, y si no lo encuentra no avisa | Antes se copia aparte lo que git tiene de cada archivo que ha cambiado, y los `.gitignore` que no estén en la carpeta |
+| **Si no puede abrir un `.gitattributes`**, porque otro programa lo tiene en exclusiva, usa el del índice; y si tampoco lo encuentra, guarda sin atributos y no avisa. Con `attr.tree`, que los saca de un commit y no de la carpeta, lo mismo con los de ese commit | Se copian siempre todos los del índice, y con `attr.tree`, los de ese árbol |
+| **`git add` guarda otra vez los archivos «dudosos»**, los que llevan la fecha del índice o una posterior, y git para Windows también cuenta por segundos | Un `git status` antes los resuelve. Dice además qué hay que mirar |
+| **La copia del índice tiene que llevar su fecha.** Si no, un cambio que deje el archivo del mismo tamaño y en el mismo segundo no se ve | Se le pone |
+| Con el índice partido (`core.splitIndex`), leerlo le cambia la fecha a la parte común, y guardarlo deja otra en el repositorio | La copia se junta fuera de él, y se le dice que no la parta |
+| Con el índice disperso (`index.sparse`), si faltan los árboles **git se salta carpetas enteras y acaba bien** | Se despliega antes, con una copia de esos árboles |
+| `git write-tree` hace otra vez los árboles que no encuentra. Escribir 22.000 objetos sueltos tardó 57 s | La primera foto copia los del último commit en un paquete |
+
+- **Por eso son ocho o nueve órdenes de git y no tres**, y tarda más de lo que dice el plan (punto 7).
+- **Se comprueba** comparando `.git` entero, con lo que lleva dentro y con la fecha de cada cosa, también la de las carpetas: en eso se nota hasta un `index.lock` que dure un instante.
+
+### 3. Lo que se queda fuera
+
+`LeftOut` lleva la ruta y uno de cinco motivos. **De un archivo que git ya tenía, en el árbol queda lo que había en el índice**, como si no hubiera cambiado: por eso hay que enseñar la lista.
+
+- **`Repository`**: una carpeta con su propio repositorio. También si ocupa el sitio de un archivo que git tenía, que `git add` cambiaría por un enlace.
+- **`TooBig`**: más de 20 MiB en la carpeta, con lo que ocupa. También los de Git LFS, aunque en el árbol solo irían tres líneas: Git LFS los copiaría enteros.
+- **`Unreadable`**: los que git no puede leer. **Con algunos, `git add` no guarda nada de nada, ni con `--ignore-errors`** *[medido]*: uno que se llame `nul`, `aux` o acabe en punto, que en Windows deja cualquiera que escriba `> nul` en Git Bash; uno que no está escrito como dicen sus atributos (`working-tree-encoding`), o uno cuyo filtro falla. Git dice cuál es, y se aparta y se intenta otra vez, diez veces como mucho. Con más no hay foto, y se dice lo que ha dicho git: por ejemplo, si no está Git LFS y han cambiado muchos archivos suyos.
+- **`Filtered`**: pasa por un filtro que pone el repositorio, que no se ejecuta. El plan decía que no se comparan: aquí tampoco entran, porque lo que se guardaría es el archivo sin cifrar.
+- **`Unwatched`**: git tiene orden de no mirarlo. No se sabe si ha cambiado, y se dice siempre; si nadie lo ha sacado a la carpeta, no. También un submódulo, y ahí hay otra forma de darla, `ignore = all`, que suele estar en `.gitmodules`: `git status` dice que ha cambiado de commit, y `git add` se lo salta y acaba bien *[medido]*. Por eso, si algún submódulo ha cambiado, después de guardar se vuelve a mirar.
+
+**No poder guardar no es no poder leer.** Git acaba igual con el disco lleno que con un archivo bloqueado, y la foto saldría sin nada. Se distinguen por lo que dice, y es un error. Si quien no puede es Git LFS, lo dice en el idioma del sistema *[medido]*: se le conoce porque nombra la carpeta temporal de la foto.
+
+### 4. Si algo pasa a la vez
+
+- **La carpeta cambia mientras se saca**: cada archivo va como estaba cuando git lo leyó. No es un instante único, y no se comprueba. Que no haya nada trabajando es de `tg-sessions` (P59). Un repositorio que aparezca justo entonces, si tiene commits, entra como un enlace, y el parche lo dice; P53 no lo deja pasar.
+- **El índice está bloqueado**: da igual, se trabaja con una copia.
+- **Se para** con un `AtomicBool`, como en `tg-worktree`: git muere con lo que haya lanzado y el error es `ErrorKind::Stopped`. Lo que ya se hubiera copiado se queda, y sirve para la siguiente. **Lo que git tuviera a medio escribir, no**: como se le mata, no lo quita, y puede ocupar tanto como el archivo que estuviera guardando. Copiar tiene el plazo de escribir, diez minutos, y al vencer pasa lo mismo; mirar, el de siempre.
+- **La app muere a medias**: queda una carpeta `tmp-…` en el almacén. La borra la primera foto que se saque pasado un día, y también lo que deja git a medias, `tmp_…`, dentro de `objects`. Antes no, porque puede ser de otra foto que se esté sacando. Buscarlo cuesta unos 13 ms con las 256 carpetas de objetos hechas *[medido]*.
+- **Dos a la vez en el mismo almacén**: valen. En Windows, guardar los dos el mismo objeto falla un momento *[medido]*, y se repite hasta diez veces.
+- **Alguien borra el almacén**: la siguiente foto lo hace otra vez. Las de antes ya no están.
+
+### 5. El parche
+
+- **Son bytes.** Un archivo no tiene por qué ser UTF-8, y una ruta en Linux, tampoco. Se da como lo escribe git, con los identificadores enteros.
+- **Se pregunta desde el almacén**, que por dentro es un repositorio sin archivos, y sin la configuración de nadie. No es solo por `diff.noprefix` y compañía: desde la carpeta, git abre sus `.gitattributes`, y entre dos fotos se tiene que poder preguntar con un agente trabajando. **El precio**: un `-diff` del repositorio no cuenta, y un archivo que él esconde del diff aquí se ve.
+- **Los topes**: el parche entero, los 16 MiB de cualquier respuesta, y si no cabe es un error y se pide por archivos; y cada archivo, 20 MiB. Uno mayor puede estar ya en un commit: en el parche sale como si no fuera de texto, y `Patch::too_big` dice cuáles son.
+- **`Debug` no enseña el parche**, porque es código de quien usa la app.
+- **La ruta del repositorio va entre comillas** en `GIT_ALTERNATE_OBJECT_DIRECTORIES`, escrita como una cadena de C: con un `;` en Windows, o con `:` en los demás, git la partiría y diría que faltan objetos. Los que un repositorio toma a su vez de otro (`objects/info/alternates`) los sigue git solo.
+
+### 6. Qué puede ejecutar
+
+La foto es un `git status` y un `git add`, y ejecutaría lo que ya decía el punto 1 más el gancho `post-index-change`. Se apaga igual, y está en `Trap::nothing_runs`.
+
+- **Uno nuevo**: `git add -A` lanza un `git status` **dentro de cada submódulo que siga en su commit**, con la configuración de ese repositorio, y ejecuta sus filtros *[medido]*. A esos no se le deja mirar: no hay nada que guardar.
+- **Git LFS copia sus archivos a una carpeta que se borra al acabar la foto**, y no a una del almacén, como decía el plan. En el árbol va el texto que dice cuál es, y la copia no la lee nadie: se ahorra ese disco, y dos fotos a la vez no se estorban.
+- **El almacén no puede estar dentro del repositorio**, ni en ninguna otra de sus carpetas de trabajo: desde un worktree, tampoco en la principal, donde saldría como algo nuevo. Y si los archivos del repositorio son de otra carpeta (`core.worktree`) no hay foto: llevaría lo que hubiera en ella.
+
+### 7. Lo medido
+
+- **Lo que tarda**, sin reservar la máquina, que estaba compilando otra cosa. Son medianas de quince fotos, tres veces: en un repositorio de dos archivos, de 330 a 520 ms; en una copia de este, con 729, de 640 a 650; con 20.000, de 540 a 780. La primera tarda de 80 a 490 más. En el mismo rato, `changes` tardaba de 180 a 230 en los tres, y un parche corto, de 40 a 65. Es más de lo que dice el plan (de 133 a 149 ms y 330): son más órdenes, y no se ha medido con la máquina quieta.
+- **Lo que ocupa** el almacén después de diecisiete fotos con un archivo cambiado y uno nuevo: 1, 37 y 664 KB. Casi todo son los árboles del último commit.
+- **Al azar contra un git corriente**: 2.000 repositorios con saltos de línea, atributos, índices partidos, cambios preparados y archivos movidos de todas las formas. El árbol es el mismo que da `git add -A`, y en `.git` no cambia nada. Está hecho a mano y no se queda en los tests. Encontró lo de `core.splitIndex`.
+- **Los tests**: 59 más, y los de `hostile.rs` sacan también una foto, así que tardan más que antes: varios pasan de 5 s en Windows, y alguno llegó a 16 con la máquina ocupada. El de las cien fotos tarda unos 12 s él solo: son cien porque lo pide el criterio 4 del plan. **Necesita Git LFS instalado**, y si no está falla y lo dice.
+- **Cambios a propósito**, en una copia: 50. Los tests notan todos menos uno, después de reforzar cinco. El que no se nota es no poner tope al contexto: git 2.55 lo admite en Windows. La revisión hizo otros 12, y dos no los notaba nada: quitar `core.attributesFile`, que ya se nota, y quitar `core.sharedRepository`, cuyo test es solo de Linux y macOS y no se ha visto fallar. Al corregirla, 22 más, sobre lo que cambió: cinco no los notaba nada, y se notan después de reforzar dos tests y añadir uno.
+
+### 8. Límites
+
+- **Linux y macOS**: compila y pasa clippy para los dos con la receta de la nota 0003 (paquete P15). No se ha ejecutado ahí, y hay tres tests que son solo de ellos: falta el CI.
+- **Con un git más antiguo que el 2.55 no se ha probado.** Las opciones son de la 2.38 o anteriores *[de memoria]*.
+- **De un submódulo con su repositorio estropeado** `git status` no dice nada, y en el árbol queda el commit que había *[medido]*.
+- **El almacén solo crece.** Aquí no se quita ninguna foto: se borra la carpeta entera.
+- **Lo que no ha cambiado sigue solo en el repositorio.** Si git lo borra allí (`git gc` tarda dos semanas con lo que ya no usa nadie), una foto vieja no se puede leer entera, y se dice.
+- **Quien tenga su carpeta de usuario entera en git** no podrá sacar fotos de ella: el almacén estaría dentro.
+- **Un filtro del usuario que no sea Git LFS** puede escribir donde quiera, también en el repositorio.
+- **Lo que git ignora no sale**, ni se dice.
+- **Si el sistema no deja a git cambiar la copia del índice** justo al mirar los cambios, él no lo dice, y un archivo dudoso con saltos de Windows podría salir cambiado entero *[deducido; no se ha visto]*.
+- **`changes` y `leftovers` sí pueden dejar una copia en `.git/lfs`** *[medido]*: si un archivo de Git LFS cambia y ocupa lo mismo, `git status` se lo pasa a Git LFS para compararlo. No se ha tocado. P59 deja de usar `changes` para la cuenta de la barra.
+
+### 9. Lo que queda para otros paquetes
+
+- **P59**: que no se saque una foto con algo trabajando, y dónde va el almacén de cada sesión.
+- **P53**: que lo que se ha quedado fuera no entre en el commit; `Snapshot::left_out` lleva las rutas como las da git.
+- **P58**: entender el parche. Una ruta con comillas, barras invertidas o caracteres de control sale entre comillas, y las tildes, como son.
+- **`AGENTS.md:97`** dice desde este paquete que con algo trabajando tampoco se saca una foto, igual que no se ejecuta `git status` ni `git diff`.

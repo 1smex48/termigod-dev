@@ -10,7 +10,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,21 @@ impl Output {
         }
         self.success(dir).map(Some)
     }
+
+    /// Con qué código ha acabado, si no lo ha matado nadie.
+    pub(crate) fn code(&self) -> Option<i32> {
+        self.status.code()
+    }
+
+    /// Lo que contesta, haya acabado como haya acabado.
+    pub(crate) fn answer(&self) -> &[u8] {
+        &self.stdout
+    }
+
+    /// Lo que dice por la salida de errores.
+    pub(crate) fn errors(&self) -> &[u8] {
+        &self.stderr
+    }
 }
 
 /// El número del siguiente archivo temporal.
@@ -66,14 +81,15 @@ pub(crate) fn input(bytes: &[u8]) -> io::Result<File> {
     Ok(reader)
 }
 
-/// Ejecuta `command` en `dir` y con `env`, con `input` en la entrada, o sin nada. Cuando vuelve,
-/// ni él ni lo que haya lanzado siguen en marcha.
+/// Ejecuta `command` en `dir` y con `env`, con `input` en la entrada, o sin nada, hasta que acabe
+/// o hasta que alguien ponga `stop`. Cuando vuelve, ni él ni lo que haya lanzado siguen en marcha.
 pub(crate) fn run(
     command: CommandSpec,
     env: Vec<(OsString, OsString)>,
     dir: &Path,
     limits: Limits,
     input: Option<File>,
+    stop: Option<&AtomicBool>,
 ) -> Result<Output> {
     let failed = |what: &str| {
         let what = what.to_owned();
@@ -105,6 +121,9 @@ pub(crate) fn run(
         if let Some(status) = status {
             break status;
         }
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return Err(Error::new(ErrorKind::Stopped, "se ha parado"));
+        }
         if start.elapsed() >= limits.time {
             let message = format!("git no ha contestado en {} s", limits.time.as_secs());
             return Err(Error::new(ErrorKind::TimedOut, message));
@@ -132,7 +151,7 @@ fn read_up_to(from: impl Read, limit: u64) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
-fn too_much(limit: u64) -> Error {
+pub(crate) fn too_much(limit: u64) -> Error {
     let message = format!("git ha contestado más de {}", size(limit));
     Error::new(ErrorKind::TooMuchOutput, message)
 }

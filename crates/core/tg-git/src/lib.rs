@@ -1,6 +1,6 @@
 //! Preguntarle cosas al `git` del usuario: la raíz de un repositorio, la rama, los
-//! cambios, cuánto adelanta o atrasa, los worktrees y las ramas. Y crear y quitar un
-//! worktree.
+//! cambios, cuánto adelanta o atrasa, los worktrees y las ramas. Crear y quitar un
+//! worktree. Y sacar una foto de una carpeta, y saber qué hay entre dos.
 //!
 //! ```no_run
 //! use std::path::Path;
@@ -16,7 +16,8 @@
 //! - **Solo pregunta**, menos las cuatro órdenes de [`Git::add_worktree`] y
 //!   compañía, que acaban en `_worktree`. No hace commits, no toca un remoto y no cambia la
 //!   configuración, ni el índice, ni siquiera para bloquearlo un momento: si un agente
-//!   está trabajando ahí, no se entera.
+//!   está trabajando ahí, no se entera. [`Git::snapshot`] escribe, pero en la carpeta que le
+//!   da quien llama ([`Store`]).
 //! - **No ejecuta nada que traiga el repositorio.** Uno ajeno puede llevar en su
 //!   configuración programas que git lanza sin avisar. Cuáles y cómo se apagan está en
 //!   `src/command.rs`.
@@ -28,33 +29,40 @@
 //! # Quien lo use
 //!
 //! - **Cada consulta bloquea** el hilo que la hace: lanza de uno a tres git, de unos
-//!   30 ms cada uno en Windows, y si algo va mal tarda hasta el plazo. No va en el hilo
-//!   de la interfaz ni en una tarea.
+//!   30 ms cada uno en Windows, y si algo va mal tarda hasta el plazo. [`Git::snapshot`] tarda
+//!   mucho más: lanza ocho o nueve, copia todo lo nuevo, y a cada uno que guarda le deja
+//!   [`Limits::writing`]. No va en el hilo de la interfaz ni en una tarea.
 //! - **[`Git::changes`] abre archivos** de la carpeta para compararlos, y en Windows eso
 //!   puede romperle la escritura a un programa que esté trabajando en ella.
-//!   [`Git::leftovers`], igual. Las demás consultas no abren ninguno.
+//!   [`Git::leftovers`] y [`Git::snapshot`], igual. Las demás no abren ninguno: tampoco
+//!   [`Git::diff`], que solo mira lo que ya está guardado.
 //! - Los errores son frases para enseñárselas a una persona.
 
 #![warn(missing_docs)]
 
 mod command;
+mod diff;
 mod error;
 mod find;
 mod ignored;
 mod parse;
 mod run;
+mod snapshot;
+mod store;
 mod worktree;
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use tg_pty::CommandSpec;
-
+pub use diff::{DiffOptions, Difference, DifferenceKind, Patch};
 pub use error::{Error, ErrorKind, Result};
+pub use snapshot::{LeftOut, LeftOutReason, MAX_FILE, Snapshot};
+pub use store::{Store, Tree};
 pub use worktree::{NewWorktree, Private, Skipped, Special, SpecialKind};
 
 use command::Settings;
@@ -84,7 +92,8 @@ pub struct Limits {
     /// Cuántos bytes puede escribir. Una consulta que da una línea por archivo del
     /// repositorio, dieciséis veces más.
     pub output: u64,
-    /// Cuánto puede tardar uno que crea o que borra una carpeta entera.
+    /// Cuánto puede tardar uno que crea o que borra una carpeta entera, o que copia al almacén
+    /// lo nuevo de una foto.
     pub writing: Duration,
 }
 
@@ -252,11 +261,7 @@ impl Git {
     pub fn distance(&self, dir: &Path, base: Base<'_>) -> Result<Option<Distance>> {
         let base = match base {
             Base::Upstream => "@{upstream}",
-            Base::Ref(name) if name.starts_with("refs/") => name,
-            Base::Ref(name) => {
-                let message = format!("«{name}» no es el nombre entero de una rama");
-                return Err(Error::new(ErrorKind::Failed, message));
-            }
+            Base::Ref(name) => diff::full_name(name)?,
         };
         let (Some(base), Some(head)) = (self.commit(dir, base)?, self.commit(dir, "HEAD")?) else {
             return Ok(None);
@@ -275,8 +280,7 @@ impl Git {
     /// Si git no puede abrir una carpeta o mirar un archivo es un error, y no que ahí no
     /// haya cambios.
     ///
-    /// **Es la única consulta que abre archivos de la carpeta.** No se hace mientras un
-    /// programa esté trabajando en ella.
+    /// **Abre archivos de la carpeta.** No se hace mientras un programa esté trabajando en ella.
     pub fn changes(&self, dir: &Path) -> Result<Vec<Change>> {
         self.status(dir, &command::STATUS)
     }
@@ -347,6 +351,19 @@ impl Git {
         limits: Limits,
         input: Option<File>,
     ) -> Result<Output> {
+        self.launch_until(dir, args, settings, limits, input, None)
+    }
+
+    /// Lo mismo, y se puede parar.
+    fn launch_until(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        settings: &Settings,
+        limits: Limits,
+        input: Option<File>,
+        stop: Option<&AtomicBool>,
+    ) -> Result<Output> {
         // Una relativa se contaría desde la carpeta actual de la app.
         if !(dir.is_absolute() && dir.is_dir()) {
             let message = format!("no existe la carpeta «{}»", dir.display());
@@ -354,7 +371,9 @@ impl Git {
         }
         let chosen = find::choose(&self.programs, &self.folders, dir)?;
         self.check(&chosen, dir)?;
-        self.run(&chosen, dir, args, settings, limits, input)
+        let env = self.environment(&chosen, settings);
+        let command = chosen.command(args);
+        run::run(command, env, dir, limits, input, stop)
     }
 
     /// Comprueba, una vez por programa, que es git y que entiende lo que se le va a
@@ -366,28 +385,19 @@ impl Git {
             return Ok(());
         }
         let settings = Settings::default();
-        let output = self.run(chosen, dir, &["version"], &settings, self.limits, None)?;
+        let env = self.environment(chosen, &settings);
+        let command = chosen.command(&["version"]);
+        let output = run::run(command, env, dir, self.limits, None, None)?;
         parse::check_version(&output.success(dir)?)?;
         checked().insert(chosen.program.to_owned());
         Ok(())
     }
 
-    fn run(
-        &self,
-        chosen: &Chosen<'_>,
-        dir: &Path,
-        args: &[impl AsRef<OsStr>],
-        settings: &Settings,
-        limits: Limits,
-        input: Option<File>,
-    ) -> Result<Output> {
-        let command = CommandSpec::Args {
-            program: chosen.program.to_owned(),
-            args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
-        };
+    /// El entorno entero de ese git.
+    fn environment(&self, chosen: &Chosen<'_>, settings: &Settings) -> Vec<(OsString, OsString)> {
         let mut env = self.env.clone();
         env.push(("PATH".into(), chosen.path.clone()));
         env.extend(settings.variables());
-        run::run(command, env, dir, limits, input)
+        env
     }
 }

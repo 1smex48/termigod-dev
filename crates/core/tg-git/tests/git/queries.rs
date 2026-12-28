@@ -187,7 +187,7 @@ fn lo_que_esta_en_una_ruta_larga_tambien_cuenta() {
 
 /// Quita o devuelve el permiso de leer una carpeta.
 #[track_caller]
-fn set_readable(folder: &Path, is_readable: bool) {
+pub fn set_readable(folder: &Path, is_readable: bool) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use tg_pty::{is_program, stops};
+use tg_pty::{CommandSpec, is_program, stops};
 
 use crate::{Error, ErrorKind, Result};
 
@@ -44,6 +44,16 @@ pub(crate) fn programs(folders: &[PathBuf]) -> impl Iterator<Item = PathBuf> {
 pub(crate) struct Chosen<'a> {
     pub(crate) program: &'a Path,
     pub(crate) path: OsString,
+}
+
+impl Chosen<'_> {
+    /// La orden que lo lanza con esos argumentos.
+    pub(crate) fn command(&self, args: &[impl AsRef<OsStr>]) -> CommandSpec {
+        CommandSpec::Args {
+            program: self.program.to_owned(),
+            args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
+        }
+    }
 }
 
 /// El primer git que no es del repositorio de `dir`, y las carpetas del `PATH` que tampoco

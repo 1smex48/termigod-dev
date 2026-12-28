@@ -9,8 +9,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::{
-    Branch, Change, ChangeKind, Distance, Error, ErrorKind, Head, LOCAL, Result, Special,
-    SpecialKind, Worktree,
+    Branch, Change, ChangeKind, Difference, DifferenceKind, Distance, Error, ErrorKind, Head,
+    LOCAL, Result, Special, SpecialKind, Worktree,
 };
 
 /// La primera versión que lo entiende todo: `safe.bareRepository` es de ella. `git worktree
@@ -90,6 +90,9 @@ pub(crate) struct Programs {
     pub(crate) hooks: BTreeSet<OsString>,
     /// Si alguno es para cuando se sacan los archivos.
     pub(crate) has_checkout_hook: bool,
+    /// De qué commit o de qué árbol salen los atributos, si no es de la carpeta. No es un programa,
+    /// pero así no hace falta otro git para saberlo.
+    pub(crate) attributes: Option<String>,
 }
 
 /// Lo que pide [`PROGRAMS`](crate::command::PROGRAMS).
@@ -101,6 +104,11 @@ pub(crate) fn programs(output: &[u8]) -> Result<Programs> {
     for (is_user, entry) in scoped(output)? {
         let mut parts = entry.splitn(2, |&byte| byte == b'\n');
         let key = parts.next().unwrap_or_default();
+        if key == b"attr.tree" {
+            // Cuenta el último.
+            programs.attributes = parts.next().map(text);
+            continue;
+        }
         if key.starts_with(b"lfs.") {
             programs.has_extensions |= !is_user;
             continue;
@@ -165,29 +173,223 @@ pub(crate) fn changes(output: &[u8]) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
-/// Lo que da `git ls-files -v --stage -z`: `H 100644 COMMIT 0\tRUTA`. La letra es minúscula
-/// con `assume-unchanged`, y una `S` con `skip-worktree`.
+/// Un archivo del índice.
+pub(crate) struct Entry<'a> {
+    /// La marca que le pone git: minúscula con `assume-unchanged`, y una `S` con
+    /// `skip-worktree`.
+    tag: u8,
+    mode: &'a [u8],
+    /// El objeto que tiene lo que lleva dentro.
+    pub(crate) id: &'a [u8],
+    /// La ruta, como la escribe git.
+    pub(crate) path: &'a [u8],
+}
+
+impl Entry<'_> {
+    /// El nombre, sin su carpeta.
+    pub(crate) fn name(&self) -> &[u8] {
+        let slash = self.path.iter().rposition(|&byte| byte == b'/');
+        &self.path[slash.map_or(0, |at| at + 1)..]
+    }
+
+    pub(crate) fn is_submodule(&self) -> bool {
+        self.mode == SUBMODULE
+    }
+
+    /// Si es una carpeta entera, que en un índice disperso es una sola línea.
+    pub(crate) fn is_folder(&self) -> bool {
+        self.mode == b"040000"
+    }
+
+    /// Si git tiene orden de no mirarlo en la carpeta.
+    pub(crate) fn is_unwatched(&self) -> bool {
+        self.tag.is_ascii_lowercase() || self.is_sparse()
+    }
+
+    /// Si puede no estar en la carpeta, porque alguien ha pedido que no esté.
+    pub(crate) fn is_sparse(&self) -> bool {
+        self.tag.eq_ignore_ascii_case(&b'S')
+    }
+}
+
+/// Los permisos que le pone git a un submódulo.
+const SUBMODULE: &[u8] = b"160000";
+
+/// Lo que da `git ls-files -v --stage -z`: `H 100644 OBJETO 0\tRUTA`.
+pub(crate) fn entries(output: &[u8]) -> Result<Vec<Entry<'_>>> {
+    let entry = |line| entry(line).ok_or_else(|| Error::unexpected("el índice"));
+    zero_ended(output).map(entry).collect()
+}
+
+fn entry(line: &[u8]) -> Option<Entry<'_>> {
+    let tab = line.iter().position(|&byte| byte == b'\t')?;
+    let mut fields = line[..tab].split(|&byte| byte == b' ');
+    let &[tag] = fields.next()? else { return None };
+    Some(Entry {
+        tag,
+        mode: fields.next()?,
+        id: fields.next()?,
+        path: &line[tab + 1..],
+    })
+}
+
+/// Lo que da `git ls-files -v --stage -z`, solo lo que no es como lo demás.
 pub(crate) fn specials(output: &[u8]) -> Result<Vec<Special>> {
-    let mut all = Vec::new();
-    for entry in zero_ended(output) {
-        let wrong = || Error::unexpected("el índice");
-        let tab = entry.iter().position(|&byte| byte == b'\t');
-        let (fields, file) = entry.split_at(tab.ok_or_else(wrong)?);
-        let [tag, b' ', mode @ ..] = fields else {
-            return Err(wrong());
-        };
-        let kind = if mode.starts_with(b"160000 ") {
+    let special = |entry: Entry<'_>| {
+        let kind = if entry.is_submodule() {
             SpecialKind::Submodule
-        } else if tag.is_ascii_lowercase() || *tag == b'S' {
+        } else if entry.is_unwatched() {
             SpecialKind::Unwatched
-        } else if mode.starts_with(b"120000 ") {
+        } else if entry.mode == b"120000" {
             SpecialKind::Link
         } else {
-            continue;
+            return None;
         };
-        all.push(Special {
-            path: path(&file[1..]),
-            kind,
+        let path = path(entry.path);
+        Some(Special { path, kind })
+    };
+    Ok(entries(output)?.into_iter().filter_map(special).collect())
+}
+
+/// Lo que hay en la carpeta y no está igual en el índice.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Dirty<'a> {
+    /// El último commit, si hay alguno.
+    pub(crate) commit: Option<&'a [u8]>,
+    pub(crate) files: Vec<DirtyFile<'a>>,
+}
+
+/// Uno de esos archivos.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DirtyFile<'a> {
+    /// La ruta, como la escribe git. La de una carpeta con su propio repositorio acaba en `/`.
+    pub(crate) path: &'a [u8],
+    /// Lo que tiene git de él, permisos y objeto. En un conflicto, lo de aquí. `None` si es nuevo,
+    /// o si aquí estaba borrado.
+    pub(crate) kept: Option<(&'a [u8], &'a [u8])>,
+    /// Si lo que hay ahora es una carpeta con su propio repositorio, y no un submódulo.
+    pub(crate) is_repository: bool,
+    pub(crate) is_conflicted: bool,
+}
+
+impl DirtyFile<'_> {
+    /// Si para git es un submódulo.
+    pub(crate) fn is_submodule(&self) -> bool {
+        self.kept.is_some_and(|(mode, _)| mode == SUBMODULE)
+    }
+
+    /// La ruta, sin la barra que le pone git a la de un repositorio.
+    pub(crate) fn name(&self) -> &[u8] {
+        self.path.strip_suffix(b"/").unwrap_or(self.path)
+    }
+}
+
+/// El formato `--porcelain=v2 -z --branch`, sin lo que solo está preparado para el commit.
+pub(crate) fn dirty(output: &[u8]) -> Result<Dirty<'_>> {
+    let mut dirty = Dirty::default();
+    for entry in zero_ended(output) {
+        let wrong = || Error::unexpected("los cambios");
+        if let Some(header) = entry.strip_prefix(b"# ") {
+            let commit = header.strip_prefix(b"branch.oid ");
+            // En uno sin commits dice `(initial)`.
+            dirty.commit = commit
+                .filter(|id| id.iter().all(u8::is_ascii_hexdigit))
+                .or(dirty.commit);
+            continue;
+        }
+        let count = match entry.first() {
+            Some(b'1') => 8,
+            Some(b'u') => 10,
+            Some(b'?') => 1,
+            _ => return Err(wrong()),
+        };
+        let fields: Vec<_> = entry.splitn(count + 1, |&byte| byte == b' ').collect();
+        let path = *fields.get(count).ok_or_else(wrong)?;
+        let is_conflicted = count == 10;
+        // Los permisos y el objeto que hay en el índice, y los permisos que hay en la carpeta.
+        let (kept, now) = match count {
+            8 => (Some((fields[4], fields[7])), fields[5]),
+            10 => (Some((fields[4], fields[8])), fields[6]),
+            _ => (None, &b""[..]),
+        };
+        let kept = kept.filter(|(mode, _)| mode.iter().any(|&byte| byte != b'0'));
+        let is_submodule = kept.is_some_and(|(mode, _)| mode == SUBMODULE);
+        // `XY`: la segunda dice qué le pasa en la carpeta.
+        if count == 8 && fields[1].ends_with(b".") {
+            continue;
+        }
+        dirty.files.push(DirtyFile {
+            path: Some(path)
+                .filter(|path| !path.is_empty())
+                .ok_or_else(wrong)?,
+            kept,
+            is_repository: path.ends_with(b"/") || (now == SUBMODULE && !is_submodule),
+            is_conflicted,
+        });
+    }
+    Ok(dirty)
+}
+
+/// Un objeto, como lo da `git cat-file --batch`: `OBJETO CLASE TAMAÑO\n`, lo que lleva dentro y
+/// otro salto. Da su clase y lo de dentro. Si no lo encuentra repite lo que se le ha preguntado,
+/// `ÁRBOL:RUTA missing`, y es `None`.
+pub(crate) fn object(output: &[u8]) -> Option<(&[u8], &[u8])> {
+    let end = output.iter().position(|&byte| byte == b'\n')?;
+    let mut fields = output[..end].split(|&byte| byte == b' ');
+    let (id, kind, size) = (fields.next()?, fields.next()?, fields.next()?);
+    let inside = line(&output[end + 1..]);
+    let is_whole = text(size).parse() == Ok(inside.len());
+    let is_id = id.iter().all(u8::is_ascii_hexdigit);
+    (is_id && is_whole && fields.next().is_none()).then_some((kind, inside))
+}
+
+/// Lo que da `git check-attr -z`: `RUTA\0filter\0VALOR\0`. De cada ruta, su filtro.
+pub(crate) fn attributes(output: &[u8]) -> Result<Vec<(&[u8], Option<OsString>)>> {
+    let mut all = Vec::new();
+    let mut parts = zero_ended(output);
+    while let Some(path) = parts.next() {
+        let value = parts.nth(1);
+        let value = value.ok_or_else(|| Error::unexpected("los atributos"))?;
+        all.push((path, os_string(value)));
+    }
+    Ok(all)
+}
+
+/// Un archivo que no es igual en un árbol que en otro.
+pub(crate) struct Raw<'a> {
+    /// Los objetos de antes y de después. Todo ceros es que no lo hay.
+    pub(crate) ids: [&'a [u8]; 2],
+    pub(crate) is_submodule: bool,
+    pub(crate) difference: Difference,
+}
+
+/// El formato `--raw -z`: `:100644 100644 OBJETO OBJETO M\0RUTA\0`, con dos rutas en un cambio de
+/// nombre.
+pub(crate) fn raw(output: &[u8]) -> Result<Vec<Raw<'_>>> {
+    let mut all = Vec::new();
+    let mut parts = zero_ended(output);
+    while let Some(line) = parts.next() {
+        let wrong = || Error::unexpected("lo que cambia de un árbol a otro");
+        let fields: Vec<_> = line.split(|&byte| byte == b' ').collect();
+        let [old_mode, new_mode, old, new, status] = fields[..] else {
+            return Err(wrong());
+        };
+        let first = path(parts.next().ok_or_else(wrong)?);
+        let (path, kind) = match status.first() {
+            Some(b'A') => (first, DifferenceKind::Added),
+            Some(b'D') => (first, DifferenceKind::Deleted),
+            Some(b'M') => (first, DifferenceKind::Modified),
+            Some(b'T') => (first, DifferenceKind::Retyped),
+            Some(b'R') => {
+                let to = path(parts.next().ok_or_else(wrong)?);
+                (to, DifferenceKind::Renamed { from: first })
+            }
+            _ => return Err(wrong()),
+        };
+        all.push(Raw {
+            ids: [old, new],
+            is_submodule: old_mode == b":160000" || new_mode == SUBMODULE,
+            difference: Difference { path, kind },
         });
     }
     Ok(all)
@@ -256,7 +458,7 @@ pub(crate) fn branches(output: &[u8]) -> Result<Vec<Branch>> {
 }
 
 /// Los trozos de un texto en el que cada uno acaba en cero.
-fn zero_ended(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(crate) fn zero_ended(output: &[u8]) -> impl Iterator<Item = &[u8]> {
     let parts = output.split_inclusive(|&byte| byte == 0);
     parts.map(|part| part.strip_suffix(&[0]).unwrap_or(part))
 }
@@ -292,13 +494,13 @@ pub(crate) fn bytes(path: &std::path::Path) -> Vec<u8> {
 
 /// Los mismos bytes, si se le pueden dar a un programa.
 #[cfg(unix)]
-fn os_string(bytes: &[u8]) -> Option<OsString> {
+pub(crate) fn os_string(bytes: &[u8]) -> Option<OsString> {
     Some(std::os::unix::ffi::OsStringExt::from_vec(bytes.to_vec()))
 }
 
 /// Los mismos bytes, si se le pueden dar a un programa.
 #[cfg(windows)]
-fn os_string(bytes: &[u8]) -> Option<OsString> {
+pub(crate) fn os_string(bytes: &[u8]) -> Option<OsString> {
     str::from_utf8(bytes).ok().map(OsString::from)
 }
 
@@ -367,7 +569,8 @@ mod tests {
                       global\0lfs.extension.mía.clean\nx\0\
                       local\0filter.a.b=c.clean\nx\ny\0worktree\0filter.d.process\0\
                       command\0filter.e.clean\nx\0local\0filter.lfs.clean\nz\0\
-                      global\0hook.a.b.command\nx\0local\0hook.c.event\npost-checkout\0";
+                      global\0hook.a.b.command\nx\0local\0hook.c.event\npost-checkout\0\
+                      global\0attr.tree\nHEAD\0local\0attr.tree\nHEAD:ñ\0";
         let found = programs(output.as_bytes()).unwrap();
         let names = |names: &[&str]| names.iter().map(OsString::from).collect();
         let expected = Programs {
@@ -376,6 +579,7 @@ mod tests {
             has_extensions: false,
             hooks: names(&["a.b", "c"]),
             has_checkout_hook: true,
+            attributes: Some("HEAD:ñ".to_owned()),
         };
         assert_eq!(found, expected);
         assert_eq!(programs(b"").unwrap(), Programs::default());
@@ -425,6 +629,64 @@ mod tests {
             let error = specials(wrong.as_bytes()).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Failed, "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn de_los_cambios_salen_los_de_la_carpeta() {
+        let none = "0".repeat(40);
+        let output = format!(
+            "# branch.oid {ID}\0# branch.head main\0\
+             1 M. N... 100644 100644 100644 {ID} {ID} preparado\0\
+             1 AM N... 000000 100644 100644 {none} {ID} a  b\nc\0\
+             1 .A N... 000000 000000 100644 {none} {none} apuntado\0\
+             1 .M SC.. 160000 160000 160000 {ID} {ID} sub\0\
+             1 .T S... 100644 100644 160000 {ID} {ID} otro\0\
+             u UD N... 100644 100644 000000 100644 {ID} {ID} {none} conflicto\0\
+             u DU N... 100644 000000 100644 100644 {ID} {none} {ID} borrado\0\
+             ? dentro/\0"
+        );
+        let found = dirty(output.as_bytes()).unwrap();
+        assert_eq!(found.commit, Some(ID.as_bytes()));
+        let file = |path: &'static str, mode: &'static str, is_repository, is_conflicted| {
+            let kept = Some((mode.as_bytes(), ID.as_bytes()));
+            DirtyFile {
+                path: path.as_bytes(),
+                kept: kept.filter(|_| !mode.is_empty()),
+                is_repository,
+                is_conflicted,
+            }
+        };
+        let expected = [
+            file("a  b\nc", "100644", false, false),
+            file("apuntado", "", false, false),
+            file("sub", "160000", false, false),
+            file("otro", "100644", true, false),
+            file("conflicto", "100644", false, true),
+            file("borrado", "", false, true),
+            file("dentro/", "", true, false),
+        ];
+        assert_eq!(found.files, expected);
+        assert_eq!(found.files[6].name(), b"dentro");
+        let submodules = found.files.iter().filter(|file| file.is_submodule());
+        assert_eq!(submodules.count(), 1);
+        assert_eq!(dirty(b"# branch.oid (initial)\0").unwrap().commit, None);
+        for wrong in ["x a\0", "1 .M N... a.txt\0", "\0", "? \0", "2 R. x\0"] {
+            let error = dirty(wrong.as_bytes()).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Failed, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn lo_que_cambia_de_un_arbol_a_otro_a_medias_es_un_error() {
+        for wrong in [
+            ":100644 100644 a b M\0",
+            ":100644 100644 a b R100\0uno\0",
+            ":100644 100644 a b X\0uno\0",
+            ":100644 a b M\0uno\0",
+        ] {
+            assert!(raw(wrong.as_bytes()).is_err(), "{wrong:?}");
+        }
+        assert!(attributes(b"a\0filter\0").is_err());
     }
 
     /// Con SHA-256, los identificadores tienen 64 cifras.

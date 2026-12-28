@@ -94,7 +94,7 @@ Reglas que hay que respetar igual. La primera de las tres la comprueba sola `car
 
 - Nunca leas los archivos de credenciales de un CLI (Claude Code, Codex, opencode, gh u otro).
 - Nunca implementes el flujo OAuth de un proveedor.
-- Detectar un agente instalado es comprobar su binario y su versión, nada más. De lo que escribe un agente (su pantalla, su título, sus mensajes) no se guarda ni se registra nada; lo que sí se guarda de su sesión está en la nota 0016. Y no se ejecuta `git status` ni `git diff` en una carpeta mientras algo trabaje en ella: abren los archivos, y en Windows eso puede romperle la escritura al agente. Lo cuida `tg-sessions`; quien le pregunte a git por otro lado, también.
+- Detectar un agente instalado es comprobar su binario y su versión, nada más. De lo que escribe un agente (su pantalla, su título, sus mensajes) no se guarda ni se registra nada; lo que sí se guarda de su sesión está en la nota 0016. Y no se ejecuta `git status` ni `git diff`, ni se saca una foto (`snapshot`, de `tg-git`), en una carpeta mientras algo trabaje en ella: abren los archivos, y en Windows eso puede romperle la escritura al agente. Lo que hay entre dos fotos ya sacadas se puede preguntar siempre. Lo cuida `tg-sessions`; quien le pregunte a git por otro lado, también.
 
 ## Código portado
 
