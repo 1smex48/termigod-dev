@@ -204,10 +204,9 @@ mod tests {
 
     /// Arranca con las letras de `folder`: las que quedan en el kit, y lo que ha ido mal.
     fn start(folder: &Path, cx: &mut TestAppContext) -> ([SharedString; 2], Vec<FontProblem>) {
-        cx.update(|cx| {
-            let problems = crate::init_with_fonts(folder, cx);
-            (families_of_kit(cx), problems)
-        })
+        let problems = cx.update(|cx| crate::init_with_fonts(folder, cx));
+        // Aparte: el kit acaba de elegir las suyas cuando acaba lo de antes.
+        (cx.update(|cx| families_of_kit(cx)), problems)
     }
 
     /// El sistema de texto de los tests de GPUI, pero no quiere este archivo.
