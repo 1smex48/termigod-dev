@@ -1,5 +1,6 @@
 //! Lo que comparten los tests: disposiciones escritas en corto y disposiciones al azar.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use tg_types::{
 use tg_vt::{ColorScheme, Palette, Rgb, TerminalColors};
 
 use crate::actions::ACTIONS;
+use crate::convert::panel_name;
 
 /// Un núcleo con todas sus carpetas dentro de `home`, que no hace falta que exista.
 pub(crate) fn core_config(home: &Path) -> CoreConfig {
@@ -116,6 +118,12 @@ pub(crate) fn terminal(id: u64) -> PanelSpec {
 /// El panel `id`, de la sesión `session`.
 pub(crate) const fn session(id: u64, session: u64) -> PanelSpec {
     let kind = PanelKind::Session(SessionId::new(session));
+    PanelSpec::new(PanelId::new(id), kind)
+}
+
+/// El panel `id`, de la revisión de la sesión `session`.
+pub(crate) const fn review(id: u64, session: u64) -> PanelSpec {
+    let kind = PanelKind::Review(SessionId::new(session));
     PanelSpec::new(PanelId::new(id), kind)
 }
 
@@ -282,16 +290,25 @@ impl Random {
         ((z ^ (z >> 31)) % limit as u64) as usize
     }
 
-    /// Una disposición de como mucho `panels` paneles, con los identificadores
-    /// salteados y de los tres tipos.
+    /// Una disposición de como mucho `panels` paneles, con los identificadores salteados y de
+    /// todos los tipos. Una revisión es de cualquiera de las sesiones que podría haber hasta ella:
+    /// de una con panel, de una que no está o de la misma que otra.
     pub(crate) fn layout(&mut self, panels: usize) -> LayoutSpec {
         let count = 1 + self.below(panels);
         let mut ids = 0;
         let panels: Vec<_> = (0..count)
             .map(|_| {
                 ids += 1 + self.below(5) as u64;
-                let kinds = [PanelKind::Terminal, PanelKind::Editor, PanelKind::Agents];
-                PanelSpec::new(PanelId::new(ids), kinds[self.below(3)])
+                // Ni el número de una sesión es el de su panel, ni hay dos paneles de la misma.
+                let of = |id: u64| SessionId::new(100 + id);
+                let kinds = [
+                    PanelKind::Terminal,
+                    PanelKind::Editor,
+                    PanelKind::Agents,
+                    PanelKind::Session(of(ids)),
+                    PanelKind::Review(of(1 + self.below(ids as usize) as u64)),
+                ];
+                PanelSpec::new(PanelId::new(ids), kinds[self.below(kinds.len())])
             })
             .collect();
         let axis = [Axis::Horizontal, Axis::Vertical][self.below(2)];
@@ -313,5 +330,47 @@ impl Random {
             rest = others;
         }
         LayoutNode::split(axis, children)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lo que no salga aquí no lo ve ningún test al azar. Las sesiones no se repiten, porque la
+    /// ventana quita las repetidas al leerlas. Las revisiones sí, y las hay de una sesión que tiene
+    /// panel y de una que no.
+    #[test]
+    fn al_azar_salen_todos_los_tipos() {
+        let mut names = HashSet::new();
+        let (mut twice, mut beside, mut alone) = (0, 0, 0);
+        for seed in 0..40 {
+            let layout = Random::new(seed).layout(12);
+            let (mut sessions, mut reviews) = (HashSet::new(), Vec::new());
+            for panel in layout.panels() {
+                names.insert(panel_name(panel.kind));
+                match panel.kind {
+                    PanelKind::Session(one) => assert!(sessions.insert(one), "semilla {seed}"),
+                    PanelKind::Review(one) => reviews.push(one),
+                    PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents => {}
+                }
+            }
+            let mut before = HashSet::new();
+            for one in reviews {
+                if !before.insert(one) {
+                    twice += 1;
+                } else if sessions.contains(&one) {
+                    beside += 1;
+                } else {
+                    alone += 1;
+                }
+            }
+        }
+        let all = ["terminal", "editor", "agents", "session", "review"];
+        assert_eq!(names, all.into());
+        assert!(
+            twice > 0 && beside > 0 && alone > 0,
+            "{twice} {beside} {alone}"
+        );
     }
 }

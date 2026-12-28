@@ -223,7 +223,8 @@ impl Layouts {
     /// Devuelve la que se ve a la de fábrica, con todos sus terminales y sesiones: ver
     /// [`tree::fill`]. Con `front` a la vista, si está en ella. No cambia nada si no cabe.
     ///
-    /// Una zona de una clase que la de fábrica no lleva, como la vacía del editor, se quita.
+    /// Una zona de una clase que la de fábrica no lleva, como la vacía del editor, se quita. Las
+    /// revisiones también, hasta que P64 las deje con su sesión.
     /// De la clase de la que no quede ninguno se pone el de otra superficie, que en las de
     /// fábrica es el mismo en todas las que lo llevan. Si no hay, o su número ya es de otro
     /// panel de esta, uno nuevo.
@@ -281,7 +282,7 @@ mod tests {
     use tg_types::LayoutNode;
 
     use super::*;
-    use crate::testing::{factory, row, session, spec, tabs, terminal, three};
+    use crate::testing::{factory, review, row, session, spec, tabs, terminal, three};
 
     const FRONT: Surface = Surface::TerminalFirst;
 
@@ -472,6 +473,21 @@ mod tests {
         assert_eq!(now(&layouts), [terminal(11)]);
         assert_eq!(commands.len(), 3);
         assert!(layouts.drop_repeated_sessions().is_empty());
+    }
+
+    /// Una revisión no es otro panel de su sesión: ni sobra porque esté el suyo, ni vale por él.
+    /// Dos de la misma se quedan, que ahí no hay ningún terminal que enseñar dos veces.
+    #[test]
+    fn una_revision_no_es_el_panel_de_su_sesion() {
+        let panels = [review(8, 7), session(9, 7), review(10, 7), review(11, 6)];
+        let mut layouts = Layouts::new(FRONT);
+        for surface in Surface::ALL {
+            layouts.loaded(surface, Some(spec(LayoutNode::tabs(0, panels))));
+        }
+        assert_eq!(layouts.drop_repeated_sessions(), []);
+        assert_eq!(now(&layouts), panels);
+        assert_eq!(layouts.panel_of(SessionId::new(7)), Some(session(9, 7)));
+        assert_eq!(layouts.panel_of(SessionId::new(6)), None);
     }
 
     #[test]

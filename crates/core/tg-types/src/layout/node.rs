@@ -28,7 +28,8 @@ pub enum Axis {
 
 /// Qué es un panel.
 ///
-/// Se serializa como `"terminal"`, `"editor"`, `"agents"` o `{"session":7}`.
+/// Se serializa como `"terminal"`, `"editor"`, `"agents"`, `{"session":7}` o
+/// `{"review":7}`.
 ///
 /// La zona del editor y la de los agentes están en las disposiciones desde el
 /// principio, para que las tres de fábrica ya tengan su forma, y se pintan
@@ -50,12 +51,17 @@ pub enum PanelKind {
     /// su sesión ya no esté, o aunque la lleven dos paneles. Qué se hace
     /// entonces es de quien la aplica.
     Session(SessionId),
+    /// La revisión de lo que ha cambiado una sesión de agente, y de cuál.
+    ///
+    /// Es otro panel que el de la sesión: puede estar uno sin el otro, o los dos.
+    /// Tampoco aquí se mira si la sesión existe ni si se repite.
+    Review(SessionId),
 }
 
 /// Un panel: una pestaña de un grupo.
 ///
-/// Se serializa como `{"id":1,"kind":"terminal"}`, y el de una sesión, como
-/// `{"id":5,"kind":{"session":7}}`.
+/// Se serializa como `{"id":1,"kind":"terminal"}`, y los que son de una sesión,
+/// como `{"id":5,"kind":{"session":7}}` y `{"id":6,"kind":{"review":7}}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelSpec {

@@ -13,7 +13,9 @@ use tg_vt::TermEvent;
 
 use super::*;
 use crate::terminal::tests::{Bench, ONE};
-use crate::testing::{Random, agent, column, info, keys, row, session, spec, tabs, terminal};
+use crate::testing::{
+    Random, agent, column, info, keys, review, row, session, spec, tabs, terminal,
+};
 use crate::tree::Place;
 
 const AGENTS: PanelSpec = PanelSpec::new(PanelId::new(50), PanelKind::Agents);
@@ -486,6 +488,38 @@ fn dos_paneles_de_la_misma_son_uno(cx: &mut TestAppContext) {
     let mut bench = front(cx, twice);
     assert_eq!(bench.panels(), [session(5, 7)]);
     assert_eq!(bench.shows().last(), Some(&show([7], true)));
+}
+
+/// Una revisión no es el panel de su sesión. Con ella delante no se dice que se ve la sesión, ni que
+/// el usuario está con ella, ni se apaga su anillo: lo que pide el agente está en su terminal. Y al
+/// quitar la sesión se cierra su panel, pero no la revisión.
+#[gpui::test]
+fn una_revision_no_es_ver_la_sesion(cx: &mut TestAppContext) {
+    let layout = spec(row([
+        (1, LayoutNode::tabs(0, [session(5, 7)])),
+        (1, LayoutNode::tabs(0, [review(6, 8)])),
+    ]));
+    let mut bench = front(cx, layout.clone());
+    let (told, _subscription) = bench.follow_current();
+    assert_eq!(bench.shows().last(), Some(&show([7], true)));
+    bench.sessions([agent(7, SessionState::Idle), waiting(8, 1)]);
+    bench.focus_on(session(5, 7));
+    told.borrow_mut().clear();
+    bench.focus_on(review(6, 8));
+    assert_eq!(*told.borrow(), [None]);
+    let is_ringing =
+        |bench: &mut Bench| bench.update(|shell, _, _| shell.sessions.rings.contains_key(&id(8)));
+    assert!(is_ringing(&mut bench));
+    assert_eq!(bench.shows(), []);
+    assert_eq!(bench.layout(), layout);
+
+    // Ir a la sesión abre el suyo, con las demás.
+    bench.go_to(8);
+    let own = bench.update(|shell, _, _| shell.panel_of(id(8))).unwrap();
+    assert_eq!(bench.panels(), [session(5, 7), own, review(6, 8)]);
+    assert!(!is_ringing(&mut bench));
+    bench.sessions([agent(7, SessionState::Idle)]);
+    assert_eq!(bench.panels(), [session(5, 7), review(6, 8)]);
 }
 
 // Lo que cambia sin que lo pida la ventana.

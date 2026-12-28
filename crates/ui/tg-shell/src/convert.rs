@@ -190,16 +190,17 @@ pub(crate) fn panel_name(kind: PanelKind) -> &'static str {
         PanelKind::Editor => "editor",
         PanelKind::Agents => "agents",
         PanelKind::Session(_) => "session",
+        PanelKind::Review(_) => "review",
     }
 }
 
 /// Un panel en el estado del dock: su tipo va en el nombre, y cuál es, en los datos. Los de
-/// una sesión son dos números: el del panel y el de la sesión.
+/// una sesión y los de una revisión son dos números: el del panel y el de la sesión.
 pub(crate) fn panel_state(panel: PanelSpec) -> PanelState {
     let mut state = PanelState::new(panel_name(panel.kind));
     let id = panel.id.get();
     state.info = PanelInfo::panel(match panel.kind {
-        PanelKind::Session(session) => vec![id, session.get()].into(),
+        PanelKind::Session(session) | PanelKind::Review(session) => vec![id, session.get()].into(),
         PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents => id.into(),
     });
     state
@@ -213,7 +214,8 @@ fn panel_spec(state: &PanelState) -> Result<PanelSpec, DockError> {
         };
         let (id, kind) = if let Some([id, session]) = data.as_array().map(Vec::as_slice) {
             let session = SessionId::new(session.as_u64()?);
-            (id, Some(PanelKind::Session(session)).filter(named)?)
+            let kinds = [PanelKind::Session(session), PanelKind::Review(session)];
+            (id, kinds.into_iter().find(named)?)
         } else {
             let kinds = [PanelKind::Terminal, PanelKind::Editor, PanelKind::Agents];
             (data, kinds.into_iter().find(named)?)
@@ -469,7 +471,7 @@ mod tests {
 
     use super::*;
     use crate::testing::{
-        Random, column, deepest, row, session, spec, tabs, terminal, three, widest,
+        Random, column, deepest, review, row, session, spec, tabs, terminal, three, widest,
     };
 
     const WINDOW: Size<Pixels> = size(px(1920.), px(1080.));
@@ -538,6 +540,24 @@ mod tests {
         }
     }
 
+    /// Ni de cuál es una revisión, ni que lo es: con los mismos números que una sesión, vuelve
+    /// siendo una revisión.
+    #[test]
+    fn ida_y_vuelta_de_las_que_llevan_revisiones() {
+        let agents = PanelSpec::new(PanelId::new(3), PanelKind::Agents);
+        for node in [
+            LayoutNode::tabs(0, [review(8, 7)]),
+            LayoutNode::tabs(1, [review(1, 7), review(2, 7)]),
+            LayoutNode::tabs(0, [review(u64::MAX, 0), review(0, u64::MAX)]),
+            row([
+                (3, LayoutNode::tabs(1, [session(5, 7), review(6, 7)])),
+                (1, LayoutNode::tabs(0, [review(7, 8), agents])),
+            ]),
+        ] {
+            check(&spec(node), WINDOW);
+        }
+    }
+
     #[test]
     fn el_estado_dice_de_que_tipo_es_cada_panel() {
         let kinds = [
@@ -545,6 +565,7 @@ mod tests {
             (PanelKind::Editor, "editor"),
             (PanelKind::Agents, "agents"),
             (PanelKind::Session(SessionId::new(7)), "session"),
+            (PanelKind::Review(SessionId::new(7)), "review"),
         ];
         for (kind, name) in kinds {
             let panel = PanelSpec::new(PanelId::new(5), kind);
@@ -553,12 +574,14 @@ mod tests {
             assert_eq!(panel_spec(&state), Ok(panel));
         }
 
-        // Una sesión sin decir cuál, y un terminal que dice una.
-        let mut which = panel_state(session(5, 7));
-        which.info = panel_state(terminal(5)).info;
-        let mut extra = panel_state(terminal(5));
-        extra.info = panel_state(session(5, 7)).info;
-        for (state, name) in [(which, "session"), (extra, "terminal")] {
+        // Una sesión y una revisión sin decir cuál, y un terminal que dice una.
+        for (panel, info, name) in [
+            (session(5, 7), terminal(5), "session"),
+            (review(5, 7), terminal(5), "review"),
+            (terminal(5), session(5, 7), "terminal"),
+        ] {
+            let mut state = panel_state(panel);
+            state.info = panel_state(info).info;
             let error = DockError::UnknownPanel(name.to_owned());
             assert_eq!(panel_spec(&state), Err(error));
         }

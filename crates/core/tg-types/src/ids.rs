@@ -71,8 +71,9 @@ impl fmt::Display for PanelId {
 
 /// Identificador de una sesión de agente.
 ///
-/// Dura más que la app: con él se guarda la sesión, y con él la nombra su panel
-/// en una disposición guardada ([`PanelKind::Session`](crate::PanelKind::Session)).
+/// Dura más que la app: con él se guarda la sesión, y con él la nombran en una
+/// disposición guardada su panel ([`PanelKind::Session`](crate::PanelKind::Session)) y
+/// el de su revisión ([`PanelKind::Review`](crate::PanelKind::Review)).
 /// No es el [`TerminalId`] de su terminal, que es otro cada vez que se reanuda,
 /// ni el identificador con el que el agente guarda su conversación, que es suyo.
 ///

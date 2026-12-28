@@ -58,11 +58,12 @@ impl Followed {
     }
 }
 
-/// La sesión de un panel, si es de una.
+/// La sesión de un panel, si es el suyo. El de su revisión no lo es: tenerlo delante no es ver su
+/// terminal. Si contara, se apagaría su anillo sin haber ido a ella.
 pub(super) fn session_of(panel: PanelSpec) -> Option<SessionId> {
     match panel.kind {
         PanelKind::Session(session) => Some(session),
-        PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents => None,
+        PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents | PanelKind::Review(_) => None,
     }
 }
 
@@ -86,7 +87,7 @@ impl Shell {
         let visible: Vec<_> = tree::shown(spec).filter_map(session_of).collect();
         let current = match self.focused(window, cx).map(|panel| panel.kind) {
             Some(PanelKind::Session(session)) => Some(session),
-            Some(PanelKind::Terminal | PanelKind::Editor) => None,
+            Some(PanelKind::Terminal | PanelKind::Editor | PanelKind::Review(_)) => None,
             Some(PanelKind::Agents) | None => {
                 let last = self.sessions.current;
                 last.filter(|last| visible.contains(last))

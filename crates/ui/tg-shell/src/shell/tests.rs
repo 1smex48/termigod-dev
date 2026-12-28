@@ -18,7 +18,9 @@ use tg_vt::ColorScheme;
 
 use super::*;
 use crate::Panel;
-use crate::testing::{Random, column, deepest, row, session, spec, tabs, terminal, three, widest};
+use crate::testing::{
+    Random, column, deepest, photo, review, row, session, spec, tabs, terminal, three, widest,
+};
 
 actions!(tests, [Shortcut]);
 
@@ -151,14 +153,26 @@ struct Bench<'a> {
 }
 
 impl<'a> Bench<'a> {
-    /// Sin que haya contestado nadie.
+    /// Sin que haya contestado nadie. Los paneles, sean del tipo que sean, los hace alguien.
     fn loading(cx: &'a mut TestAppContext, surface: Surface) -> Self {
+        let review = review(0, 0).kind;
+        let kinds = [
+            PanelKind::Terminal,
+            PanelKind::Editor,
+            PanelKind::Agents,
+            review,
+        ];
+        Self::making(cx, surface, &kinds)
+    }
+
+    /// Lo mismo, pero solo hay quien haga los de `kinds`: los demás salen como zonas vacías.
+    fn making(cx: &'a mut TestAppContext, surface: Surface, kinds: &[PanelKind]) -> Self {
         cx.update(tg_ui::init);
         cx.update(|cx| cx.bind_keys([KeyBinding::new("alt-1", Shortcut, None)]));
         let log = Rc::new(Log::default());
         let (host, cx) = cx.add_window_view(|window, cx| {
             let mut panels = Panels::new();
-            for kind in [PanelKind::Terminal, PanelKind::Editor, PanelKind::Agents] {
+            for &kind in kinds {
                 let log = Rc::clone(&log);
                 panels = panels.with(kind, move |panel, _, cx| {
                     let fake = cx.new(|cx| Fake {
@@ -499,6 +513,56 @@ fn los_paneles_de_sesion_no_se_pierden(cx: &mut TestAppContext) {
     bench.drag(from, to);
     let after = spec(row([
         (1, LayoutNode::tabs(2, [TERMINAL, session(5, 7), moved])),
+        (1, LayoutNode::tabs(0, [EDITOR])),
+    ]));
+    let saved = bench.saved();
+    assert_eq!(saved.len(), 1);
+    assert!(tree::same_shape(&saved[0].1, &after), "{saved:?}");
+    assert_eq!(bench.docked(), saved[0].1);
+}
+
+/// Abrir la ventana tampoco quita los de revisión, que todavía no los hace nadie y salen como zonas
+/// vacías: ni si los hay de la misma sesión, ni si no hay ninguno de otra cosa. Que la sesión ya no
+/// exista no cambia nada. Al mover algo se guardan con lo demás.
+#[gpui::test]
+fn los_paneles_de_revision_no_se_pierden(cx: &mut TestAppContext) {
+    let layouts = [
+        row([
+            (2, LayoutNode::tabs(0, [TERMINAL, session(5, 7)])),
+            (1, LayoutNode::tabs(1, [review(6, 7), review(7, 7)])),
+            (1, LayoutNode::tabs(0, [EDITOR])),
+        ]),
+        LayoutNode::tabs(0, [review(6, 7)]),
+        column([
+            (1, LayoutNode::tabs(0, [review(6, 7)])),
+            (1, LayoutNode::tabs(0, [review(10, u64::MAX)])),
+        ]),
+    ]
+    .map(spec);
+    let made = [PanelKind::Terminal, PanelKind::Editor, PanelKind::Agents];
+    let mut bench = Bench::making(cx, Surface::ALL[0], &made);
+    bench.log.sent.borrow_mut().clear();
+    for (surface, layout) in Surface::ALL.into_iter().zip(&layouts) {
+        let layout = Some(layout.clone());
+        bench.event(Event::LayoutLoaded { surface, layout });
+    }
+    bench.event(Event::Sessions(photo([]).into()));
+    for (surface, layout) in Surface::ALL.into_iter().zip(&layouts) {
+        bench.show(surface);
+        assert_eq!(bench.saved(), []);
+        assert_eq!(bench.docked(), *layout);
+    }
+    assert!(bench.notices().is_empty());
+
+    bench.show(Surface::ALL[0]);
+    let moved = review(6, 7);
+    let title = bench.update(|shell, _, cx| shell.panels.get(moved).unwrap().title(cx));
+    assert_eq!(title, "Revisión");
+    let (from, to) = (bench.title(moved), bench.body(TERMINAL).center());
+    bench.drag(from, to);
+    let after = spec(row([
+        (2, LayoutNode::tabs(2, [TERMINAL, session(5, 7), moved])),
+        (1, LayoutNode::tabs(0, [review(7, 7)])),
         (1, LayoutNode::tabs(0, [EDITOR])),
     ]));
     let saved = bench.saved();

@@ -189,7 +189,9 @@ impl TerminalPanel {
         cx.on_release(|panel, _| panel.close_program()).detach();
         let seat = match spec.kind {
             PanelKind::Session(session) => Some(Seat::new(session)),
-            PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents => None,
+            PanelKind::Terminal | PanelKind::Editor | PanelKind::Agents | PanelKind::Review(_) => {
+                None
+            }
         };
         let tab = Tab {
             title: seat.as_ref().map_or_else(|| "Terminal".into(), Seat::title),

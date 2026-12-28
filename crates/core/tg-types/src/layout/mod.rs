@@ -25,7 +25,7 @@
 //!
 //! ```json
 //! {
-//!   "version": 2,
+//!   "version": 3,
 //!   "root": {
 //!     "split": {
 //!       "axis": "horizontal",
@@ -64,9 +64,10 @@
 //! |---|---|
 //! | 1 | La primera: divisiones, grupos y paneles `terminal`, `editor` y `agents` |
 //! | 2 | El panel de una sesión, `{ "session": 7 }` |
+//! | 3 | El de la revisión de una sesión, `{ "review": 7 }` |
 //!
-//! La 1 se lee con las reglas de la 2. Si alguien le ha puesto a mano un panel de
-//! sesión, que entonces no existía, vale igual: se entiende entera.
+//! Las de antes se leen con las reglas de la última. Si en una hay, puesto a mano, un
+//! panel que entonces no existía, vale igual: se entiende entera.
 //!
 //! # Qué es una disposición mal formada
 //!
@@ -95,7 +96,7 @@
 //! lo decide quien pinta la ventana.
 //!
 //! No se mira si la sesión de un panel existe, ni si la llevan dos: ver
-//! [`PanelKind::Session`].
+//! [`PanelKind::Session`] y [`PanelKind::Review`].
 //!
 //! Los pesos no tienen unidad, así que `[1, 3]` y `[250, 750]` reparten igual
 //! y no se consideran iguales al comparar dos disposiciones.

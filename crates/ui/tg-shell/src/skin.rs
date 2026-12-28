@@ -499,7 +499,7 @@ mod tests {
 
     use super::*;
     use crate::terminal::TerminalPanel;
-    use crate::testing::{agent, photo, session, spec, stopped_core};
+    use crate::testing::{agent, photo, review, session, spec, stopped_core};
     use crate::{Panels, convert};
 
     /// Lo que un lector de pantalla sabe de un elemento, y el color de su texto.
@@ -622,6 +622,7 @@ mod tests {
             .map(|(id, kind)| PanelSpec::new(id, kind))
             .collect();
         panels.push(session(4, 7));
+        panels.push(review(5, 7));
         let waits = photo([agent(7, SessionState::NeedsAnswer { reason: None })]);
         let core = stopped_core();
         let found = Found::default();
@@ -659,7 +660,7 @@ mod tests {
         cx.run_until_parked();
 
         let theme = cx.read(Theme::of);
-        let expected = ["Terminal", "Editor", "Agentes", "Tarea 7"].map(|title| {
+        let expected = ["Terminal", "Editor", "Agentes", "Tarea 7", "Revisión"].map(|title| {
             let active = title == "Editor";
             let (label, description) = match title {
                 "Tarea 7" => (

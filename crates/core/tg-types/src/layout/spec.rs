@@ -56,7 +56,7 @@ impl LayoutSpec {
     /// Sube cada vez que el formato cambia, sea cual sea el cambio: un campo
     /// nuevo, un tipo de panel nuevo o una regla distinta. Qué trajo cada una
     /// está en el [módulo](super).
-    pub const FORMAT_VERSION: u32 = 2;
+    pub const FORMAT_VERSION: u32 = 3;
 
     /// La versión más antigua que se lee. De ella a
     /// [`FORMAT_VERSION`](Self::FORMAT_VERSION) se leen todas: hay disposiciones

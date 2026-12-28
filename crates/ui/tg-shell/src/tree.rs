@@ -444,7 +444,7 @@ mod tests {
     use tg_types::{PanelId, PanelKind, preset};
 
     use super::*;
-    use crate::testing::{Random, column, row, session, spec, tabs, terminal, three};
+    use crate::testing::{Random, column, review, row, session, spec, tabs, terminal, three};
 
     fn panel(id: u64, kind: PanelKind) -> PanelSpec {
         PanelSpec::new(PanelId::new(id), kind)
@@ -861,6 +861,29 @@ mod tests {
             (30, one(9, Editor)),
         ]));
         assert_eq!(now, Ok(expected));
+    }
+
+    /// Una revisión es de su propia clase, sea de la sesión que sea: se dejan el sitio y el foco
+    /// entre ellas, y no los cogen por un terminal.
+    #[test]
+    fn una_revision_no_cuenta_como_un_terminal() {
+        let alone = |panel| LayoutNode::tabs(0, [panel]);
+        let before = spec(row([
+            (1, tabs(0, [1])),
+            (1, alone(review(2, 7))),
+            (1, alone(review(3, 8))),
+        ]));
+        let after = without(&before, review(2, 7)).unwrap();
+        let rest = spec(row([(3333, tabs(0, [1])), (6667, alone(review(3, 8)))]));
+        assert_eq!(after, rest);
+        let next = heir(&before, &after, review(2, 7));
+        assert_eq!(next, Some(review(3, 8)));
+
+        let reversed = spec(row([(1, alone(review(2, 7))), (1, tabs(0, [1]))]));
+        let front = front(&reversed, Surface::TerminalFirst);
+        assert_eq!(front, Some(terminal(1)));
+        let place = home(&reversed, Some(review(2, 7)));
+        assert_eq!(place, Some((terminal(1), Place::Tab)));
     }
 
     #[test]

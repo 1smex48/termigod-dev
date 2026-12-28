@@ -24,6 +24,11 @@ fn session(raw: u64, session: u64) -> PanelSpec {
     PanelSpec::new(id(raw), PanelKind::Session(SessionId::new(session)))
 }
 
+/// El panel de la revisión de esa sesión.
+fn review(raw: u64, session: u64) -> PanelSpec {
+    PanelSpec::new(id(raw), PanelKind::Review(SessionId::new(session)))
+}
+
 /// Un grupo con un solo panel de terminal.
 fn leaf(raw: u64) -> LayoutNode {
     LayoutNode::panel(id(raw), PanelKind::Terminal)
@@ -65,15 +70,16 @@ fn chain(levels: usize) -> LayoutNode {
 }
 
 /// Una disposición que usa todo lo que el formato sabe decir: los dos ejes,
-/// pesos distintos, un grupo con dos pestañas y la segunda activa, y los cuatro
-/// tipos de panel.
+/// pesos distintos, un grupo con dos pestañas y la segunda activa, y los cinco
+/// tipos de panel, con una sesión y su revisión.
 fn sample() -> LayoutSpec {
+    let agents = PanelSpec::new(id(3), PanelKind::Agents);
     LayoutSpec::new(LayoutNode::split(
         Axis::Horizontal,
         [
             (
                 1,
-                LayoutNode::tabs(0, [PanelSpec::new(id(3), PanelKind::Agents), session(5, 7)]),
+                LayoutNode::tabs(0, [agents, session(5, 7), review(6, 7)]),
             ),
             (
                 3,
@@ -90,14 +96,15 @@ fn sample() -> LayoutSpec {
     .unwrap()
 }
 
-/// El texto exacto de [`sample`] en el formato 2. Si este texto tiene que
+/// El texto exacto de [`sample`] en el formato 3. Si este texto tiene que
 /// cambiar, ha cambiado el formato: sube `LayoutSpec::FORMAT_VERSION`, sigue
 /// leyendo lo que ya hay guardado y deja aquí un texto del formato anterior, como
-/// los de [`FACTORY_V1`].
+/// los de [`FACTORY_V2`].
 const SAMPLE_JSON: &str = concat!(
-    r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+    r#"{"version":3,"root":{"split":{"axis":"horizontal","children":["#,
     r#"{"weight":1,"node":{"tabs":{"active":0,"panels":["#,
-    r#"{"id":3,"kind":"agents"},{"id":5,"kind":{"session":7}}]}}},"#,
+    r#"{"id":3,"kind":"agents"},{"id":5,"kind":{"session":7}},"#,
+    r#"{"id":6,"kind":{"review":7}}]}}},"#,
     r#"{"weight":3,"node":{"split":{"axis":"vertical","children":["#,
     r#"{"weight":2,"node":{"tabs":{"active":1,"panels":["#,
     r#"{"id":1,"kind":"terminal"},{"id":4,"kind":"terminal"}]}}},"#,
@@ -209,6 +216,7 @@ fn panels_recorre_los_paneles_en_el_orden_del_arbol() {
         [
             (3, PanelKind::Agents),
             (5, PanelKind::Session(SessionId::new(7))),
+            (6, PanelKind::Review(SessionId::new(7))),
             (1, PanelKind::Terminal),
             (4, PanelKind::Terminal),
             (2, PanelKind::Editor),
@@ -236,7 +244,7 @@ fn el_peso_total_de_una_division_suma_los_de_sus_hijos_sin_desbordar() {
 
 #[test]
 fn la_version_y_los_topes_son_los_documentados() {
-    assert_eq!(LayoutSpec::FORMAT_VERSION, 2);
+    assert_eq!(LayoutSpec::FORMAT_VERSION, 3);
     assert_eq!(LayoutSpec::OLDEST_VERSION, 1);
     assert_eq!(LayoutSpec::MAX_DEPTH, 16);
     assert_eq!(LayoutSpec::MAX_PANELS, 1024);
@@ -274,7 +282,7 @@ fn una_ruta_se_muestra_como_se_llega_a_ella_en_el_json() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn el_formato_2_es_exactamente_este_texto() {
+fn el_formato_3_es_exactamente_este_texto() {
     assert_eq!(serde_json::to_string(&sample()).unwrap(), SAMPLE_JSON);
     assert_eq!(parse(SAMPLE_JSON).unwrap(), sample());
 }
@@ -337,6 +345,11 @@ fn los_ejes_y_los_tipos_de_panel_se_escriben_en_minusculas() {
             PanelKind::Session(SessionId::new(u64::MAX)),
             r#"{"session":18446744073709551615}"#,
         ),
+        (PanelKind::Review(SessionId::new(7)), r#"{"review":7}"#),
+        (
+            PanelKind::Review(SessionId::new(u64::MAX)),
+            r#"{"review":18446744073709551615}"#,
+        ),
     ] {
         assert_eq!(serde_json::to_string(&kind).unwrap(), json);
         assert_eq!(serde_json::from_str::<PanelKind>(json).unwrap(), kind);
@@ -351,7 +364,7 @@ fn las_tres_disposiciones_caben_en_un_mapa_por_superficie_y_vuelven() {
         .collect();
     let json = serde_json::to_string(&saved).unwrap();
     assert!(
-        json.starts_with(r#"{"terminal-first":{"version":2,"root":"#),
+        json.starts_with(r#"{"terminal-first":{"version":3,"root":"#),
         "{json}"
     );
     let back: BTreeMap<Surface, LayoutSpec> = serde_json::from_str(&json).unwrap();
@@ -390,11 +403,11 @@ fn un_nodo_suelto_se_lee_sin_validar_pero_una_disposicion_no() {
     let node: LayoutNode = serde_json::from_str(json).unwrap();
     assert_eq!(node, LayoutNode::tabs(5, []));
     assert!(LayoutSpec::new(node).is_err());
-    assert!(parse(&format!(r#"{{"version":2,"root":{json}}}"#)).is_err());
+    assert!(parse(&format!(r#"{{"version":3,"root":{json}}}"#)).is_err());
 }
 
 // ---------------------------------------------------------------------------
-// Lo que ya hay guardado en el formato 1
+// Lo que ya hay guardado en los formatos 1 y 2
 // ---------------------------------------------------------------------------
 
 /// Las tres de fábrica del hito 1, en el formato 1.
@@ -505,6 +518,155 @@ const MOVED_V1: &str = r#"{
 }
 "#;
 
+/// Las tres de fábrica del hito 2, en el formato 2. Tampoco se cambian: son las que
+/// tiene en el disco quien usó la app antes de que hubiera revisiones, sean las de
+/// [`preset`] las que sean.
+const FACTORY_V2: [&str; 3] = [
+    concat!(
+        r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+        r#"{"weight":260,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
+        r#"{"weight":1020,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
+        r#"]}}}"#,
+    ),
+    concat!(
+        r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+        r#"{"weight":260,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
+        r#"{"weight":1020,"node":{"split":{"axis":"vertical","children":["#,
+        r#"{"weight":68,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}},"#,
+        r#"{"weight":32,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
+        r#"]}}}"#,
+        r#"]}}}"#,
+    ),
+    concat!(
+        r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+        r#"{"weight":55,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
+        r#"{"weight":45,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
+        r#"]}}}"#,
+    ),
+];
+
+/// Una del formato 2 movida por el usuario, como la deja la app en su archivo: con
+/// dos sesiones, una en pestañas con un terminal y otra debajo. El número de la
+/// primera cambiaría si se leyera con decimales. Tampoco se cambia.
+const MOVED_V2: &str = r#"{
+  "version": 2,
+  "root": {
+    "split": {
+      "axis": "horizontal",
+      "children": [
+        {
+          "weight": 2031,
+          "node": {
+            "tabs": {
+              "active": 0,
+              "panels": [
+                {
+                  "id": 3,
+                  "kind": "agents"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "weight": 7969,
+          "node": {
+            "split": {
+              "axis": "vertical",
+              "children": [
+                {
+                  "weight": 6000,
+                  "node": {
+                    "tabs": {
+                      "active": 1,
+                      "panels": [
+                        {
+                          "id": 1,
+                          "kind": "terminal"
+                        },
+                        {
+                          "id": 5,
+                          "kind": {
+                            "session": 9007199254740993
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "weight": 4000,
+                  "node": {
+                    "tabs": {
+                      "active": 0,
+                      "panels": [
+                        {
+                          "id": 8,
+                          "kind": {
+                            "session": 12
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+"#;
+
+/// Ese texto, guardado por una versión anterior, es la disposición de `root`, y al
+/// guardarla otra vez solo cambia el número de la versión.
+#[track_caller]
+fn assert_stored(text: &str, root: LayoutNode) {
+    let spec = parse(text).unwrap();
+    assert_eq!(spec, LayoutSpec::new(root).unwrap(), "{text}");
+    let mut expected: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_ne!(expected["version"], LayoutSpec::FORMAT_VERSION, "{text}");
+    expected["version"] = LayoutSpec::FORMAT_VERSION.into();
+    assert_eq!(serde_json::to_value(&spec).unwrap(), expected, "{text}");
+}
+
+#[test]
+fn lo_guardado_en_el_formato_2_se_lee_y_no_cambia_nada_de_sitio() {
+    let editor = || LayoutNode::panel(id(2), PanelKind::Editor);
+    let agents = || LayoutNode::panel(id(3), PanelKind::Agents);
+    let beside = |children: [(u16, LayoutNode); 2]| LayoutNode::split(Axis::Horizontal, children);
+    let stacked = |children: [(u16, LayoutNode); 2]| LayoutNode::split(Axis::Vertical, children);
+    let [terminal_first, editor_first, agents_first] = FACTORY_V2;
+    assert_stored(terminal_first, beside([(260, agents()), (1020, leaf(1))]));
+    let right = stacked([(68, editor()), (32, leaf(1))]);
+    assert_stored(editor_first, beside([(260, agents()), (1020, right)]));
+    assert_stored(agents_first, beside([(55, agents()), (45, leaf(1))]));
+    let above = LayoutNode::tabs(1, [terminal(1), session(5, 9_007_199_254_740_993)]);
+    let below = LayoutNode::tabs(0, [session(8, 12)]);
+    let right = stacked([(6000, above), (4000, below)]);
+    assert_stored(MOVED_V2, beside([(2031, agents()), (7969, right)]));
+}
+
+/// Cada versión solo añade algo a la de antes: lo que ya se podía escribir dice lo
+/// mismo con cualquiera de sus números.
+#[test]
+fn las_de_fabrica_dan_lo_mismo_escritas_en_cualquier_version() {
+    let versions = LayoutSpec::OLDEST_VERSION..=LayoutSpec::FORMAT_VERSION;
+    for (texts, own) in [(FACTORY_V1, 1), (FACTORY_V2, 2)] {
+        for text in texts {
+            let spec = parse(text).unwrap();
+            let own = format!(r#""version":{own}"#);
+            assert!(text.contains(&own), "{text}");
+            for version in versions.clone() {
+                let same = text.replacen(&own, &format!(r#""version":{version}"#), 1);
+                assert_eq!(parse(&same).unwrap(), spec, "{same}");
+            }
+        }
+    }
+}
+
 #[test]
 fn lo_guardado_en_el_formato_1_se_lee_y_no_cambia_nada_de_sitio() {
     let editor = || LayoutNode::panel(id(2), PanelKind::Editor);
@@ -542,13 +704,7 @@ fn lo_guardado_en_el_formato_1_se_lee_y_no_cambia_nada_de_sitio() {
             ]),
         ),
     ] {
-        let spec = parse(text).unwrap();
-        assert_eq!(spec, LayoutSpec::new(root).unwrap(), "{text}");
-
-        // Y al guardarla otra vez solo cambia el número de la versión.
-        let mut expected: serde_json::Value = serde_json::from_str(text).unwrap();
-        expected["version"] = LayoutSpec::FORMAT_VERSION.into();
-        assert_eq!(serde_json::to_value(&spec).unwrap(), expected, "{text}");
+        assert_stored(text, root);
     }
 }
 
@@ -568,7 +724,7 @@ fn las_reglas_valen_igual_en_el_formato_1() {
 }
 
 // ---------------------------------------------------------------------------
-// Los paneles de sesión
+// Los paneles de una sesión y los de su revisión
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -593,13 +749,34 @@ fn un_panel_de_sesion_se_lee_sin_mirar_si_la_sesion_existe_ni_si_se_repite() {
 }
 
 #[test]
-fn en_un_texto_del_formato_1_tambien_se_admite_un_panel_de_sesion() {
+fn un_panel_de_revision_se_lee_sin_mirar_su_sesion() {
+    // Junto a su sesión, sin ella, de una que no existe o repetido: nada de eso es
+    // motivo para perder la disposición entera.
+    let root = LayoutNode::split(
+        Axis::Horizontal,
+        [
+            (1, LayoutNode::tabs(1, [session(1, 7), review(2, 7)])),
+            (
+                1,
+                LayoutNode::tabs(2, [review(3, 7), review(4, 0), review(5, u64::MAX)]),
+            ),
+        ],
+    );
+    let spec = LayoutSpec::new(root.clone()).unwrap();
+    assert_eq!(parse(&spec_json(&root)).unwrap(), spec);
+    // Y sin ningún panel de otra cosa.
+    LayoutSpec::new(LayoutNode::tabs(0, [review(7, 7)])).unwrap();
+}
+
+#[test]
+fn en_un_texto_de_una_version_anterior_se_admiten_los_paneles_que_trajo_otra() {
     // Ninguna app lo ha escrito, pero quien lo ponga a mano no pierde nada: se
-    // entiende entero, y al guardarlo ya va con la versión 2.
-    let json = SAMPLE_JSON.replacen(r#""version":2"#, r#""version":1"#, 1);
-    assert_ne!(json, SAMPLE_JSON);
-    let spec = parse(&json).unwrap();
-    assert_eq!(serde_json::to_string(&spec).unwrap(), SAMPLE_JSON);
+    // entiende entero, y al guardarlo ya va con la última.
+    for version in LayoutSpec::OLDEST_VERSION..LayoutSpec::FORMAT_VERSION {
+        let json = sample_with(r#""version":3"#, &format!(r#""version":{version}"#));
+        let spec = parse(&json).unwrap();
+        assert_eq!(serde_json::to_string(&spec).unwrap(), SAMPLE_JSON);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -866,9 +1043,9 @@ fn cada_error_dice_en_espanol_que_esta_mal_y_donde() {
     let at = path(&[1]);
     for (error, text) in [
         (
-            LayoutError::UnsupportedVersion { found: 3 },
-            "en `version`: la versión 3 del formato de disposición es desconocida; \
-             esta versión de Termigod solo entiende de la 1 a la 2",
+            LayoutError::UnsupportedVersion { found: 4 },
+            "en `version`: la versión 4 del formato de disposición es desconocida; \
+             esta versión de Termigod solo entiende de la 1 a la 3",
         ),
         (
             LayoutError::TooDeep {
@@ -946,8 +1123,8 @@ fn el_error_es_un_error_estandar_que_se_puede_mandar_a_otro_hilo() {
 
 #[test]
 fn una_version_que_no_se_conoce_se_rechaza_diciendolo() {
-    for version in [0, 3, 7, u32::MAX] {
-        let json = sample_with(r#""version":2"#, &format!(r#""version":{version}"#));
+    for version in [0, 4, 7, u32::MAX] {
+        let json = sample_with(r#""version":3"#, &format!(r#""version":{version}"#));
         let message = parse(&json).unwrap_err().to_string();
         let expected = LayoutError::UnsupportedVersion { found: version }.to_string();
         assert!(
@@ -961,9 +1138,9 @@ fn una_version_que_no_se_conoce_se_rechaza_diciendolo() {
 fn un_formato_futuro_se_rechaza_por_su_version_y_no_por_su_forma() {
     // Así escribiría una versión posterior algo que esta no entiende. Como
     // `version` va delante, que es como se escribe, se lee antes que lo demás.
-    let json = r#"{"version":3,"root":{"docks":{"left":null}},"focus":7}"#;
+    let json = r#"{"version":4,"root":{"docks":{"left":null}},"focus":7}"#;
     let message = parse(json).unwrap_err().to_string();
-    let expected = LayoutError::UnsupportedVersion { found: 3 }.to_string();
+    let expected = LayoutError::UnsupportedVersion { found: 4 }.to_string();
     assert!(
         message.starts_with(&expected),
         "dio «{message}» y se esperaba «{expected}»"
@@ -973,22 +1150,22 @@ fn un_formato_futuro_se_rechaza_por_su_version_y_no_por_su_forma() {
 #[test]
 fn con_la_version_detras_tambien_se_rechaza_una_que_no_se_conoce() {
     let root = serde_json::to_string(sample().root()).unwrap();
-    let message = parse(&format!(r#"{{"root":{root},"version":3}}"#))
+    let message = parse(&format!(r#"{{"root":{root},"version":4}}"#))
         .unwrap_err()
         .to_string();
-    let expected = LayoutError::UnsupportedVersion { found: 3 }.to_string();
+    let expected = LayoutError::UnsupportedVersion { found: 4 }.to_string();
     assert!(
         message.starts_with(&expected),
         "dio «{message}» y se esperaba «{expected}»"
     );
     // Y con la versión buena detrás, se lee.
     assert_eq!(
-        parse(&format!(r#"{{"root":{root},"version":2}}"#)).unwrap(),
+        parse(&format!(r#"{{"root":{root},"version":3}}"#)).unwrap(),
         sample()
     );
     // Un formato futuro con la versión detrás se rechaza igual, aunque el
     // mensaje sea el de lo primero que no se entiende.
-    assert!(parse(r#"{"root":{"docks":{}},"version":3}"#).is_err());
+    assert!(parse(r#"{"root":{"docks":{}},"version":4}"#).is_err());
 }
 
 /// Cambios de un solo trozo sobre el JSON de muestra que `serde` rechaza antes
@@ -998,38 +1175,38 @@ const REJECTED_BY_SERDE: &[(&str, &str, &str, &str)] = &[
     // --- versión ---
     (
         "sin versión",
-        r#""version":2,"#,
+        r#""version":3,"#,
         "",
         "missing field `version`",
     ),
     (
         "versión negativa",
-        r#""version":2"#,
+        r#""version":3"#,
         r#""version":-1"#,
         "invalid value",
     ),
     (
         "versión como texto",
-        r#""version":2"#,
-        r#""version":"2""#,
+        r#""version":3"#,
+        r#""version":"3""#,
         "invalid type",
     ),
     (
         "versión con decimales",
-        r#""version":2"#,
-        r#""version":2.0"#,
+        r#""version":3"#,
+        r#""version":3.0"#,
         "invalid type",
     ),
     (
         "versión que no cabe en un u32",
-        r#""version":2"#,
+        r#""version":3"#,
         r#""version":4294967296"#,
         "invalid value",
     ),
     (
         "versión repetida",
-        r#""version":2,"#,
-        r#""version":2,"version":2,"#,
+        r#""version":3,"#,
+        r#""version":3,"version":3,"#,
         "duplicate field `version`",
     ),
     // --- pesos ---
@@ -1261,6 +1438,24 @@ const REJECTED_BY_SERDE: &[(&str, &str, &str, &str)] = &[
         "unknown field `session`",
     ),
     (
+        "revisión sin decir de qué sesión",
+        r#""kind":{"review":7}"#,
+        r#""kind":"review""#,
+        "invalid type",
+    ),
+    (
+        "revisión de una sesión nula",
+        r#""kind":{"review":7}"#,
+        r#""kind":{"review":null}"#,
+        "invalid type",
+    ),
+    (
+        "revisión con algo más que el número de su sesión",
+        r#""kind":{"review":7}"#,
+        r#""kind":{"review":7,"file":"a.rs"}"#,
+        "expected value",
+    ),
+    (
         "panel sin tipo",
         r#"{"id":4,"kind":"terminal"}"#,
         r#"{"id":4}"#,
@@ -1300,8 +1495,8 @@ const REJECTED_BY_SERDE: &[(&str, &str, &str, &str)] = &[
     // --- campos que no existen, en cada nivel: no se ignoran ---
     (
         "campo desconocido en la disposición",
-        r#"{"version":2,"#,
-        r#"{"version":2,"focus":3,"#,
+        r#"{"version":3,"#,
+        r#"{"version":3,"focus":3,"#,
         "unknown field `focus`",
     ),
     (
@@ -1367,9 +1562,9 @@ fn lo_que_no_es_un_objeto_con_la_disposicion_se_rechaza() {
         "\"terminal-first\"",
         "[]",
         "{}",
-        r#"{"version":2}"#,
-        r#"{"version":2,"root":null}"#,
-        r#"{"version":2,"root":[]}"#,
+        r#"{"version":3}"#,
+        r#"{"version":3,"root":null}"#,
+        r#"{"version":3,"root":[]}"#,
     ] {
         assert!(parse(json).is_err(), "se aceptó {json}");
     }
@@ -1442,7 +1637,7 @@ fn cien_mil_divisiones_anidadas_en_el_texto_se_rechazan_sin_recorrerlas() {
         open.repeat(HOSTILE_DEPTH),
         close.repeat(HOSTILE_DEPTH)
     );
-    let message = parse(&format!(r#"{{"version":2,"root":{node_json}}}"#))
+    let message = parse(&format!(r#"{{"version":3,"root":{node_json}}}"#))
         .unwrap_err()
         .to_string();
     assert!(
@@ -1498,7 +1693,7 @@ fn el_tope_de_lectura_cuenta_niveles_y_no_nodos_y_se_recupera_tras_un_fallo() {
 fn cien_mil_corchetes_donde_va_un_nodo_o_un_numero_se_rechazan() {
     let deep = format!("{}{}", "[".repeat(HOSTILE_DEPTH), "]".repeat(HOSTILE_DEPTH));
     // Donde va la raíz.
-    assert!(parse(&format!(r#"{{"version":2,"root":{deep}}}"#)).is_err());
+    assert!(parse(&format!(r#"{{"version":3,"root":{deep}}}"#)).is_err());
     // Donde va un peso, un identificador o la versión.
     assert!(
         parse(&sample_with(
@@ -1510,15 +1705,15 @@ fn cien_mil_corchetes_donde_va_un_nodo_o_un_numero_se_rechazan() {
     assert!(parse(&sample_with(r#""id":4"#, &format!(r#""id":{deep}"#))).is_err());
     assert!(
         parse(&sample_with(
-            r#""version":2"#,
+            r#""version":3"#,
             &format!(r#""version":{deep}"#)
         ))
         .is_err()
     );
     // En un campo que no existe: se rechaza por el nombre, sin leer su valor.
     let message = parse(&sample_with(
-        r#"{"version":2,"#,
-        &format!(r#"{{"version":2,"extra":{deep},"#),
+        r#"{"version":3,"#,
+        &format!(r#"{{"version":3,"extra":{deep},"#),
     ))
     .unwrap_err()
     .to_string();
@@ -1669,7 +1864,7 @@ const PRESET_JSON: [(Surface, &str); 3] = [
     (
         Surface::TerminalFirst,
         concat!(
-            r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+            r#"{"version":3,"root":{"split":{"axis":"horizontal","children":["#,
             r#"{"weight":260,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
             r#"{"weight":1020,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
             r#"]}}}"#,
@@ -1678,7 +1873,7 @@ const PRESET_JSON: [(Surface, &str); 3] = [
     (
         Surface::EditorFirst,
         concat!(
-            r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+            r#"{"version":3,"root":{"split":{"axis":"horizontal","children":["#,
             r#"{"weight":260,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
             r#"{"weight":1020,"node":{"split":{"axis":"vertical","children":["#,
             r#"{"weight":68,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}},"#,
@@ -1690,7 +1885,7 @@ const PRESET_JSON: [(Surface, &str); 3] = [
     (
         Surface::AgentsFirst,
         concat!(
-            r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
+            r#"{"version":3,"root":{"split":{"axis":"horizontal","children":["#,
             r#"{"weight":55,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
             r#"{"weight":45,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
             r#"]}}}"#,
@@ -1766,7 +1961,7 @@ fn escrita_como_listas_en_vez_de_objetos_pasa_por_la_misma_validacion() {
     // `serde` admite, además de los objetos con nombre, cada objeto como una
     // lista con sus campos en orden. No es la forma en que se escribe, pero
     // si alguien la usa no se salta nada.
-    let positional = r#"[2,{"split":["horizontal",[[1,{"tabs":[0,[[1,"terminal"]]]}],[2,{"tabs":[0,[[2,"editor"]]]}]]]}]"#;
+    let positional = r#"[3,{"split":["horizontal",[[1,{"tabs":[0,[[1,"terminal"]]]}],[2,{"tabs":[0,[[2,"editor"]]]}]]]}]"#;
     let expected = LayoutSpec::new(LayoutNode::split(
         Axis::Horizontal,
         [
@@ -1778,9 +1973,9 @@ fn escrita_como_listas_en_vez_de_objetos_pasa_por_la_misma_validacion() {
     assert_eq!(parse(positional).unwrap(), expected);
 
     // La versión y las reglas valen igual.
-    let other_version = positional.replacen("[2,", "[3,", 1);
+    let other_version = positional.replacen("[3,", "[4,", 1);
     let message = parse(&other_version).unwrap_err().to_string();
-    let expected = LayoutError::UnsupportedVersion { found: 3 }.to_string();
+    let expected = LayoutError::UnsupportedVersion { found: 4 }.to_string();
     assert!(
         message.starts_with(&expected),
         "dio «{message}» y se esperaba «{expected}»"

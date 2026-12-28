@@ -16,7 +16,7 @@ use tg_vt::ColorScheme;
 use super::*;
 use crate::search::finds;
 use crate::terminal::tests::with_keys;
-use crate::testing::{column, keys, row, session, spec, tabs, three};
+use crate::testing::{column, keys, review, row, session, spec, tabs, three};
 
 type Chosen = Rc<RefCell<Vec<Surface>>>;
 
@@ -389,13 +389,16 @@ fn los_dibujos_son_lo_que_se_va_a_ver(cx: &mut TestAppContext) {
     }
 }
 
-/// Lo que lleva cada zona: renglones, y en la barra, una sesión elegida. La del editor está vacía en
-/// una disposición guardada, como se va a ver. En la apagada, todo a medias.
+/// Lo que lleva cada zona: renglones, y en la barra, una sesión elegida. La del editor y la de una
+/// revisión están vacías en una disposición guardada, como se van a ver. En la apagada, todo a
+/// medias.
 #[gpui::test]
 fn lo_que_hay_en_cada_zona(cx: &mut TestAppContext) {
     let first = Surface::TerminalFirst;
     let keys = Keybindings::default();
-    let mut bench = Bench::with(cx, first, [(first, three(first))].into(), &keys);
+    let reviewed = LayoutNode::tabs(0, [review(4, 7)]);
+    let mine = spec(column([(1, three(first).into_root()), (1, reviewed)]));
+    let mut bench = Bench::with(cx, first, [(first, mine)].into(), &keys);
     let (line, chosen) = bench.cx.read(|cx| {
         let theme = Theme::of(cx);
         (theme.text.tertiary, theme.accent.fill)
@@ -403,6 +406,7 @@ fn lo_que_hay_en_cada_zona(cx: &mut TestAppContext) {
     for (selector, tone, count, seen) in [
         ("sketch-0-1", line, 3, 1.),
         ("sketch-0-2", line, 0, 1.),
+        ("sketch-0-4", line, 0, 1.),
         ("sketch-2-2", line, 6, OFF),
         ("sketch-0-3", chosen, 1, 1.),
         ("sketch-2-3", chosen, 1, OFF),

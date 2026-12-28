@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, Render, Role, SharedString, Styled as _, WeakEntity, Window, div,
 };
 use gpui_component::dock::{BasePanelView, PanelId as DockPanelId, PanelState, TabGroup};
-use tg_types::{PanelKind, PanelSpec};
+use tg_types::{PanelKind, PanelSpec, SessionId};
 use tg_ui::{Theme, sizes};
 
 use crate::convert;
@@ -55,19 +55,21 @@ impl<P: Panel> AnyPanel for Entity<P> {
 type Factory = Box<dyn Fn(PanelSpec, &mut Window, &mut App) -> Box<dyn AnyPanel>>;
 
 /// Con qué clase de panel se trata: el de una sesión es un terminal más. Lo hace quien hace
-/// los terminales, y entre ellos se heredan el foco y el sitio.
+/// los terminales, y entre ellos se heredan el foco y el sitio. Las revisiones son todas de la
+/// misma, que se nombra con una sesión cualquiera.
 pub(crate) fn class(kind: PanelKind) -> PanelKind {
     match kind {
         PanelKind::Terminal | PanelKind::Session(_) => PanelKind::Terminal,
+        PanelKind::Review(_) => PanelKind::Review(SessionId::new(0)),
         PanelKind::Editor | PanelKind::Agents => kind,
     }
 }
 
 /// Quién hace la vista de cada panel, por su tipo.
 ///
-/// Un tipo sin nadie que lo haga sale como una zona vacía: hoy, el editor. Los terminales, y las
-/// sesiones, los hace [`TerminalPanel::factory`]; la zona de los agentes, quien monta la ventana,
-/// porque la barra de sesiones es de otro crate.
+/// Un tipo sin nadie que lo haga sale como una zona vacía: hoy, el editor y las revisiones. Los
+/// terminales, y las sesiones, los hace [`TerminalPanel::factory`]; la zona de los agentes, quien
+/// monta la ventana, porque la barra de sesiones es de otro crate.
 #[derive(Default)]
 pub struct Panels {
     /// Por su clase ([`class`]).
@@ -85,7 +87,8 @@ impl Panels {
     }
 
     /// Los paneles de tipo `kind` los hace `make`, que recibe cuál es. Los de una sesión los
-    /// hace quien hace los terminales: es el mismo panel.
+    /// hace quien hace los terminales: es el mismo panel. En una revisión da igual la sesión
+    /// que lleve `kind`: se hacen todas.
     ///
     /// Se le llama una vez por panel, la primera vez que se pone una disposición que lo
     /// lleva, y mientras tanto no puede usar el [`Shell`](crate::Shell).
@@ -274,6 +277,7 @@ fn empty_texts(kind: PanelKind) -> (&'static str, &'static str) {
         PanelKind::Editor => ("Editor", "Aquí irá el editor"),
         PanelKind::Agents => ("Agentes", "Aquí irán los agentes"),
         PanelKind::Session(_) => ("Sesión", "Aquí irá una sesión"),
+        PanelKind::Review(_) => ("Revisión", "Aquí irá una revisión"),
     }
 }
 
@@ -309,9 +313,31 @@ impl Render for EmptyPanel {
 
 #[cfg(test)]
 mod tests {
-    use tg_types::SessionId;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::TestAppContext;
 
     use super::*;
+    use crate::testing::{review, session, terminal};
+
+    /// Quien hace las revisiones las hace todas, sea la que sea la sesión con la que se ha puesto, y
+    /// no hace nada más.
+    #[gpui::test]
+    fn quien_hace_las_revisiones_las_hace_todas(cx: &mut TestAppContext) {
+        let reviews = [review(5, 7), review(6, u64::MAX), review(7, 0)];
+        let others = [terminal(1), session(2, 7)];
+        let made = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&made);
+        let mut panels = Panels::new().with(review(0, 1).kind, move |panel, _, cx| {
+            log.borrow_mut().push(panel);
+            cx.new(|cx| EmptyPanel::new(panel.kind, cx))
+        });
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| panels.ensure(reviews.into_iter().chain(others), window, cx));
+        assert_eq!(*made.borrow(), reviews);
+        assert_eq!(panels.live().len(), reviews.len() + others.len());
+    }
 
     /// La pestaña y el centro hablan de lo mismo, y cada tipo de lo suyo.
     #[test]
@@ -320,7 +346,8 @@ mod tests {
             (PanelKind::Terminal, "terminal"),
             (PanelKind::Editor, "editor"),
             (PanelKind::Agents, "agentes"),
-            (PanelKind::Session(SessionId::new(7)), "sesión"),
+            (session(1, 7).kind, "sesión"),
+            (review(1, 7).kind, "revisión"),
         ] {
             let (title, text) = empty_texts(kind);
             assert_eq!(title.to_lowercase(), name);

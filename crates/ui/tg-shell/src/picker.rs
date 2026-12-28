@@ -321,6 +321,7 @@ fn inside(at: usize, panel: PanelSpec, cx: &App) -> Div {
             .bg(theme.surface.panel)
             .children((0..3).map(|row| session(row == 0, cx))),
         // En una disposición guardada, su zona sigue vacía: es lo que se va a ver.
+        PanelKind::Review(_) => zone,
         PanelKind::Editor if at != LATER_AT => zone,
         PanelKind::Editor => {
             let lines = [(0, 0.3), (1, 0.5), (1, 0.4), (2, 0.45), (1, 0.2), (0, 0.1)];
