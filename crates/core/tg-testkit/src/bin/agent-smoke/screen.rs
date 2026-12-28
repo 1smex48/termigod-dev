@@ -6,6 +6,9 @@
 //! tipos: ninguno lleva una palabra de ella. Las frases son las de la versión 2.1.346
 //! (nota 0003, «Decisiones (2026-12-25), paquete P25»). Si otra las cambia, un
 //! diálogo sale como «algo que no se reconoce», que también es un fallo.
+//!
+//! De Codex y de opencode se conoce, además, la primera pantalla sin sesión, y solo se mira con
+//! `--first-screen` ([`first_look`]).
 
 use std::fmt;
 
@@ -50,6 +53,14 @@ pub enum Dialog {
     Other,
     /// Lo que cuenta él con OSC 7501 que espera, se reconozca o no lo que pone.
     Told(Option<WaitReason>),
+}
+
+impl Dialog {
+    /// Si es de los que enseña un agente recién instalado, sin ninguna cuenta.
+    pub fn is_first_screen(self) -> bool {
+        let auth = Self::Told(Some(WaitReason::Auth));
+        matches!(self, Self::FirstRun | Self::Trust | Self::Login) || self == auth
+    }
 }
 
 impl fmt::Display for Dialog {
@@ -148,6 +159,42 @@ pub fn look(screen: &Frame) -> Look {
         _ if has_empty_input_box(&rows) => Look::Main,
         // También la principal a medio pintar, que lleva las novedades arriba.
         _ => Look::Unknown,
+    }
+}
+
+/// Lo que solo dice cada uno de los diálogos que pueden enseñar al empezar, en minúsculas: el
+/// inicio de sesión de Codex y su confianza en la carpeta, de la etiqueta `rust-v0.180.0`
+/// (`auth.rs` y `trust_directory.rs`, en `codex-rs/tui/src/onboarding/`), y las novedades de
+/// opencode, de la `v2.6.7` (`packages/tui/src/component/dialog-highlights.tsx`), que son lo
+/// único que se ha visto que abra solo, y no llevan ninguno de los [`FOOTERS`].
+const FIRST_DIALOGS: [(&str, Dialog); 3] = [
+    ("sign in with chatgpt", Dialog::Login),
+    ("trust this folder", Dialog::Trust),
+    ("what's new in", Dialog::News),
+];
+
+/// Lo que pone opencode donde se escribe, de la etiqueta `v2.6.7`
+/// (`packages/tui/src/component/prompt/index.tsx`). Sin sesión empieza ahí.
+const OPENCODE_INPUT: &str = "ask anything";
+
+/// Qué enseña un agente que no es Claude Code recién instalado, si cuenta o no que está en
+/// reposo. La principal es solo la de opencode: Codex no llega a la suya sin sesión.
+///
+/// Un diálogo de opencode que no sea el de las novedades no se reconoce: van en una capa encima de
+/// lo demás, y si se sigue viendo dónde se escribe sale como la principal. En la versión que se
+/// ha leído no se ha visto que abra solo ningún otro.
+pub fn first_look(screen: &Frame, is_idle: bool) -> Look {
+    let rows = rows(screen);
+    if rows.iter().all(String::is_empty) {
+        return Look::Blank;
+    }
+    let text = words(&rows);
+    let mut dialogs = FIRST_DIALOGS.iter();
+    match dialogs.find(|(phrase, _)| text.contains(phrase)) {
+        Some((_, dialog)) => Look::Dialog(*dialog),
+        None if has_question(&rows, &text) => Look::Dialog(Dialog::Other),
+        None if is_idle && text.contains(OPENCODE_INPUT) => Look::Main,
+        None => Look::Unknown,
     }
 }
 
@@ -384,6 +431,62 @@ pub mod tests {
             (5, "› Ask Codex to do anything"),
             (7, "? for shortcuts"),
         ])));
+    }
+
+    /// Sin sesión: las dos de Codex, las dos de opencode y lo que no es ninguna.
+    #[test]
+    fn las_primeras_pantallas_de_los_demas_se_reconocen() {
+        let look = |texts: &[(usize, &str)], is_idle| first_look(&screen(texts), is_idle);
+        let login = [
+            (1, "  Sign in with"),
+            (2, "  ChatGPT to use Codex"),
+            (4, "> 1. x"),
+        ];
+        let trust = [(1, "  Trust this folder? Codex can"), (3, "› 1. Trust")];
+        let input = [(9, "┃ Ask anything… \"Fix broken tests\"")];
+        for is_idle in [false, true] {
+            assert_eq!(look(&[], is_idle), Look::Blank);
+            assert_eq!(look(&login, is_idle), Look::Dialog(Dialog::Login));
+            assert_eq!(look(&trust, is_idle), Look::Dialog(Dialog::Trust));
+            let other = [(1, "x"), (3, "Press enter to continue")];
+            assert_eq!(look(&other, is_idle), Look::Dialog(Dialog::Other));
+            // Un diálogo manda sobre el sitio donde se escribe.
+            let both = [(1, "Esc to cancel"), input[0]];
+            assert_eq!(look(&both, is_idle), Look::Dialog(Dialog::Other));
+            let news = [(1, "│ What’s new in 2.6.7  esc │"), input[0]];
+            assert_eq!(look(&news, is_idle), Look::Dialog(Dialog::News));
+            let codex = [(1, "› Ask Codex to do anything")];
+            assert_eq!(look(&codex, is_idle), Look::Unknown);
+        }
+        assert_eq!(look(&input, true), Look::Main);
+        assert_eq!(look(&input, false), Look::Unknown);
+    }
+
+    #[test]
+    fn de_los_dialogos_solo_valen_los_de_un_agente_sin_cuenta() {
+        let told = |reason| Dialog::Told(Some(reason));
+        for dialog in [
+            Dialog::FirstRun,
+            Dialog::Trust,
+            Dialog::Login,
+            told(WaitReason::Auth),
+        ] {
+            assert!(dialog.is_first_screen(), "{dialog}");
+        }
+        for dialog in [
+            Dialog::Terms,
+            Dialog::Imports,
+            Dialog::ApiKey,
+            Dialog::McpServers,
+            Dialog::Settings,
+            Dialog::News,
+            Dialog::Other,
+            told(WaitReason::Permission),
+            told(WaitReason::Question),
+            Dialog::Told(None),
+        ] {
+            assert!(!dialog.is_first_screen(), "{dialog}");
+        }
     }
 
     /// La frase puede ir en un marco, y partida.

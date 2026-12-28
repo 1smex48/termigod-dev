@@ -14,10 +14,15 @@
 //! en [`messages`], y lo que se mira de él, en [`screen`], [`replies`] y [`journal`]. Lo
 //! decidido y lo medido está en la nota 0003, «Decisiones (2026-12-25), paquete P25», y en
 //! la 0015, «Decisiones (2026-12-26), paquete P38».
+//!
+//! `--first-screen` es lo contrario: solo va en un CI, y lanza el agente sin ninguna cuenta
+//! ([`first`]). Está en la nota 0015, «Decisiones (2026-12-28), paquete P49».
 
 mod asked;
 #[cfg(test)]
 mod faults;
+mod first;
+mod home;
 mod journal;
 mod memory;
 mod messages;
@@ -52,6 +57,7 @@ const HELP: &str = "\
 Uso: agent-smoke [--agent NOMBRE] [--folder RUTA]
                  [--status | --memory | --replies | --resume]
                  [--timeout SEGUNDOS] [--quiet SEGUNDOS] [--turn SEGUNDOS]
+     agent-smoke --first-screen [--agent NOMBRE] [--timeout SEGUNDOS]
 
 Lanza un agente, el que haya en el PATH, dentro del terminal de Termigod, sin
 ventana, con los argumentos con los que lo lanza la app. Espera su pantalla
@@ -85,8 +91,16 @@ nada de su pantalla ni de lo que escriba. Para probarlo no se le deja actualizar
                       cambia entre las dos iguales no cuenta, y lo que cambia en
                       más de una se dice aparte: puede cambiar solo, como un
                       consejo al azar.
-  --timeout SEGUNDOS  Lo que espera a la pantalla principal en cada arranque, de
-                      1 a 600. De serie, 60.
+  --first-screen      Solo en un CI, y sin ninguna cuenta: hasta su primera pantalla.
+                      Vale que pida el tema, la confianza en la carpeta o iniciar
+                      sesión; no le contesta, y cierra el terminal. La principal
+                      solo vale en opencode, que empieza ahí, y sale de ella; en
+                      los otros dos es un fallo, porque sin cuenta no se llega. Lo
+                      lanza en una carpeta vacía, con otra vacía como la del usuario
+                      y sin más variables de entorno que las del sistema. Al acabar
+                      borra las dos.
+  --timeout SEGUNDOS  Lo que espera a esa pantalla en cada arranque, de 1 a 600. De
+                      serie, 60.
   --quiet SEGUNDOS    Con `--status`, lo que tiene que pasar sin que cuente nada
                       nuevo para dar por acabado un mensaje; con `--memory`, para
                       medir. De 1 a 600. De serie, 90.
@@ -113,6 +127,8 @@ const SLOW_LEAVE: Duration = Duration::from_secs(2);
 enum Request {
     Help,
     Run(Options),
+    /// `--first-screen`, con el nombre del agente.
+    FirstScreen(String, Waits),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,11 +158,15 @@ const MODES: [(&str, Mode); 4] = [
     ("--resume", Mode::Resume),
 ];
 
+/// La que no usa ninguna cuenta. Va sola: ni con las de [`MODES`] ni con `--folder`.
+const FIRST_SCREEN: &str = "--first-screen";
+
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     let names = program::names()?;
     let mut agent = None;
     let mut folder = None;
     let mut modes = [false; MODES.len()];
+    let mut is_first_screen = false;
     let (mut timeout, mut quiet, mut turn) = (None, None, None);
     while let Some(arg) = args.next() {
         let mut seconds = |place: &mut Option<Duration>| {
@@ -163,6 +183,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             return Ok(Request::Help);
         } else if let Some(mode) = MODES.iter().position(|(name, _)| arg == *name) {
             std::mem::replace(&mut modes[mode], true)
+        } else if arg == FIRST_SCREEN {
+            std::mem::replace(&mut is_first_screen, true)
         } else if arg == "--timeout" {
             seconds(&mut timeout)?
         } else if arg == "--quiet" {
@@ -198,6 +220,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     if let (Some((one, _)), Some(((other, _), _))) = (mode, asked.next()) {
         return Err(format!("`{one}` y `{other}` no van juntos"));
     }
+    if is_first_screen {
+        let other = mode.map(|(name, _)| name);
+        if let Some(other) = other.or(folder.is_some().then_some("--folder")) {
+            return Err(format!("`{other}` no va con `{FIRST_SCREEN}`"));
+        }
+    }
     let mode = mode.map_or(Mode::Start, |(_, mode)| mode);
     if quiet.is_some() && !matches!(mode, Mode::Status | Mode::Memory) {
         return Err("`--quiet` va con `--status` o con `--memory`".to_owned());
@@ -208,38 +236,41 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     let first = names.first().ok_or("no hay ningún agente")?;
     let or_seconds =
         |given: Option<Duration>, seconds| given.unwrap_or(Duration::from_secs(seconds));
+    let agent = agent.unwrap_or(first).clone();
+    let waits = Waits {
+        arrive: or_seconds(timeout, 60),
+        quiet: or_seconds(quiet, 90),
+        turn: or_seconds(turn, 300),
+    };
+    if is_first_screen {
+        return Ok(Request::FirstScreen(agent, waits));
+    }
     Ok(Request::Run(Options {
-        agent: agent.unwrap_or(first).clone(),
+        agent,
         folder: folder.unwrap_or_else(|| program::root().to_owned()),
         mode,
-        waits: Waits {
-            arrive: or_seconds(timeout, 60),
-            quiet: or_seconds(quiet, 90),
-            turn: or_seconds(turn, 300),
-        },
+        waits,
     }))
 }
 
 fn main() -> ExitCode {
     panic::set_hook(Box::new(|info| eprintln!("{}", crash_notice(info))));
-    let options = match parse(env::args_os().skip(1)) {
-        Ok(Request::Run(options)) => options,
-        Ok(Request::Help) => {
-            print!("{HELP}");
-            return ExitCode::SUCCESS;
-        }
+    let request = match parse(env::args_os().skip(1)) {
         Err(problem) => {
             eprint!("agent-smoke: {problem}\n\n{HELP}");
             return ExitCode::from(2);
         }
+        Ok(request) => request,
     };
-    let result = stop_flag().and_then(|stop| {
-        let mut smoke = Smoke {
-            out: &mut io::stdout(),
-            waits: options.waits,
-            stop: &stop,
-        };
-        smoke.run(&options)
+    let out = &mut io::stdout();
+    let result = stop_flag().and_then(|stop| match request {
+        Request::Run(options) => {
+            let waits = options.waits;
+            let stop = &stop;
+            Smoke { out, waits, stop }.run(&options)
+        }
+        Request::FirstScreen(agent, waits) => first::run(&agent, &waits, out, &stop),
+        Request::Help => write!(out, "{HELP}").map(|()| true),
     });
     match result {
         Ok(true) => ExitCode::SUCCESS,

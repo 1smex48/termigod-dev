@@ -37,8 +37,8 @@ use crate::asked::Asked;
 use crate::journal::{Journal, ending};
 use crate::messages::{FILE_NAME, Message};
 use crate::native::{RESIZE_PULLS_SCROLLBACK, new_host};
-use crate::program::{Agent, Vars, without_home};
-use crate::screen::{Dialog, Look, asks, count, is_blank, is_in, look, outline};
+use crate::program::{Agent, Screens, Vars, without_home};
+use crate::screen::{Dialog, Look, asks, count, first_look, is_blank, is_in, look, outline};
 
 /// El terminal, y su celda en píxeles.
 pub const SIZE: GridSize = match GridSize::new(120, 40) {
@@ -181,6 +181,7 @@ pub enum Phase {
     Opening,
     FirstOutput,
     MainScreen,
+    FirstScreen,
     Typing,
     Answering,
     Resting,
@@ -193,6 +194,7 @@ impl fmt::Display for Phase {
             Self::Opening => "al abrir el terminal",
             Self::FirstOutput => "esperando a que pinte algo",
             Self::MainScreen => "esperando su pantalla principal",
+            Self::FirstScreen => "esperando su primera pantalla",
             Self::Typing => "tecleando un mensaje",
             Self::Answering => "esperando a que acabe con un mensaje",
             Self::Resting => "esperando a que se quede quieto",
@@ -221,6 +223,10 @@ pub enum Reason {
     NotIdle(Duration, String),
     /// Enseña un diálogo, o cuenta que espera algo.
     Dialog(Dialog),
+    /// Lo mismo, y no es de los que enseña un agente sin cuenta al empezar. Su bulto.
+    NotFirst(Dialog, String),
+    /// Ha llegado a su pantalla principal sin cuenta, y no es de los que empiezan ahí.
+    AtMain,
     /// Está en su pantalla principal, y no ha contado nada.
     Mute,
     /// Ha aparecido el archivo que se le iba a pedir.
@@ -268,6 +274,15 @@ impl fmt::Display for Problem {
             Reason::Dialog(dialog) => write!(
                 f,
                 "enseña algo que tiene que contestar el usuario: {dialog}. No se le ha contestado"
+            ),
+            Reason::NotFirst(dialog, outline) => write!(
+                f,
+                "enseña un diálogo, {dialog}, y no es ninguna de las primeras pantallas que se \
+                 esperan ({outline}). No se le ha contestado"
+            ),
+            Reason::AtMain => f.write_str(
+                "ha llegado a la principal, y sin cuenta no se llega ahí: puede que le haya \
+                 llegado una. No se le ha pulsado nada",
             ),
             Reason::Mute => f.write_str(
                 "no ha contado nada con OSC 7501, y así no se le manda ningún mensaje: no se \
@@ -318,8 +333,7 @@ impl fmt::Display for Problem {
 pub struct Launch {
     pub spec: OpenSpec,
     pub exit: ExitRequest,
-    /// Si se conocen sus pantallas ([`Agent::is_screen_known`]).
-    pub is_screen_known: bool,
+    pub screens: Screens,
 }
 
 impl Launch {
@@ -327,15 +341,15 @@ impl Launch {
     pub fn new(agent: &Agent, start: Start<'_>, answers: Answers) -> Self {
         let plan = agent.plan(start);
         let env = agent.env(&plan);
-        Self::of(plan, env, agent.is_screen_known(), answers)
+        Self::of(plan, env, agent.screens(), answers)
     }
 
     /// Lo mismo, con ese plan.
-    pub fn of(plan: TerminalPlan, env: Vars, is_screen_known: bool, answers: Answers) -> Self {
+    pub fn of(plan: TerminalPlan, env: Vars, screens: Screens, answers: Answers) -> Self {
         Self {
             exit: plan.exit.clone(),
             spec: open_spec(plan, env, answers),
-            is_screen_known,
+            screens,
         }
     }
 }
@@ -461,7 +475,7 @@ pub struct Visit<'a, 'j> {
     phase: Phase,
     screen: Frame,
     pub journal: &'a mut Journal<'j>,
-    is_screen_known: bool,
+    screens: Screens,
     exit_request: ExitRequest,
     exit: Option<ProgramExit>,
     broken: bool,
@@ -500,7 +514,7 @@ impl<'a, 'j> Visit<'a, 'j> {
             phase: Phase::FirstOutput,
             screen,
             journal,
-            is_screen_known: launch.is_screen_known,
+            screens: launch.screens,
             exit_request: launch.exit,
             exit: None,
             broken: false,
@@ -522,16 +536,14 @@ impl<'a, 'j> Visit<'a, 'j> {
     /// pie de un diálogo, y contar que está en reposo. Uno que no cuente nada no llega nunca, y
     /// se cierra: un diálogo puede no llevar ese pie, y a un diálogo no se le pulsa nada.
     fn look(&self) -> Look {
-        let seen = if self.is_screen_known {
-            look(&self.screen)
-        } else if is_blank(&self.screen) {
-            Look::Blank
-        } else if asks(&self.screen) {
-            Look::Dialog(Dialog::Other)
-        } else if self.journal.root() == Some(ProgramState::Idle) {
-            Look::Main
-        } else {
-            Look::Unknown
+        let is_idle = self.journal.root() == Some(ProgramState::Idle);
+        let seen = match self.screens {
+            Screens::Known => look(&self.screen),
+            Screens::First => first_look(&self.screen, is_idle),
+            Screens::Unknown if is_blank(&self.screen) => Look::Blank,
+            Screens::Unknown if asks(&self.screen) => Look::Dialog(Dialog::Other),
+            Screens::Unknown if is_idle => Look::Main,
+            Screens::Unknown => Look::Unknown,
         };
         match (seen, self.journal.state()) {
             // El que se reconoce dice más que lo que cuenta.
@@ -553,7 +565,7 @@ impl<'a, 'j> Visit<'a, 'j> {
     /// que no enseña ningún diálogo. Es un error que lo haya.
     fn can_type(&self) -> Result<bool, Problem> {
         self.check_no_dialog()?;
-        Ok(!self.is_screen_known || self.look() == Look::Main)
+        Ok(self.screens != Screens::Known || self.look() == Look::Main)
     }
 
     /// Espera a que esté donde se escribe, que es lo normal, con lo último que haya pasado. Un
@@ -571,20 +583,56 @@ impl<'a, 'j> Visit<'a, 'j> {
         Ok(())
     }
 
-    /// Espera la pantalla principal hasta `timeout` después de `start`.
+    /// Espera la pantalla principal hasta `timeout` después de `start`. Es un error que haya algo
+    /// que tenga que contestar el usuario.
     pub fn arrive(&mut self, start: Instant, timeout: Duration) -> Result<Arrival, Problem> {
+        match self.stop_somewhere(start, timeout)? {
+            (None, arrival) => Ok(arrival),
+            (Some(dialog), _) => Err(self.problem(Reason::Dialog(dialog))),
+        }
+    }
+
+    /// Espera la primera pantalla de un agente sin cuenta: un diálogo de los que enseña entonces
+    /// ([`Dialog::is_first_screen`]), que no se contesta, o la principal, que es `None` y no vale
+    /// para todos: eso lo mira quien la pide.
+    pub fn first_screen(
+        &mut self,
+        start: Instant,
+        timeout: Duration,
+    ) -> Result<(Option<Dialog>, Arrival), Problem> {
+        let stopped = self.stop_somewhere(start, timeout);
+        if self.phase == Phase::MainScreen {
+            self.phase = Phase::FirstScreen;
+        }
+        match stopped {
+            Ok((Some(dialog), _)) if !dialog.is_first_screen() => {
+                Err(self.problem(Reason::NotFirst(dialog, outline(&self.screen))))
+            }
+            Ok(stopped) => Ok(stopped),
+            Err(problem) => Err(self.problem(problem.reason)),
+        }
+    }
+
+    /// Espera a que se quede en una pantalla, la principal o un diálogo, hasta `timeout` después
+    /// de `start`.
+    fn stop_somewhere(
+        &mut self,
+        start: Instant,
+        timeout: Duration,
+    ) -> Result<(Option<Dialog>, Arrival), Problem> {
         let mut watch = Watch::new(self.look(), Instant::now());
         loop {
             if self.phase == Phase::FirstOutput && watch.look != Look::Blank {
                 self.phase = Phase::MainScreen;
             }
             let now = Instant::now();
+            let after = watch.since.saturating_duration_since(start);
             let again = match watch.verdict(now) {
-                Verdict::Main { since, still } => {
-                    let after = since.saturating_duration_since(start);
-                    return Ok(Arrival { after, still });
+                Verdict::Main { still, .. } => return Ok((None, Arrival { after, still })),
+                Verdict::Dialog(dialog) => {
+                    let still = now >= watch.changed + SETTLE;
+                    return Ok((Some(dialog), Arrival { after, still }));
                 }
-                Verdict::Dialog(dialog) => return Err(self.problem(Reason::Dialog(dialog))),
                 Verdict::Wait(until) => until,
             };
             // A una que se está viendo a tiempo se le deja asentarse.
@@ -597,7 +645,9 @@ impl<'a, 'j> Visit<'a, 'j> {
             if now >= deadline + grace {
                 let outline = (watch.look != Look::Blank).then(|| outline(&self.screen));
                 return Err(self.problem(match outline {
-                    Some(outline) if !self.is_screen_known => Reason::NotIdle(timeout, outline),
+                    Some(outline) if self.screens == Screens::Unknown => {
+                        Reason::NotIdle(timeout, outline)
+                    }
                     outline => Reason::TooLate(timeout, outline),
                 }));
             }

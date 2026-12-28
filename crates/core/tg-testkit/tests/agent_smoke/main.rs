@@ -24,6 +24,8 @@ mod battery;
 #[cfg(test)]
 mod cast;
 #[cfg(test)]
+mod first_screen;
+#[cfg(test)]
 mod leave;
 #[cfg(test)]
 mod replies;

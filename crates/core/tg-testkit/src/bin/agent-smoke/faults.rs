@@ -24,6 +24,7 @@ use crate::asked::{Asked, QUERIES};
 use crate::journal::Journal;
 use crate::messages::Message;
 use crate::native::host_on;
+use crate::program::Screens;
 use crate::screen::Dialog;
 use crate::visit::{Answers, Launch, Phase, Problem, Reason, Visit, Waits, with_agent};
 
@@ -197,7 +198,7 @@ fn plan() -> TerminalPlan {
 
 fn launch(answers: Answers) -> Launch {
     let env = vec![("TERM".into(), "x".into())];
-    Launch::of(plan(), env, true, answers)
+    Launch::of(plan(), env, Screens::Known, answers)
 }
 
 /// Un arranque de ese programa, con ese plazo para su pantalla principal. Da si dejó de

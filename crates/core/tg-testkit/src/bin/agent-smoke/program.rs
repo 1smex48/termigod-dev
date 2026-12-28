@@ -3,7 +3,8 @@
 //! Qué programa es y con qué argumentos lo dicen las definiciones de `tg-agent-pty`, que
 //! son las que usa la app: así se prueba lo mismo. De él solo se miran el ejecutable y su
 //! versión. Nada de su configuración se lee ni se cambia, y de las variables de entorno
-//! solo se tocan las que dicen [`for_agent`], su definición y [`NO_UPDATE_VARS`].
+//! solo se tocan las que dicen [`for_agent`], su definición y [`NO_UPDATE_VARS`]. Sin ninguna
+//! cuenta es al revés: solo le llegan las que dice [`EmptyHome`].
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -17,6 +18,8 @@ use tg_agent::{
     VersionCheck,
 };
 use tg_agent_pty::{LocalMachine, PtyAgent, agents};
+
+use crate::home::EmptyHome;
 
 /// Variables con las que un agente dice a lo que lanza que está dentro de él. Las
 /// demás suyas empiezan por uno de [`AGENT_PREFIXES`].
@@ -46,8 +49,27 @@ const NO_UPDATE_VARS: [&str; 2] = ["DISABLE_AUTOUPDATER", "OPENCODE_DISABLE_AUTO
 /// quita también su diálogo de actualización.
 const NO_UPDATE_ARGS: (&str, [&str; 2]) = ("codex", ["-c", "check_for_update_on_startup=false"]);
 
+/// Lo que se pone además al lanzarlo sin ninguna cuenta, para que no mande datos de uso. Claude
+/// Code lo mira en el entorno (https://code.claude.com/docs/en/env-vars.md) y Codex, en su
+/// configuración (https://developers.openai.com/codex/config-reference). opencode no manda
+/// ninguno si no se le dice adónde, con `OTEL_EXPORTER_OTLP_ENDPOINT`, que no le llega
+/// (`packages/util/src/observability.ts`, etiqueta `v2.6.7`).
+const NO_USAGE_VAR: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+const NO_USAGE_ARGS: [&str; 2] = ["-c", "analytics.enabled=false"];
+
 /// Un entorno: los nombres y sus valores.
 pub type Vars = Vec<(OsString, OsString)>;
+
+/// Qué se conoce de las pantallas de un agente, para ver en ellas dónde está.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screens {
+    /// Todas: es Claude Code ([`look`](crate::screen::look)).
+    Known,
+    /// Ninguna. Solo se sabe lo que cuente.
+    Unknown,
+    /// La primera, sin cuenta ([`first_look`](crate::screen::first_look)).
+    First,
+}
 
 /// Un agente instalado, listo para lanzarlo.
 pub struct Agent {
@@ -58,6 +80,8 @@ pub struct Agent {
     env: EnvVars,
     /// La carpeta en la que se lanza.
     cwd: PathBuf,
+    /// Si se lanza sin ninguna cuenta.
+    without_account: bool,
 }
 
 /// Los nombres con los que se pide cada agente, el primero el de serie.
@@ -71,6 +95,28 @@ impl Agent {
     /// Busca en el `PATH` el agente `name`, que es de los de [`names`], y le pregunta la
     /// versión, sin abrirlo. El error es para enseñarlo, y no lleva la carpeta del usuario.
     pub fn find(name: &str, cwd: PathBuf, stop: &AtomicBool) -> Result<Self, String> {
+        let env = for_agent(env::vars_os().collect());
+        Self::find_with(name, cwd, env, false, stop)
+    }
+
+    /// Lo mismo, para lanzarlo sin ninguna cuenta, en la carpeta de trabajo de `home`.
+    pub fn find_without_account(
+        name: &str,
+        home: &EmptyHome,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
+        let mut env = for_agent(home.env(env::vars_os().collect()));
+        env.push((NO_USAGE_VAR.into(), "1".into()));
+        Self::find_with(name, home.work(), env, true, stop)
+    }
+
+    fn find_with(
+        name: &str,
+        cwd: PathBuf,
+        env: Vars,
+        without_account: bool,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
         let agents = agents().map_err(|error| error.to_string())?;
         let mut agents = agents.into_iter();
         let adapter = agents.find(|agent| agent.descriptor().id.as_str() == name);
@@ -79,8 +125,7 @@ impl Agent {
             set: EnvVars::new(NO_UPDATE_VARS.map(|name| (name.into(), "1".into())).into()),
             unset: Vec::new(),
         };
-        let env = EnvVars::new(for_agent(env::vars_os().collect()));
-        let env = no_update.apply(&env);
+        let env = no_update.apply(&EnvVars::new(env));
         // Uno que traiga el propio repositorio no cuenta, como en la app.
         let repositories = [root().to_owned(), cwd.clone()];
         let machine = LocalMachine::new(env.clone()).outside(&repositories);
@@ -97,6 +142,7 @@ impl Agent {
             installation,
             env,
             cwd,
+            without_account,
         })
     }
 
@@ -104,17 +150,27 @@ impl Agent {
         &self.cwd
     }
 
-    /// Si se conocen sus pantallas, y se puede ver en ellas dónde está
-    /// ([`look`](crate::screen::look)). De los demás solo se sabe lo que cuenten.
-    pub fn is_screen_known(&self) -> bool {
-        self.adapter.descriptor().id.as_str() == "claude-code"
+    /// Qué se conoce de sus pantallas.
+    pub fn screens(&self) -> Screens {
+        if self.adapter.descriptor().id.as_str() == "claude-code" {
+            Screens::Known
+        } else if self.without_account {
+            Screens::First
+        } else {
+            Screens::Unknown
+        }
     }
 
     /// Lo que lanzaría la app, y además lo que evita que se actualice.
     pub fn plan(&self, start: Start<'_>) -> TerminalPlan {
         let (codex, args) = NO_UPDATE_ARGS;
         let is_codex = self.adapter.descriptor().id.as_str() == codex;
-        let extra = args.map(OsString::from);
+        let more: &[&str] = if self.without_account {
+            &NO_USAGE_ARGS
+        } else {
+            &[]
+        };
+        let extra: Vec<_> = args.iter().chain(more).map(OsString::from).collect();
         let LaunchPlan::Terminal(plan) = self.adapter.plan(&PlanRequest {
             installation: &self.installation,
             cwd: &self.cwd,
@@ -258,7 +314,7 @@ fn for_agent(vars: Vars) -> Vars {
         .collect()
 }
 
-fn is_one_of(name: &OsStr, names: &[&str]) -> bool {
+pub fn is_one_of(name: &OsStr, names: &[&str]) -> bool {
     names.iter().any(|other| {
         if cfg!(windows) {
             name.eq_ignore_ascii_case(other)
@@ -268,7 +324,7 @@ fn is_one_of(name: &OsStr, names: &[&str]) -> bool {
     })
 }
 
-fn starts_with(name: &OsStr, prefix: &str) -> bool {
+pub fn starts_with(name: &OsStr, prefix: &str) -> bool {
     let name = name.as_encoded_bytes();
     name.get(..prefix.len()).is_some_and(|start| {
         if cfg!(windows) {

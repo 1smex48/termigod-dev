@@ -47,7 +47,7 @@ pub fn run(
     let plan = agent.plan(Start::New);
     let conversation = plan.conversation.clone();
     let env = agent.env(&plan);
-    let launch = Launch::of(plan, env, agent.is_screen_known(), Answers::default());
+    let launch = Launch::of(plan, env, agent.screens(), Answers::default());
     let mut talk = Talk::default();
     let start = Instant::now();
     let asked = Arc::new(Asked::default());
@@ -251,7 +251,7 @@ fn resume(
         return Ok(true);
     }
     let env = agent.env(&plan);
-    let launch = Launch::of(plan, env, agent.is_screen_known(), Answers::default());
+    let launch = Launch::of(plan, env, agent.screens(), Answers::default());
     let start = Instant::now();
     let asked = Arc::new(Asked::default());
     let mut journal = Journal::new(&mut *out, start);

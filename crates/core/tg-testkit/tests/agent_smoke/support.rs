@@ -133,7 +133,13 @@ impl Stage {
     /// Lo ejecuta hasta que acaba. En todos los finales comprueba que no dice nada de
     /// la pantalla y que no ha quedado ningún proceso.
     pub fn run(&self, args: &[&str]) -> Ran {
-        let output = self.command(args).output().unwrap();
+        self.run_with(args, &[])
+    }
+
+    /// Lo mismo, con esas variables de más.
+    pub fn run_with(&self, args: &[&str], vars: &[(&str, &str)]) -> Ran {
+        let mut command = self.command(args);
+        let output = command.envs(vars.iter().copied()).output().unwrap();
         let ran = Ran {
             code: output.status.code(),
             out: String::from_utf8(output.stdout).unwrap(),
