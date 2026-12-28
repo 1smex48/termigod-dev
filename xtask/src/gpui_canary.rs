@@ -6,10 +6,10 @@
 //! estaban.
 //!
 //! **Qué versiones.** La más nueva de `gpui-component`, y las de `gpui-kit-assets` y
-//! `gpui-pre` que usa ella, que solo encaja con una `gpui-pre` (`docs/reference-pins.md`);
-//! la misma, de `gpui-pre-platform`. Una `gpui-pre` más nueva que GPUI Kit todavía no admite
+//! `gpui` que usa ella, que solo encaja con una `gpui` (`docs/reference-pins.md`);
+//! la misma, de `gpui_platform`. Una `gpui` más nueva que GPUI Kit todavía no admite
 //! no se puede usar, y no es un fallo. Si el kit no la usa de serie, porque para él es
-//! opcional, se coge la de su `gpui-pre-macros`, y se dice. Se buscan en un proyecto aparte,
+//! opcional, se coge la de su `gpui-macros`, y se dice. Se buscan en un proyecto aparte,
 //! sin lo demás del workspace: si la más nueva chocara con otra versión fijada, cargo se
 //! quedaría aquí con la vieja sin decir nada. Las demás dependencias se quedan como están en
 //! `Cargo.lock`, menos las que pidan esos cuatro. Se cogen aunque pidan un Rust más nuevo que
@@ -43,14 +43,14 @@ const USAGE: &str = "uso: cargo xtask gpui-canary INFORME, con el archivo en el 
                      lo que haya fallado";
 
 /// Los cuatro, como se llaman en crates.io.
-const PACKAGES: [&str; 4] = [PRE, "gpui-pre-platform", COMPONENT, ASSETS];
-const PRE: &str = "gpui-pre";
+const PACKAGES: [&str; 4] = [GPUI, "gpui_platform", COMPONENT, ASSETS];
+const GPUI: &str = "gpui";
 const COMPONENT: &str = "gpui-component";
 const ASSETS: &str = "gpui-kit-assets";
 
-/// Las macros de GPUI. Cada `gpui-pre` pide las de su misma versión exacta, así que con unas
-/// solo encaja una `gpui-pre`.
-const MACROS: &str = "gpui-pre-macros";
+/// Las macros de GPUI. Cada `gpui` pide las de su misma versión exacta, así que con unas
+/// solo encaja una `gpui`.
+const MACROS: &str = "gpui-macros";
 
 /// La carpeta del proyecto aparte en el que se buscan las versiones.
 const LOOKUP: &str = "target/canario-gpui";
@@ -277,7 +277,7 @@ fn look_up(
 /// Las versiones que se prueban: la de `gpui-component` que hay en `lock` y las que usa ella.
 /// Si deja de usar alguna, esa se queda en la de `pinned`, y ya dirá cargo si importa.
 ///
-/// Menos `gpui-pre`, que es de donde sale todo lo demás: si no la usa, es la de su
+/// Menos `gpui`, que es de donde sale todo lo demás: si no la usa, es la de su
 /// [`MACROS`]. Lo segundo que devuelve es lo que hay que saber entonces.
 fn newest(lock: &str, pinned: &[String; 4]) -> Result<([String; 4], Option<String>), String> {
     let block = |name: &str| {
@@ -302,8 +302,8 @@ fn newest(lock: &str, pinned: &[String; 4]) -> Result<([String; 4], Option<Strin
     };
     let [pre, _, _, assets] = pinned;
     let kit = version(component).ok_or_else(problem)?;
-    let absent = format!("`{COMPONENT}` {kit} no usa `{PRE}` de serie");
-    let (pre, note) = match (used(PRE), used(MACROS)) {
+    let absent = format!("`{COMPONENT}` {kit} no usa `{GPUI}` de serie");
+    let (pre, note) = match (used(GPUI), used(MACROS)) {
         (Some(pre), _) => (pre, None),
         (None, Some(macros)) => {
             let note = format!(
@@ -448,8 +448,8 @@ mod tests {
 
     #[test]
     fn sin_una_sola_version_exacta_se_dice_de_cual() {
-        let good = "[workspace.dependencies]\ngpui = { package = \"gpui-pre\", version = \"=0.3.15\" }\ngpui-component = \"=0.12.0\"\n[otra]\ngpui-kit-assets = \"=1.0.0\"\n";
-        assert_eq!(requirement(good, "gpui-pre"), Ok("=0.3.15"));
+        let good = "[workspace.dependencies]\ngpui = { package = \"gpui\", version = \"=0.3.15\" }\ngpui-component = \"=0.12.0\"\n[otra]\ngpui-kit-assets = \"=1.0.0\"\n";
+        assert_eq!(requirement(good, "gpui"), Ok("=0.3.15"));
         assert_eq!(requirement(good, "gpui-component"), Ok("=0.12.0"));
         // En otra tabla, dos veces, o sin fijar.
         let twice = good.replace("[otra]\n", "gpui-component = \"=0.13.0\"\n");
@@ -505,9 +505,9 @@ mod tests {
                 label,
                 "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*/*\"]\n\n\
                  [workspace.dependencies]\n\
-                 gpui = { package = \"gpui-pre\", version = \"=0.3.15\" }\n\
+                 gpui = { package = \"gpui\", version = \"=0.3.15\" }\n\
                  gpui-component = \"=0.12.0\"\ngpui-kit-assets = \"=0.12.0\"\n\
-                 gpui_platform = { package = \"gpui-pre-platform\", version = \"=0.3.15\" }\n\
+                 gpui_platform = { package = \"gpui_platform\", version = \"=0.3.15\" }\n\
                  otra = \"1.0.0\"\n",
             ));
             let write = |path: &str, text: &str| project.0.write(path, text);
@@ -548,14 +548,10 @@ mod tests {
         /// Apunta en `Cargo.lock` las versiones fijadas, con las viejas de lo demás.
         fn locked(self, others: &str) -> Self {
             let packages = [
-                (
-                    "gpui-component",
-                    "0.12.0",
-                    &["gpui-kit-assets", "gpui-pre"][..],
-                ),
+                ("gpui-component", "0.12.0", &["gpui", "gpui-kit-assets"][..]),
                 ("gpui-kit-assets", "0.12.0", &[]),
-                ("gpui-pre", "0.3.15", &[]),
-                ("gpui-pre-platform", "0.3.15", &["gpui-pre"]),
+                ("gpui", "0.3.15", &[]),
+                ("gpui_platform", "0.3.15", &["gpui"]),
                 ("otra", others, &[]),
             ];
             let mut text = "version = 4\n".to_owned();
@@ -570,8 +566,8 @@ mod tests {
             text += "\n[[package]]\nname = \"nucleo\"\nversion = \"0.0.0\"\n\n\
                      [[package]]\nname = \"programa\"\nversion = \"0.0.0\"\n\n\
                      [[package]]\nname = \"vista\"\nversion = \"0.0.0\"\ndependencies = [\
-                     \"gpui-component\", \"gpui-kit-assets\", \"gpui-pre\", \
-                     \"gpui-pre-platform\", \"otra\"]\n";
+                     \"gpui\", \"gpui-component\", \"gpui-kit-assets\", \
+                     \"gpui_platform\", \"otra\"]\n";
             self.0.write("Cargo.lock", &text);
             self
         }
@@ -591,52 +587,42 @@ mod tests {
     }
 
     const PINNED: [Published; 5] = [
-        ("gpui-pre", "0.3.15", &[], "pub const NEW: bool = false;"),
-        (
-            "gpui-pre-platform",
-            "0.3.15",
-            &["gpui-pre = \"=0.3.15\""],
-            "",
-        ),
+        ("gpui", "0.3.15", &[], "pub const NEW: bool = false;"),
+        ("gpui_platform", "0.3.15", &["gpui = \"=0.3.15\""], ""),
         (
             "gpui-component",
             "0.12.0",
-            &["gpui-pre = \"=0.3.15\"", "gpui-kit-assets = \"0.12.0\""],
+            &["gpui = \"=0.3.15\"", "gpui-kit-assets = \"0.12.0\""],
             "",
         ),
         ("gpui-kit-assets", "0.12.0", &[], ""),
         ("otra", "1.0.0", &[], ""),
     ];
 
-    /// Con otra `gpui-pre` más nueva que ningún GPUI Kit admite, y una versión nueva de lo
+    /// Con otra `gpui` más nueva que ningún GPUI Kit admite, y una versión nueva de lo
     /// que no es GPUI, que no se toca.
     const NEWER: [Published; 8] = [
         (
-            "gpui-pre",
+            "gpui",
             "0.3.17",
             &[],
             "pub const NEW: bool = true;\npub fn new() {}",
         ),
-        ("gpui-pre", "0.3.18", &[], "pub fn newest() {}"),
-        ("gpui-pre", "0.4.0", &[], "pub fn next() {}"),
-        (
-            "gpui-pre-platform",
-            "0.3.17",
-            &["gpui-pre = \"=0.3.17\""],
-            "",
-        ),
-        ("gpui-pre-platform", "0.4.0", &["gpui-pre = \"=0.4.0\""], ""),
+        ("gpui", "0.3.18", &[], "pub fn newest() {}"),
+        ("gpui", "0.4.0", &[], "pub fn next() {}"),
+        ("gpui_platform", "0.3.17", &["gpui = \"=0.3.17\""], ""),
+        ("gpui_platform", "0.4.0", &["gpui = \"=0.4.0\""], ""),
         (
             "gpui-component",
             "0.13.0",
-            &["gpui-pre = \"=0.3.17\"", "gpui-kit-assets = \"0.13.0\""],
+            &["gpui = \"=0.3.17\"", "gpui-kit-assets = \"0.13.0\""],
             "",
         ),
         ("gpui-kit-assets", "0.13.0", &[], ""),
         ("otra", "1.1.0", &[], ""),
     ];
 
-    /// Un test que solo pasa con la `gpui-pre` fijada.
+    /// Un test que solo pasa con la `gpui` fijada.
     const OLD_ONLY: &str = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn uno() {\n        assert!(!gpui::NEW);\n    }\n}\n";
 
     #[test]
@@ -668,9 +654,9 @@ mod tests {
         );
         let lock = project.text("Cargo.lock");
         for (name, version, count) in [
-            ("gpui-pre", "0.3.17", 1),
-            ("gpui-pre", "0.4.0", 0),
-            ("gpui-pre", "0.3.15", 0),
+            ("gpui", "0.3.17", 1),
+            ("gpui", "0.4.0", 0),
+            ("gpui", "0.3.15", 0),
             ("otra", "1.0.0", 1),
             ("otra", "1.1.0", 0),
         ] {
@@ -687,7 +673,7 @@ mod tests {
             "gpui-component",
             "0.13.0",
             &[
-                "gpui-pre = \"=0.3.17\"",
+                "gpui = \"=0.3.17\"",
                 "gpui-kit-assets = \"0.12.0\"",
                 "otra = \"1.1.0\"",
             ],
@@ -718,36 +704,31 @@ mod tests {
         assert!(!said.contains("cargo build"), "{said}");
     }
 
-    /// Lo que pasó con `gpui-component` 1.1.0: sin ninguna `gpui-pre` a la vista, se probaba
+    /// Lo que pasó con `gpui-component` 1.1.0: sin ninguna `gpui` a la vista, se probaba
     /// con la fijada, que no puede encajar. Con la de sus macros encaja, y si no compila, el
     /// informe dice por dónde empezar a mirar.
     #[test]
-    fn si_el_kit_no_usa_gpui_pre_de_serie_se_prueba_la_de_sus_macros() {
+    fn si_el_kit_no_usa_gpui_de_serie_se_prueba_la_de_sus_macros() {
         let published: [Published; 11] = [
-            ("gpui-pre-macros", "0.3.15", &[], ""),
-            ("gpui-pre-macros", "0.3.17", &[], ""),
-            ("gpui-pre-macros", "0.3.18", &[], ""),
+            ("gpui-macros", "0.3.15", &[], ""),
+            ("gpui-macros", "0.3.17", &[], ""),
+            ("gpui-macros", "0.3.18", &[], ""),
             (
-                "gpui-pre",
+                "gpui",
                 "0.3.15",
-                &["gpui-pre-macros = \"=0.3.15\""],
+                &["gpui-macros = \"=0.3.15\""],
                 PINNED[0].3,
             ),
-            (
-                "gpui-pre",
-                "0.3.17",
-                &["gpui-pre-macros = \"=0.3.17\""],
-                NEWER[0].3,
-            ),
-            ("gpui-pre", "0.3.18", &["gpui-pre-macros = \"=0.3.18\""], ""),
+            ("gpui", "0.3.17", &["gpui-macros = \"=0.3.17\""], NEWER[0].3),
+            ("gpui", "0.3.18", &["gpui-macros = \"=0.3.18\""], ""),
             PINNED[1],
             NEWER[3],
             (
                 "gpui-component",
                 "0.12.0",
                 &[
-                    "gpui-pre = \"=0.3.15\"",
-                    "gpui-pre-macros = \"=0.3.15\"",
+                    "gpui = \"=0.3.15\"",
+                    "gpui-macros = \"=0.3.15\"",
                     "gpui-kit-assets = \"0.12.0\"",
                 ],
                 "",
@@ -755,10 +736,7 @@ mod tests {
             (
                 "gpui-component",
                 "0.13.0",
-                &[
-                    "gpui-pre-macros = \"=0.3.17\"",
-                    "gpui-kit-assets = \"0.12.0\"",
-                ],
+                &["gpui-macros = \"=0.3.17\"", "gpui-kit-assets = \"0.12.0\""],
                 "",
             ),
             PINNED[3],
@@ -774,10 +752,10 @@ mod tests {
         let (result, said, report) = project.run();
         assert!(result.is_err(), "{said}");
         for part in [
-            "canario: gpui-pre 0.3.15 -> 0.3.17\n",
-            "canario: gpui-pre-platform 0.3.15 -> 0.3.17\n",
+            "canario: gpui 0.3.15 -> 0.3.17\n",
+            "canario: gpui_platform 0.3.15 -> 0.3.17\n",
             "canario: gpui-component 0.12.0 -> 0.13.0\n",
-            "canario: `gpui-component` 0.13.0 no usa `gpui-pre` de serie",
+            "canario: `gpui-component` 0.13.0 no usa `gpui` de serie",
         ] {
             assert!(said.contains(part), "falta «{part}» en:\n{said}");
         }
@@ -785,7 +763,7 @@ mod tests {
         for part in [
             "no compila: `cargo build ",
             "solo con la vieja",
-            "\n`gpui-component` 0.13.0 no usa `gpui-pre` de serie. Se prueba con la 0.3.17",
+            "\n`gpui-component` 0.13.0 no usa `gpui` de serie. Se prueba con la 0.3.17",
             "mira primero si hay que pedírsela en sus `features`.\n",
         ] {
             assert!(report.contains(part), "falta «{part}» en:\n{report}");
@@ -810,35 +788,30 @@ mod tests {
                 "version = 4\n\n".to_owned(),
                 package("gpui-component-macros", "0.9.0", &[]),
                 package("gpui-component", "0.13.0", uses),
-                package("gpui-kit-assets", "0.13.1", &["gpui-pre 0.4.0"]),
-                package("gpui-pre", "0.4.0", &[]),
-                package("gpui-pre", "0.3.17", &[]),
-                package("gpui-pre-macros", "0.3.16", &[]),
+                package("gpui-kit-assets", "0.13.1", &["gpui 0.4.0"]),
+                package("gpui", "0.4.0", &[]),
+                package("gpui", "0.3.17", &[]),
+                package("gpui-macros", "0.3.16", &[]),
             ];
             let pinned = ["0.3.15", "0.3.15", "0.12.0", "0.12.0"].map(str::to_owned);
             newest(&lock.concat(), &pinned).unwrap()
         };
         for (uses, pre, assets, said) in [
             (
-                &["gpui-kit-assets", "gpui-pre 0.3.17", "gpui-pre-macros"][..],
+                &["gpui-kit-assets", "gpui 0.3.17", "gpui-macros"][..],
                 "0.3.17",
                 "0.13.1",
                 "",
             ),
-            (
-                &["gpui-kit-assets", "gpui-pre 0.4.0"],
-                "0.4.0",
-                "0.13.1",
-                "",
-            ),
+            (&["gpui-kit-assets", "gpui 0.4.0"], "0.4.0", "0.13.1", ""),
             // Si solo hay una, cargo no dice cuál.
-            (&["gpui-kit-assets", "gpui-pre"], "0.4.0", "0.13.1", ""),
+            (&["gpui-kit-assets", "gpui"], "0.4.0", "0.13.1", ""),
             // La de sus macros, y no la que haya por ahí ni la fijada.
             (
-                &["gpui-pre-macros"],
+                &["gpui-macros"],
                 "0.3.16",
                 "0.12.0",
-                "Se prueba con la 0.3.16, que es la de su `gpui-pre-macros`",
+                "Se prueba con la 0.3.16, que es la de su `gpui-macros`",
             ),
             // Lo que ya no usa se queda como está.
             (
@@ -903,7 +876,7 @@ mod tests {
         let report = report.unwrap();
         for part in parts.into_iter().chain([
             "| `gpui-component` | 0.12.0 | 0.13.0 |",
-            "| `gpui-pre` | 0.3.15 | 0.3.17 |",
+            "| `gpui` | 0.3.15 | 0.3.17 |",
             "~~~~~~text\n",
             "Con las versiones fijadas, esa misma orden acaba bien",
         ]) {

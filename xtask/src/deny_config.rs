@@ -817,7 +817,7 @@ mod tests {
                 .unwrap();
             assert!(output.status.success(), "{output:?}");
             let tree = String::from_utf8(output.stdout).unwrap();
-            assert!(tree.contains("gpui-pre v"), "{target}: no se ha visto nada");
+            assert!(tree.contains("gpui"), "{target}: no se ha visto nada");
             let is_there = tree.lines().any(|line| line.starts_with("zbus v"));
             assert_eq!(is_there, enters, "{target}");
         }
