@@ -67,7 +67,7 @@ Reglas que hay que respetar igual. La primera de las tres la comprueba sola `car
 | Qué | Versión | Dónde se fija |
 |---|---|---|
 | Rust | 1.100.1. S1b, S3, S3b y S3c se quedan en 1.98.0, con la que se hicieron | `rust-toolchain.toml` de la raíz; para esos cuatro, el de su carpeta en `spikes/` (no están en esta copia pública) |
-| `gpui-component`, `gpui-kit-assets`, `gpui-pre`, `gpui-pre-platform`, `alacritty_terminal`, `agent-client-protocol`, `rmcp` | `gpui-component` y `gpui-kit-assets`, 0.12.0; `gpui-pre` y `gpui-pre-platform`, 0.3.15: las cuatro tienen que encajar entre sí (ver [docs/reference-pins.md](docs/reference-pins.md)). Las otras tres, sin fijar todavía; se fijan al añadirlas | `[workspace.dependencies]` del `Cargo.toml` raíz, con `=x.y.z` |
+| `gpui-component`, `gpui-kit-assets`, `gpui`, `gpui_platform`, `alacritty_terminal`, `agent-client-protocol`, `rmcp` | `gpui-component` y `gpui-kit-assets`, 1.2.0; `gpui` y `gpui_platform`, 0.3.0: las cuatro tienen que encajar entre sí (ver [docs/reference-pins.md](docs/reference-pins.md)). Las otras tres, sin fijar todavía; se fijan al añadirlas | `[workspace.dependencies]` del `Cargo.toml` raíz, con `=x.y.z` |
 | Copias en `reference/` | Un commit por copia | [docs/reference-pins.md](docs/reference-pins.md) |
 
 - Esas siete dependencias llevan versión exacta (`=x.y.z`) y nada las actualiza de forma automática. De GPUI se fijan esos cuatro crates, no el paraguas `gpui-kit`; el motivo está en [docs/decisions/0002-s1-gpui-en-windows.md](docs/decisions/0002-s1-gpui-en-windows.md), apartado "Decisiones (2026-12-17)".

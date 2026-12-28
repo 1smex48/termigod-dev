@@ -387,7 +387,7 @@ const fn sign(plain: char, shifted: char, vk: u16) -> Sign {
 }
 
 /// Los de un teclado de EE. UU. Es la tabla con la que GPUI traduce los atajos
-/// (`gpui-pre-windows`, `keyboard.rs`), así que se le puede preguntar por cada uno.
+/// (`gpui_platform_windows`, `keyboard.rs`), así que se le puede preguntar por cada uno.
 pub(crate) const US: [Sign; 21] = [
     sign('0', ')', 0x30),
     sign('1', '!', 0x31),

@@ -48,17 +48,17 @@ libc = "0.2.191"
 # asíncrono (`sync`). El runtime lo pone quien lo usa, y pide él sus features.
 tokio = { version = "1.55.0", default-features = false, features = ["sync"] }
 # GPUI y GPUI Kit, para `crates/ui/*`. Las cuatro van con la versión exacta, y
-# juntas: cada versión de GPUI Kit pide una de `gpui-pre`, y ninguna otra encaja (ver
+# juntas: cada versión de GPUI Kit pide una de `gpui`, y ninguna otra encaja (ver
 # docs/reference-pins.md). El paraguas `gpui-kit` no se usa (nota 0002, «Decisiones
 # (2026-12-17)», punto 6).
-gpui = { package = "gpui-pre", version = "=0.3.15" }
-gpui-component = "=0.12.0"
-gpui-kit-assets = "=0.12.0"
+gpui = "=0.3.0"
+gpui-component = "=1.2.0"
+gpui-kit-assets = "=1.2.0"
 # Con lo que pide el paraguas: `wayland` y `x11` son los dos servidores gráficos de
 # Linux; `font-kit`, los tipos de letra de macOS; y con `runtime_shaders` los
 # sombreadores de macOS se compilan al arrancar, así que para compilar no hace falta el
 # compilador de Metal de Xcode.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 # Para esperar a dos cosas a la vez en el hilo de la interfaz, sin tokio. GPUI ya la
 # trae.
 futures = { version = "0.3.31", default-features = false, features = ["std"] }

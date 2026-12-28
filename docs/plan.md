@@ -369,9 +369,9 @@ Es lo que hace seguro que casi todo el Rust lo escriban agentes de IA.
 
 **Versiones fijadas y actualizaciones**:
 
-- Fijación exacta (`=`) para `gpui-component`, `gpui-kit-assets`, `gpui-pre`, `gpui-pre-platform`, `agent-client-protocol`, `alacritty_terminal` y `rmcp`; `Cargo.lock` y `rust-toolchain.toml` en el repositorio; sin actualizaciones automáticas para esos crates.
+- Fijación exacta (`=`) para `gpui-component`, `gpui-kit-assets`, `gpui`, `gpui_platform`, `agent-client-protocol`, `alacritty_terminal` y `rmcp`; `Cargo.lock` y `rust-toolchain.toml` en el repositorio; sin actualizaciones automáticas para esos crates.
 - GPUI se actualiza al cerrar cada hito, en un único cambio que solo toca `crates/ui/*` y lo que `AGENTS.md` («Versiones fijadas») permite: lo que fija versiones, `docs/reference-pins.md` y los textos que nombran la versión. Lo que la nueva versión de Rust obligue a cambiar fuera de ahí va antes, en un cambio aparte, y cualquier otro cambio en `crates/core/*` es una fuga de capas que se arregla primero (decisión del 2026-12-17 en la nota 0002).
-- Copia espejo del código fijado de `gpui-pre`, para que un snapshot retirado no bloquee los builds.
+- Copia espejo del código fijado de `gpui`, para que un snapshot retirado no bloquee los builds.
 - ACP se actualiza solo cuando un agente necesario lo exige; v2, después de que salga de Preview.
 
 **Presupuesto de rendimiento** (objetivos iniciales; S1 los sustituye por líneas base medidas; las filas de latencia del PTY y de reposo se cambiaron el 2026-12-17 con lo medido en S1, ver la nota 0002):

@@ -509,7 +509,6 @@ mod tests {
             ] {
                 assert_eq!(theirs, Some(ours.into()));
             }
-            let asked = serde_json::to_value(&kit.syntax).unwrap();
             for capture in Syntax::CAPTURES {
                 let ours = theme.syntax.style(capture).unwrap();
                 let theirs = kit.syntax.style(capture).unwrap();
@@ -518,11 +517,8 @@ mod tests {
                 assert_eq!(italic, ours.italic, "{capture}");
                 let bold = theirs.font_weight == Some(FontWeight::BOLD);
                 assert_eq!(bold, ours.bold, "{capture}");
-                // El subrayado se le pide, y hoy no lo pone (nota 0011). Si otra versión
-                // lo arregla, esto lo dice.
-                assert_eq!(theirs.underline, None, "{capture}");
-                let asked = &asked[capture]["font_style"];
-                assert_eq!(asked == "underline", ours.underline, "{capture}");
+                let underlined = theirs.underline.is_some();
+                assert_eq!(underlined, ours.underline, "{capture}");
             }
         }
     }

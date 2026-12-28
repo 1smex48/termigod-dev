@@ -6,7 +6,7 @@
 //! imagen, y uno más con la lista, que es el icono de verdad.
 
 /// El número del icono. **Tiene que ser el 1**: es el que pide GPUI para la ventana (`load_icon`, en
-/// `src/platform.rs` de `gpui-pre-windows` 0.3.15). El del archivo es el del número más bajo, y no
+/// `src/platform.rs` de `gpui_platform_windows` 0.3.0). El del archivo es el del número más bajo, y no
 /// hay otro.
 const ICON: u16 = 1;
 

@@ -2,22 +2,26 @@
 
 `reference/` queda fuera de git. Son copias de solo lectura para que los agentes de IA lean las APIs reales en el commit fijado, en lugar de fiarse de lo que recuerdan de GPUI. Desde ahí no se compila ni se ejecuta nada.
 
-## Qué debe haber clonado (pin del 2026-12-04)
+## Qué debe haber clonado (pin del 2026-12-28)
 
-`reference/` está fuera de git: una copia de trabajo clonada antes del 2026-12-04 sigue en 0.11.0 y hay que recrearla (ver "Cómo recrearlas"). `git clone` no escribe sobre una carpeta que ya existe: bórralas antes, en PowerShell 7 con `Remove-Item -Recurse -Force reference/gpui-kit, reference/zed` (`-Force` porque git deja de solo lectura sus `.pack`). Comprueba el commit con `git -C reference/gpui-kit log -1` y `git -C reference/zed log -1`.
+`reference/` está fuera de git: una copia de trabajo clonada antes del 2026-12-28 es de otra versión y hay que recrearla (ver "Cómo recrearlas"). `git clone` no escribe sobre una carpeta que ya existe: bórralas antes, en PowerShell 7 con `Remove-Item -Recurse -Force reference/gpui-kit, reference/zed` (`-Force` porque git deja de solo lectura sus `.pack`). Comprueba el commit con `git -C reference/gpui-kit log -1` y `git -C reference/zed log -1`.
 
 | Carpeta | Repositorio | Commit | Fecha del commit | Por qué este commit |
 |---|---|---|---|---|
-| `reference/gpui-kit` | https://github.com/longbridge/gpui-kit | `7fa360ad951364126c9d76b4842e2765b054c19f` (tag `v0.12.0`) | 2026-11-30 | Es el código de `gpui-component` 0.12.0 de crates.io |
-| `reference/zed` | https://github.com/zed-industries/zed | `a36d4850f3c087bfef8a3552e2e15d72d97efdf4` | 2026-11-29 | Es el commit del que sale `gpui-pre` 0.3.15, la versión de GPUI que fija GPUI Kit 0.12.0 |
+| `reference/gpui-kit` | https://github.com/longbridge/gpui-kit | `418ca9386eed10fc33e1d2bf778fb987180366b5` (tag `v1.2.0`) | 2026-12-28 | Es el código de `gpui-component` 1.2.0 de crates.io |
+| `reference/zed` | https://github.com/zed-industries/zed | `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` | 2026-12-09 | Es el commit del que sale `gpui` 0.3.0, la versión de GPUI que pide GPUI Kit 1.2.0 |
+
+Los dos commits son los que llevan escritos los crates publicados (`.cargo_vcs_info.json`).
 
 ## Versiones que encajan entre sí
 
-Comprobado el 2026-12-04 en `reference/gpui-kit/Cargo.toml` y compilando el prototipo S1:
+**Desde el 2026-12-28**: `gpui-component` y `gpui-kit-assets` 1.2.0, con `gpui` y `gpui_platform` 0.3.0. Son las que fija el `Cargo.toml` raíz, para `crates/ui/*` (nota 0011). `gpui-component` pide `gpui = "=0.3.0"`, y no depende de `gpui_platform`: hay que fijarla aparte, a la misma. GPUI Kit dejó los ensayos semanales `gpui-pre` por los crates que publica Zed en la 1.1.0, y con la 0.3.x de unos no encaja la de los otros, aunque se parezcan los números.
+
+**Del 2026-12-04 al 2026-12-28**, comprobado en `reference/gpui-kit/Cargo.toml` y compilando el prototipo S1, que sigue con ellas:
 
 - El `Cargo.toml` del workspace de GPUI Kit 0.12.0 fija `gpui-pre = "=0.3.15"` y `gpui-pre-platform = "=0.3.15"` (con `default-features = false` y las features `font-kit`, `wayland`, `runtime_shaders`). El crate publicado `gpui-component` 0.12.0 lleva en `=0.3.15` `gpui-pre`, `gpui-pre-macros` y `gpui-pre-sum-tree`, pero no depende de `gpui-pre-platform`. Quien lo use tiene que fijar `gpui-pre-platform = "=0.3.15"` aparte, como hace `spikes/s1-gpui-kit/Cargo.toml`. En el código se importan como `gpui` y `gpui_platform`. `gpui-kit-assets` va en la misma versión que `gpui-component`.
 - `gpui-pre` 0.3.15 es el snapshot de `zed@a36d485`. Con Rust 1.98.0, `gpui-pre-macros` 0.3.15 no compila; con 1.100.1, sí. La 1.99 no se probó.
-- Desde el 2026-12-25 son las que fija el `Cargo.toml` raíz, para `crates/ui/*` (nota 0011).
+- Desde el 2026-12-25 fueron las que fijaba el `Cargo.toml` raíz, para `crates/ui/*` (nota 0011).
 - El backend alternativo opcional es `gpui-fast` 0.1.20.
 - `alacritty_terminal` 0.26.0.
 
@@ -34,12 +38,12 @@ Corrige a `docs/research/hallazgos-y-fuentes.md`, que propone juntar GPUI Kit 0.
 ## Cómo recrearlas
 
 ```sh
-git clone --depth 1 --branch v0.12.0 https://github.com/longbridge/gpui-kit.git reference/gpui-kit
-git clone --shallow-since="2026-11-27" --single-branch --branch main https://github.com/zed-industries/zed.git reference/zed
-git -C reference/zed checkout --detach a36d485
+git clone --depth 1 --branch v1.2.0 https://github.com/longbridge/gpui-kit.git reference/gpui-kit
+git clone --shallow-since="2026-12-07" --single-branch --branch main https://github.com/zed-industries/zed.git reference/zed
+git -C reference/zed checkout --detach 531fd5d
 ```
 
-Al subir de versión de GPUI Kit: leer qué `gpui-pre` fija su `Cargo.toml`, buscar en la descripción de esa versión en crates.io el commit de Zed (`snapshot of zed@<commit>`) y mover las dos copias a la vez, borrando antes las dos carpetas.
+Al subir de versión de GPUI Kit: leer qué `gpui` pide su `Cargo.toml`, buscar de qué commit de Zed salió esa versión (lo dice su `.cargo_vcs_info.json`, que se puede leer en docs.rs) y mover las dos copias a la vez, borrando antes las dos carpetas.
 
 ## Paneflow y Sikemux
 
