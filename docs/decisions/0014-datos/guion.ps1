@@ -59,6 +59,21 @@ args = ['-NoLogo', '-NoProfile', '-NoExit', '-Command', "Set-PSReadLineOption -H
 $more
 "@ | Set-Content -Encoding utf8NoBOM $settings
 }
+# Escribe uno de los archivos que guarda la app de las disposiciones.
+function Set-Layout([string]$name, [string]$text) {
+    New-Item -ItemType Directory -Force "$dir/datos/layouts" | Out-Null
+    $text | Set-Content -Encoding utf8NoBOM "$dir/datos/layouts/$name.json"
+}
+# La disposición con la que se tomaron las coordenadas de algunos pasos, que era la de fábrica
+# hasta el 2026-12-27: los agentes, el terminal y, a la derecha, la zona vacía del editor.
+function Set-OldLayout {
+    Set-Layout 'terminal-first' (@(
+        '{"version":2,"root":{"split":{"axis":"horizontal","children":['
+        '{"weight":18,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},'
+        '{"weight":52,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}},'
+        '{"weight":30,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}}]}}}'
+    ) -join '')
+}
 function Front { & "$tools/ventana.ps1" -ProcessId $app.Id -Action front | Out-Null }
 function Resize-App([string]$action) { & "$tools/ventana.ps1" -ProcessId $app.Id -Action $action | Out-Null; Wait 700 }
 function Keys([string]$keys, [int]$delay = 40) { & "$PSScriptRoot/teclas.ps1" -ProcessId $app.Id -Keys $keys -DelayMs $delay | Out-Null }
@@ -126,6 +141,9 @@ function Use-Clipboard([scriptblock]$do) {
 # Un guion puede preparar los ajustes y los datos antes de abrir: lo que va en `$prepare`.
 $prepare = $null
 Set-Settings
+# La pantalla principal ya está elegida, o la app se abriría con el selector. Unos pasos que lo
+# quieran ver borran este archivo en su `$prepare`.
+Set-Layout 'main-surface' '"terminal-first"'
 . $Steps
 if ($prepare) { & $prepare }
 $app = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput "$dir/out.txt" -RedirectStandardError "$dir/err.txt" `

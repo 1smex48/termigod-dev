@@ -132,8 +132,8 @@ fn launch(files: Files, log: Log, failed: &Failed, cx: &mut App) -> Result<(), S
     let alerts = Alerts::start(cx);
     let open = {
         let (log, failed, alerts) = (log.clone(), Rc::clone(failed), alerts.clone());
-        move |surface, cx: &mut App| match window::open(core, surface, &alerts, log, cx) {
-            Ok(tell) => Some(tell),
+        move |scene, cx: &mut App| match window::open(core, scene, &alerts, log, cx) {
+            Ok(put) => Some(put),
             Err(error) => {
                 give_up(&format!("{NOT_STARTED}{error}"), &failed, cx);
                 None
@@ -179,11 +179,14 @@ fn give_up(text: &str, failed: &Failed, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::time::Duration;
     use std::{fs, panic, thread};
 
     use gpui::{
-        Modifiers, SystemNotification, SystemNotificationResponse, TestAppContext,
-        VisualTestContext,
+        KeyUpEvent, Keystroke, Modifiers, SystemNotification, SystemNotificationResponse,
+        TestAppContext, VisualTestContext,
     };
     use gpui_component::ActiveTheme;
     use tg_core::session::{Access, AgentId, NewSession};
@@ -192,7 +195,9 @@ mod tests {
     use tg_vt::ColorScheme;
 
     use super::*;
-    use crate::testing::{Folder, options, program_beside, user_files, wait_until, write_settings};
+    use crate::testing::{
+        Folder, options, program_beside, user_files, wait_until, write_layout_file, write_settings,
+    };
 
     #[test]
     fn un_fallo_se_apunta_sin_su_texto() {
@@ -261,6 +266,21 @@ mod tests {
         })
     }
 
+    /// Espera a que se pare el núcleo de la app que escribe el registro `perf`.
+    fn wait_stopped(perf: &Path, cx: &TestAppContext) {
+        wait_until("que se pare el núcleo", cx, || {
+            fs::read_to_string(perf).is_ok_and(|log| log.contains("mark name=stopped"))
+        });
+    }
+
+    /// Borra la carpeta de una app que ya se ha cerrado. Windows no la deja borrar mientras quede
+    /// en ella un programa, y al que se acaba de cerrar le puede faltar un instante.
+    fn erase(home: &Path, cx: &TestAppContext) {
+        wait_until("que se pueda borrar la carpeta", cx, || {
+            fs::remove_dir_all(home).is_ok()
+        });
+    }
+
     /// Todo menos las ventanas de verdad: el núcleo, el par que `build.rs` deja junto al
     /// ejecutable y un programa en el terminal. Solo en los sistemas en los que
     /// `tg-vt-ghostty` no está vacío.
@@ -277,9 +297,7 @@ mod tests {
         let home = folder.path();
         // Se graba para saber desde aquí qué ha escrito el programa.
         let settings = write_settings(home, "[recording]\nenabled = true\n");
-        let surface = home.join("layouts").join("surface.json");
-        fs::create_dir(home.join("layouts")).unwrap();
-        fs::write(&surface, "roto").unwrap();
+        let surface = write_layout_file(home, "surface.json", "roto");
 
         let bare = home.join("termigod.exe");
         let files = user_files(home, []);
@@ -319,16 +337,10 @@ mod tests {
         windows[0]
             .update(cx, |_, window, _| window.remove_window())
             .unwrap();
-        wait_until("que se pare el núcleo", cx, || {
-            fs::read_to_string(&perf).is_ok_and(|log| log.contains("mark name=stopped"))
-        });
+        wait_stopped(&perf, cx);
         assert!(!failed.get());
         assert_eq!(cx.windows(), []);
-        // Windows no la deja borrar mientras quede en ella un programa, y al que se acaba de
-        // cerrar le puede faltar un instante.
-        wait_until("que se pueda borrar la carpeta", cx, || {
-            fs::remove_dir_all(home).is_ok()
-        });
+        erase(home, cx);
     }
 
     /// Lo que cuenta un agente que está en eso, con un mensaje suyo que no se puede enseñar.
@@ -404,6 +416,8 @@ mod tests {
             cast.install(role, &script).unwrap();
         }
         leave_running(roles, user_files(home, cast.env()), cx);
+        // Ya eligió su pantalla principal, o saldría el selector.
+        write_layout_file(home, "main-surface.json", r#""terminal-first""#);
 
         let failed = Failed::default();
         let perf = home.join("perf.log");
@@ -462,16 +476,235 @@ mod tests {
         let mut visual = visual.into_inner();
         visual.update(|window, _| window.remove_window());
         assert_eq!(cx.delivered_system_notifications(), []);
-        wait_until("que se pare el núcleo", cx, || {
-            fs::read_to_string(&perf).is_ok_and(|log| log.contains("mark name=stopped"))
-        });
+        wait_stopped(&perf, cx);
         assert!(!failed.get());
         // Cada una, dos veces: la de antes y la de ahora.
         for role in roles {
             assert_eq!(cast.launches(role).unwrap().len(), 2);
         }
-        wait_until("que se pueda borrar la carpeta", cx, || {
-            fs::remove_dir_all(home).is_ok()
+        erase(home, cx);
+    }
+
+    /// Una app abierta, con todo de verdad menos las ventanas y los avisos.
+    struct Opened {
+        cx: TestAppContext,
+        window: RefCell<VisualTestContext>,
+        perf: PathBuf,
+    }
+
+    impl Opened {
+        /// La de `home`, cuando se ve `selector` en su ventana. `perf` es el nombre de su registro.
+        fn new(
+            home: &Path,
+            perf: &str,
+            env: Env,
+            selector: &'static str,
+            cx: &TestAppContext,
+        ) -> Self {
+            // Una aplicación nueva, que no recuerde la de antes.
+            let cx = TestAppContext::build(cx.dispatcher.clone(), None);
+            cx.executor().allow_parking();
+            let perf = home.join(perf);
+            let log = PerfLog::create(&perf, Instant::now()).unwrap();
+            let prepared = Ok((user_files(home, env), Some(Rc::new(log))));
+            cx.update(|cx| begin(prepared, None, &Failed::default(), cx));
+            wait_until("que se abra la ventana", &cx, || !cx.windows().is_empty());
+            let window = VisualTestContext::from_window(cx.windows()[0], &cx);
+            let window = RefCell::new(window);
+            let opened = Self { cx, window, perf };
+            opened.wait_for(selector);
+            opened
+        }
+
+        fn sees(&self, selector: &'static str) -> bool {
+            self.window.borrow_mut().debug_bounds(selector).is_some()
+        }
+
+        fn wait_for(&self, selector: &'static str) {
+            wait_until(selector, &self.cx, || self.sees(selector));
+        }
+
+        fn click(&self, selector: &'static str) {
+            let mut window = self.window.borrow_mut();
+            let at = window.debug_bounds(selector).unwrap().center();
+            window.simulate_click(at, Modifiers::none());
+        }
+
+        /// Pulsa y suelta Intro.
+        fn enter(&self) {
+            let mut window = self.window.borrow_mut();
+            let keystroke = Keystroke::parse("enter").unwrap();
+            window.simulate_keystrokes("enter");
+            window.simulate_event(KeyUpEvent { keystroke });
+        }
+
+        /// La cierra, y vuelve cuando se para el núcleo.
+        fn close(self) {
+            let mut window = self.window.into_inner();
+            window.update(|window, _| window.remove_window());
+            wait_stopped(&self.perf, &self.cx);
+        }
+    }
+
+    type Env = Vec<(&'static str, OsString)>;
+
+    /// Quien viene del hito 1, con su disposición en el formato 1 y dos sesiones a medias: le sale
+    /// el selector una sola vez, y mientras está delante no arranca nada. Al elegir conserva lo
+    /// suyo.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[gpui::test]
+    fn a_quien_viene_del_hito_1_le_sale_una_vez(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = Folder::new("hito-1");
+        let home = folder.path();
+        // Se graba para saber desde aquí si ha arrancado el shell.
+        write_settings(home, "[recording]\nenabled = true\n");
+        let cast = Cast::new().unwrap();
+        let roles = [Role::ClaudeCode, Role::Codex];
+        for role in roles {
+            let waits = [
+                says("blocked:kind=permission"),
+                Order::Prompt { deaf: true },
+            ];
+            let script = Script::from([[Order::Remember].as_slice(), &waits].concat());
+            cast.install(role, &script).unwrap();
+        }
+        leave_running(roles, user_files(home, cast.env()), cx);
+        let mine = concat!(
+            r#"{"version":1,"root":{"split":{"axis":"horizontal","children":["#,
+            r#"{"weight":18,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
+            r#"{"weight":52,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}},"#,
+            r#"{"weight":30,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}}]}}}"#
+        );
+        write_layout_file(home, "terminal-first.json", mine);
+        write_layout_file(home, "surface.json", r#""terminal-first""#);
+        let chosen = home.join("layouts").join("main-surface.json");
+        let launches = || roles.map(|role| cast.launches(role).unwrap().len());
+        let recordings = home.join("recordings");
+        let shells = || fs::read_dir(&recordings).into_iter().flatten().count();
+
+        let env = || cast.env().into_iter().collect::<Env>();
+        let app = Opened::new(home, "primera.log", env(), "picker", cx);
+        // Su dibujo es el de lo que tiene, con la zona del editor.
+        assert!(app.sees("sketch-0-2") && !app.sees("sketch-1-2"));
+        assert!(!app.sees("agents") && !app.sees("tab-1"));
+        // Lo que se hubiera lanzado al abrir, ya estaría.
+        thread::sleep(Duration::from_millis(300));
+        app.cx.run_until_parked();
+        assert_eq!((launches(), shells()), ([1, 1], 0));
+        assert!(!chosen.exists());
+
+        app.enter();
+        assert!(!app.sees("picker"));
+        for tab in ["tab-1", "tab-2", "tab-3"] {
+            app.wait_for(tab);
+        }
+        wait_until("que se reanuden", &app.cx, || launches() == [2, 2]);
+        wait_until("que arranque el shell", &app.cx, || {
+            is_written(&recordings, "en marcha")
         });
+        app.close();
+        assert_eq!(shells(), 1);
+        let chosen = fs::read_to_string(chosen).unwrap();
+        assert_eq!(chosen.trim(), r#""terminal-first""#);
+
+        let app = Opened::new(home, "segunda.log", env(), "tab-2", cx);
+        assert!(!app.sees("picker"));
+        wait_until("que se reanuden otra vez", &app.cx, || launches() == [3, 3]);
+        app.close();
+        let saved = fs::read_to_string(home.join("layouts").join("terminal-first.json"));
+        assert_eq!(saved.unwrap(), mine);
+        erase(home, cx);
+    }
+
+    /// Quien abre la app por primera vez: si la cierra sin elegir le vuelve a salir, y no se ha
+    /// hecho nada. Al elegir los agentes, van delante, y la próxima vez también.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[gpui::test]
+    fn sin_elegir_vuelve_a_salir(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = Folder::new("primera-vez");
+        let home = folder.path();
+        write_settings(home, "");
+        for perf in ["cierra.log", "elige.log"] {
+            let app = Opened::new(home, perf, Env::new(), "picker", cx);
+            let layouts = fs::read_dir(home.join("layouts")).unwrap();
+            let layouts: Vec<_> = layouts.map(|file| file.unwrap().file_name()).collect();
+            assert!(
+                !layouts.contains(&"main-surface.json".into()),
+                "{layouts:?}"
+            );
+            assert!(!home.join("sessions").exists() && !home.join("wt").exists());
+            if perf == "elige.log" {
+                app.click("offer-1");
+                app.wait_for("start");
+                // La barra se lleva más de la mitad.
+                let mut window = app.window.borrow_mut();
+                let whole = window.update(|window, _| window.viewport_size());
+                let bar = window.debug_bounds("agents").unwrap();
+                assert!(bar.size.width > whole.width / 2., "{bar:?}");
+            }
+            app.close();
+        }
+        let app = Opened::new(home, "otra-vez.log", Env::new(), "start", cx);
+        assert!(!app.sees("picker"));
+        let surface = fs::read_to_string(home.join("layouts").join("surface.json")).unwrap();
+        assert_eq!(surface.trim(), r#""agents-first""#);
+        app.close();
+        erase(home, cx);
+    }
+
+    /// Si lo que falla es guardar lo elegido, se dice, y se sigue con ello.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[gpui::test]
+    fn si_lo_elegido_no_se_guarda_se_dice(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = Folder::new("elegido");
+        let home = folder.path();
+        write_settings(home, "");
+        let app = Opened::new(home, "perf.log", Env::new(), "picker", cx);
+        // Donde iría el archivo hay una carpeta, y donde iría lo que se aparta, otra.
+        for name in ["main-surface.json", "main-surface.json.bak"] {
+            fs::create_dir_all(home.join("layouts").join(name).join("dentro")).unwrap();
+        }
+        app.enter();
+        app.wait_for("notice-0");
+        app.wait_for("tab-1");
+        app.close();
+        erase(home, cx);
+    }
+
+    /// Donde no se puede guardar no se pregunta: van los paneles, y se dice.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[gpui::test]
+    fn donde_no_se_puede_guardar_no_se_pregunta(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = Folder::new("no-guarda");
+        let home = folder.path();
+        write_settings(home, "");
+        // Donde iría la carpeta hay un archivo. Qué falla depende del sistema: en Windows, solo
+        // guardar; en los demás, ya leer.
+        fs::write(home.join("layouts"), "").unwrap();
+        let app = Opened::new(home, "perf.log", Env::new(), "tab-1", cx);
+        assert!(!app.sees("picker"));
+        app.wait_for("notice-0");
+        app.close();
+        erase(home, cx);
     }
 }

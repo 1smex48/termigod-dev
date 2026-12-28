@@ -59,6 +59,15 @@ pub(crate) fn write_settings(home: &Path, more: &str) -> String {
     settings
 }
 
+/// Escribe uno de los archivos que la app guarda de las disposiciones, y da su ruta.
+pub(crate) fn write_layout_file(home: &Path, name: &str, text: &str) -> PathBuf {
+    let layouts = home.join("layouts");
+    fs::create_dir_all(&layouts).unwrap();
+    let file = layouts.join(name);
+    fs::write(&file, text).unwrap();
+    file
+}
+
 /// Lo que se espera a algo que pasa en otro hilo o en otro proceso: largo, para que una máquina
 /// cargada no haga fallar el test, y la mitad de lo que vive `fake-agent`.
 const LIMIT: Duration = Duration::from_secs(60);

@@ -38,7 +38,7 @@ Decisiones que tomó el agente que escribió este plan, y que el usuario puede c
 
 - **Licencia GPL-3.0-or-later**: es la que permite reutilizar código de Zed.
 - **Plataformas por niveles**: Windows es nivel 1 (es donde se desarrolla); desde el 2026-12-17 se soporta la build 10.0.26100 o posterior, en x64, y nada anterior (nota 0003, «Decisiones (2026-12-17)»). macOS y Linux son nivel 2: compilan y pasan los tests en CI, y el plan es que tengan builds nocturnas (todavía no se publica ninguna) y que las pruebe la comunidad; macOS va sin firmar por ahora.
-- **Selector de pantalla principal por etapas**: las tres disposiciones existen desde el hito 1, el selector aparece cuando hay más de una superficie real (hito 2) y "editor primero" se marca como vista previa hasta el hito 5. Ofrecerlo antes sería prometer un editor que aún no lo es.
+- **Selector de pantalla principal por etapas**: las tres disposiciones existen desde el hito 1, el selector aparece cuando hay más de una superficie real (hito 2) y "editor primero" se marca como vista previa hasta el hito 5. Ofrecerlo antes sería prometer un editor que aún no lo es. El selector está desde el 2026-12-27 (nota 0013, puntos 61 a 67), y en él el editor sale apagado, sin poderse elegir, hasta que haya uno: lo decidió un agente por delegación del usuario.
 - **ACP al final (hito 6)**: los TUIs en el terminal ya alcanzan a todos los agentes; ACP añade estructura, no alcance, y esperar deja que su versión 2 salga de Preview.
 - **Código de Zed**: se porta copiando archivos con atribución a crates sin interfaz, no como dependencia (sus crates están atados a su propia versión de GPUI).
 

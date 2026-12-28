@@ -1,5 +1,6 @@
 # La paleta de acciones y el movimiento de los paneles. Usa el portapapeles del usuario y se
-# lo devuelve (`Use-Clipboard`).
+# lo devuelve (`Use-Clipboard`). Las coordenadas son de la misma ventana que en `raton`.
+$prepare = { Set-OldLayout }
 $test = {
     function Pid-Here([string]$name) { Text "Set-Content $name.txt `$pid`n"; Wrote "$name.txt" }
     $first = Pid-Here 'primero'

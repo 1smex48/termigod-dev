@@ -1,7 +1,11 @@
-//! La ventana: los paneles, la barra de sesiones y los avisos del sistema, unidos.
+//! La ventana: los paneles, la barra de sesiones y los avisos del sistema, unidos; y antes, la
+//! primera vez, el selector de pantalla principal.
 //!
 //! La barra es de `tg-agents-view` y los paneles, de `tg-shell`, y ninguno conoce al otro: lo que
 //! uno necesita del otro pasa por aquí.
+//!
+//! **Mientras no se ha elegido no hay ni paneles ni barra**: son ellos quienes abren los terminales
+//! y reanudan las sesiones, y no puede ser debajo del selector.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,13 +18,14 @@ use gpui::{
 };
 use gpui_component::Root;
 use tg_agents_view::{AgentsView, NewSession, Outside};
-use tg_core::CoreHandle;
-use tg_shell::{Panel, Panels, SessionFocused, Shell, TerminalPanel};
+use tg_core::{Command, CoreHandle};
+use tg_shell::{Panel, Panels, SessionFocused, Shell, SurfacePicker, TerminalPanel};
 use tg_types::{PanelKind, SessionId, Surface};
+use tg_ui::Theme;
 
 use crate::alerts::Alerts;
 use crate::perf::{Measured, PerfLog};
-use crate::session::Tell;
+use crate::session::{Put, Scene};
 
 /// El tamaño de la ventana, si cabe en la pantalla.
 const WINDOW: Size<f32> = Size {
@@ -36,8 +41,8 @@ const SMALLEST: Size<f32> = Size {
 /// Va al panel de una sesión.
 pub(crate) type GoTo = Rc<dyn Fn(SessionId, &mut Window, &mut App)>;
 
-/// Lo que ocupa la ventana: los paneles y, encima, el cuadro de «nueva sesión», que cerrado no
-/// ocupa nada.
+/// Lo que hay cuando ya se ha elegido: los paneles y, encima, el cuadro de «nueva sesión», que
+/// cerrado no ocupa nada.
 struct Front {
     shell: Entity<Shell>,
     new_session: Entity<NewSession>,
@@ -75,14 +80,76 @@ impl Render for AgentsPanel {
     }
 }
 
-/// Abre la ventana, y da con qué enseñar un error en ella.
+/// Lo que ocupa la ventana: nada mientras no se sabe qué va, el selector de pantalla principal, o
+/// los paneles.
+struct Stage {
+    core: Arc<CoreHandle>,
+    alerts: Entity<Alerts>,
+    /// `None` mientras no se sabe.
+    inside: Option<AnyView>,
+}
+
+impl Stage {
+    fn put(&mut self, scene: Scene, window: &mut Window, cx: &mut Context<Self>) {
+        let inside: AnyView = match scene {
+            Scene::Panels { surface, problems } => {
+                let core = Arc::clone(&self.core);
+                let front = join(core, surface, &self.alerts, window, cx);
+                front.shell.update(cx, |shell, cx| {
+                    for problem in &problems {
+                        shell.tell(problem, cx);
+                    }
+                });
+                cx.new(|_| front).into()
+            }
+            Scene::Picker {
+                current,
+                saved,
+                keybindings,
+            } => {
+                let stage = cx.weak_entity();
+                let choose = move |surface, window: &mut Window, cx: &mut App| {
+                    // Con la ventana cerrada ya no está, y no se ha elegido nada.
+                    _ = stage.update(cx, |stage, cx| stage.choose(surface, window, cx));
+                };
+                let picker = cx
+                    .new(|cx| SurfacePicker::new(current, saved, &keybindings, choose, window, cx));
+                picker.into()
+            }
+        };
+        self.inside = Some(inside);
+        cx.notify();
+    }
+
+    /// El usuario ha elegido su pantalla principal.
+    fn choose(&mut self, surface: Surface, window: &mut Window, cx: &mut Context<Self>) {
+        // Antes de guardar nada: si algo no se puede, son ellos quienes lo dicen.
+        let problems = Vec::new();
+        self.put(Scene::Panels { surface, problems }, window, cx);
+        // Con cuál se abre la próxima vez, que es la que se ve, y que ya se ha elegido.
+        self.core.send(Command::SaveSurface { surface });
+        self.core.send(Command::SaveMainSurface { surface });
+    }
+}
+
+impl Render for Stage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // El mismo fondo que tienen los paneles hasta que se leen las disposiciones.
+        div()
+            .size_full()
+            .bg(Theme::of(cx).surface.base)
+            .children(self.inside.clone())
+    }
+}
+
+/// Abre la ventana con `scene` dentro o, sin ella, vacía. Da con qué ponerle algo después.
 pub(crate) fn open(
     core: Arc<CoreHandle>,
-    surface: Surface,
+    scene: Option<Scene>,
     alerts: &Entity<Alerts>,
     log: Option<Rc<PerfLog>>,
     cx: &mut App,
-) -> Result<Tell, String> {
+) -> Result<Put, String> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, WINDOW.map(px), cx)),
         window_min_size: Some(SMALLEST.map(px)),
@@ -93,30 +160,35 @@ pub(crate) fn open(
         app_id: Some("termigod".to_owned()),
         ..WindowOptions::default()
     };
-    let mut front = WeakEntity::new_invalid();
-    cx.open_window(options, |window, cx| {
-        let content = join(core, surface, alerts, window, cx);
-        front = content.shell.downgrade();
-        let content: AnyView = cx.new(|_| content).into();
-        let content = match log {
-            Some(log) => cx.new(|cx| Measured::new(content, log, cx)).into(),
-            None => content,
-        };
-        cx.new(|cx| Root::new(content, window, cx))
-    })
-    .map_err(|error| format!("no se pudo abrir la ventana: {error:#}"))?;
+    let stage = cx.new(|_| Stage {
+        core,
+        alerts: alerts.clone(),
+        inside: None,
+    });
+    let kept = stage.downgrade();
+    let window = cx
+        .open_window(options, |window, cx| {
+            // Antes del primer fotograma, para que no se vea la ventana vacía.
+            if let Some(scene) = scene {
+                stage.update(cx, |stage, cx| stage.put(scene, window, cx));
+            }
+            let content: AnyView = match log {
+                Some(log) => cx.new(|cx| Measured::new(stage.into(), log, cx)).into(),
+                None => stage.into(),
+            };
+            cx.new(|cx| Root::new(content, window, cx))
+        })
+        .map_err(|error| format!("no se pudo abrir la ventana: {error:#}"))?;
     cx.activate(true);
-    Ok(Box::new(move |error, cx| {
-        let told = front.update(cx, |shell: &mut Shell, cx| {
-            shell.tell(error, cx);
-            shell.surface()
+    Ok(Box::new(move |scene, cx| {
+        // Con la ventana cerrada ya no están.
+        _ = window.update(cx, |_, window, cx| {
+            kept.update(cx, |stage, cx| stage.put(scene, window, cx))
         });
-        // Con la ventana cerrada ya no está.
-        told.ok()
     }))
 }
 
-/// Hace lo que va dentro de la ventana y lo une.
+/// Hace los paneles, la barra y lo que los une.
 fn join(
     core: Arc<CoreHandle>,
     surface: Surface,
@@ -184,25 +256,60 @@ fn join(
     all(target_os = "macos", target_arch = "aarch64"),
 ))]
 mod tests {
+    use std::collections::HashMap;
     use std::path::Path;
     use std::time::Duration;
 
-    use gpui::{KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{
+        Bounds, KeyUpEvent, Keystroke, Modifiers, Point, TestAppContext, VisualTestContext, size,
+    };
     use tg_core::session::Phase;
-    use tg_core::{Command, Event};
+    use tg_core::{Error, Event, Request};
+    use tg_settings::Keybindings;
     use tg_testkit::fake_agent::{Cast, Order, Role, Script};
     use tg_types::SessionState;
 
     use super::*;
     use crate::testing::{Folder, user_files, wait_until, write_settings};
 
-    /// La ventana con un núcleo de verdad, sin ninguna sesión y con los agentes de `cast`, cuando se
-    /// ven sus paneles. `then` la usa, y al volver se cierra todo. Recibe la carpeta del usuario.
-    fn with_window(
+    /// Los paneles con el terminal delante, y ese error al arrancar, si lo hay.
+    fn panels(problem: Option<Request>) -> Scene {
+        let detail = "roto".to_owned();
+        let problem = problem.map(|request| Error {
+            request,
+            detail,
+            gone: false,
+        });
+        Scene::Panels {
+            surface: Surface::TerminalFirst,
+            problems: problem.into_iter().collect(),
+        }
+    }
+
+    fn picker() -> Scene {
+        Scene::Picker {
+            current: Surface::TerminalFirst,
+            saved: HashMap::new(),
+            keybindings: Keybindings::default(),
+        }
+    }
+
+    /// Lo que hay fuera de una ventana recién abierta.
+    struct Opened<'a> {
+        put: Put,
+        /// La carpeta del usuario.
+        home: &'a Path,
+        core: &'a CoreHandle,
+    }
+
+    /// Una ventana recién abierta con un núcleo de verdad, sin ninguna sesión y con los agentes de
+    /// `cast`. `then` la usa, y al volver se cierra todo.
+    fn with_new_window(
         name: &str,
+        scene: Option<Scene>,
         cast: Option<&Cast>,
         cx: &mut TestAppContext,
-        then: impl FnOnce(&Path, &CoreHandle, &mut VisualTestContext),
+        then: impl FnOnce(Opened<'_>, &RefCell<VisualTestContext>, &mut TestAppContext),
     ) {
         cx.executor().allow_parking();
         let folder = Folder::new(name);
@@ -211,20 +318,21 @@ mod tests {
         let agents = cast.into_iter().flat_map(Cast::env);
         let core = Arc::new(CoreHandle::start(user_files(folder.path(), agents).core).unwrap());
         let events = RefCell::new(core.subscribe());
-        cx.update(|cx| {
+        let put = cx.update(|cx| {
             let alerts = Alerts::start(cx);
-            let surface = Surface::TerminalFirst;
-            open(Arc::clone(&core), surface, &alerts, None, cx).map(drop)
-        })
-        .unwrap();
-        let mut visual = VisualTestContext::from_window(cx.windows()[0], cx);
-        visual.update(|window, _| window.activate_window());
-        let cell = RefCell::new(&mut visual);
-        wait_until("que se vea la primera pantalla de la barra", cx, || {
-            cell.borrow_mut().debug_bounds("start").is_some()
+            open(Arc::clone(&core), scene, &alerts, None, cx)
         });
-        then(folder.path(), &core, &mut visual);
-        visual.update(|window, _| window.remove_window());
+        let window = VisualTestContext::from_window(cx.windows()[0], cx);
+        let opened = Opened {
+            put: put.unwrap(),
+            home: folder.path(),
+            core: &core,
+        };
+        then(opened, &RefCell::new(window), cx);
+        for window in cx.windows() {
+            let closed = window.update(cx, |_, window, _| window.remove_window());
+            closed.unwrap();
+        }
         core.send(Command::Quit);
         wait_until("que se pare", cx, || {
             let mut events = events.borrow_mut();
@@ -233,6 +341,87 @@ mod tests {
         // Al cerrarla no queda nadie más con el núcleo.
         cx.run_until_parked();
         assert_eq!(Arc::strong_count(&core), 1);
+    }
+
+    /// Lo mismo, cuando se ven sus paneles y está delante.
+    fn with_window(
+        name: &str,
+        cast: Option<&Cast>,
+        cx: &mut TestAppContext,
+        then: impl FnOnce(&Path, &CoreHandle, &mut VisualTestContext),
+    ) {
+        with_new_window(name, Some(panels(None)), cast, cx, |opened, window, cx| {
+            window
+                .borrow_mut()
+                .update(|window, _| window.activate_window());
+            wait_until("que se vea la primera pantalla de la barra", cx, || {
+                window.borrow_mut().debug_bounds("start").is_some()
+            });
+            then(opened.home, opened.core, &mut window.borrow_mut());
+        });
+    }
+
+    fn sees(window: &RefCell<VisualTestContext>, selector: &'static str) -> bool {
+        window.borrow_mut().debug_bounds(selector).is_some()
+    }
+
+    /// Lo que va dentro está ya en el primer fotograma: ni la ventana vacía ni los paneles se ven un
+    /// instante antes que el selector.
+    #[gpui::test]
+    fn nace_con_todo_dentro(cx: &mut TestAppContext) {
+        with_new_window("nace", Some(picker()), None, cx, |_, window, _| {
+            assert!(sees(window, "picker") && !sees(window, "agents"));
+        });
+    }
+
+    /// Si el núcleo tarda se abre vacía, y lo de dentro se pone después, con lo que haya que decir.
+    /// Con la ventana cerrada, no se pone nada.
+    #[gpui::test]
+    fn vacia_se_llena_despues(cx: &mut TestAppContext) {
+        with_new_window("vacia", None, None, cx, |opened, window, cx| {
+            let put = opened.put;
+            cx.run_until_parked();
+            assert!(!sees(window, "picker") && !sees(window, "notice-0"));
+            // Con el fondo que tendrán los paneles. Debajo está el de la raíz de GPUI Kit.
+            window.borrow_mut().update(|window, cx| {
+                let whole = Bounds::new(Point::default(), window.viewport_size());
+                let whole = whole.scale(window.scale_factor());
+                let mut quads = window.painted_quads().into_iter();
+                let ground = quads.rfind(|quad| quad.bounds == whole);
+                let ground = ground.map(|quad| quad.background);
+                assert_eq!(ground, Some(Theme::of(cx).surface.base.into()));
+            });
+            let problem = Some(Request::LoadSurface);
+            cx.update(|cx| put(panels(problem), cx));
+            wait_until("que se vean los paneles y el aviso", cx, || {
+                sees(window, "start") && sees(window, "notice-0")
+            });
+            window
+                .borrow_mut()
+                .update(|window, _| window.remove_window());
+            cx.update(|cx| put(picker(), cx));
+            assert_eq!(cx.windows(), []);
+        });
+    }
+
+    /// Al elegir, el selector deja su sitio a los paneles, con el foco en el que va delante.
+    #[gpui::test]
+    fn al_elegir_salen_los_paneles(cx: &mut TestAppContext) {
+        with_new_window("elige", Some(picker()), None, cx, |_, window, cx| {
+            {
+                let mut window = window.borrow_mut();
+                let at = window.debug_bounds("offer-1").unwrap().center();
+                window.simulate_click(at, Modifiers::none());
+            }
+            assert!(!sees(window, "picker"));
+            wait_until("que se vea la barra", cx, || sees(window, "start"));
+            // El foco está en ella: Intro pulsa su botón, y la paleta sabe desde dónde se abre.
+            let mut window = window.borrow_mut();
+            assert!(is_offered(&mut window));
+            press("cmd-shift-p", "ctrl-shift-p", &mut window);
+            window.simulate_input("derecha");
+            assert!(window.debug_bounds("action-panel.focus_right").is_some());
+        });
     }
 
     /// Pulsa un atajo de serie: el de macOS, o el de los demás.
@@ -284,15 +473,23 @@ mod tests {
     }
 
     /// La barra ocupa la zona de los agentes, que de fábrica está a la izquierda del terminal, debajo
-    /// de su pestaña.
+    /// de su pestaña, y mide lo que dice el documento de identidad: en una ventana de serie, y en una
+    /// que llene una pantalla de 2560.
     #[gpui::test]
     fn la_barra_esta_en_la_zona_de_los_agentes(cx: &mut TestAppContext) {
         with_window("barra", None, cx, |_, _, visual| {
+            visual.simulate_resize(WINDOW.map(px));
+            visual.run_until_parked();
             let bar = visual.debug_bounds("agents").unwrap();
+            assert_eq!(bar.size.width, tg_ui::sizes::SIDEBAR_WIDTH);
             let [agents, terminal] =
                 ["tab-3", "tab-1"].map(|tab| visual.debug_bounds(tab).unwrap());
             assert_eq!(bar.left(), agents.left());
             assert!(bar.right() <= terminal.left() && bar.top() >= agents.bottom());
+            visual.simulate_resize(size(px(2560.), px(1400.)));
+            visual.run_until_parked();
+            let bar = visual.debug_bounds("agents").unwrap();
+            assert_eq!(bar.size.width, tg_ui::sizes::SIDEBAR_MAX_WIDTH);
         });
     }
 

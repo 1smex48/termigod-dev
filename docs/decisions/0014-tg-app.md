@@ -23,8 +23,8 @@ Lo de esta nota lo decidió un agente por delegación del usuario; si el usuario
 ### 1. El arranque
 
 - **El orden** (`src/app.rs`): los argumentos, los archivos, el registro de fallos, el de `--perf-log`, GPUI, el tema, el núcleo y la ventana. Lo que no necesita GPUI va antes, porque si GPUI no encuentra con qué pintar acaba el programa con un pánico, y así al menos queda apuntado.
-- **La ventana espera a dos respuestas del núcleo** (`src/session.rs`): los ajustes, que son siempre lo primero que manda, y la superficie que se veía. Así nace con su tema y su disposición, y no cambia a la vista. Son milisegundos. Si en un segundo no ha contestado, porque el disco no responde, se abre con «Terminal primero».
-- **La primera vez va «Terminal primero»**, porque hasta el hito 2 no hay dónde elegir. Si lo guardado no se entiende, se vuelve a ella, se guarda encima y se dice en un aviso del dock, que se queda hasta que se cierra, también si el núcleo tarda en contestar (punto 12). Lo de antes queda en `surface.json.bak`.
+- **La ventana espera a dos respuestas del núcleo** (`src/session.rs`): los ajustes, que son siempre lo primero que manda, y la superficie que se veía. Así nace con su tema y su disposición, y no cambia a la vista. Son milisegundos. Si en un segundo no ha contestado, porque el disco no responde, se abre con «Terminal primero». Desde P47 son más respuestas, y pasado el segundo se abre vacía (punto 47).
+- **La primera vez va «Terminal primero»**, porque hasta el hito 2 no hay dónde elegir. Desde P47 sale el selector de pantalla principal (punto 47). Si lo guardado no se entiende, se vuelve a ella, se guarda encima y se dice en un aviso del dock, que se queda hasta que se cierra, también si el núcleo tarda en contestar (punto 12). Lo de antes queda en `surface.json.bak`.
 
 ### 2. El cierre
 
@@ -488,3 +488,52 @@ Lo decidió un agente por delegación del usuario. Es lo que el punto 36 dejó p
 - **De principio a fin en la app**: el botón, la carpeta, el nombre e Intro; se crea la sesión con el `fake-agent`, se va a su panel, el cuadro ya no está y el Intro siguiente es para el agente. En ese test no hay git, así que la sesión va en la carpeta del proyecto; con git y en su propia carpeta lo prueba `tg-agents-view`.
 - **No se ha visto todavía en una ventana de verdad**, ni el cuadro del sistema con el que se elige la carpeta. Es de P50.
 - **Con el botón de la barra apagado**, que es cuando no hay ningún agente que se pueda usar, el atajo y la paleta sí abren el cuadro, que dice por qué no se puede.
+
+## Decisiones (2026-12-27), paquete P47
+
+El selector de pantalla principal, en el arranque (`docs/plan-hito-2.md`, P47). Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia. Cómo es el selector, las disposiciones de fábrica y lo que tiene que mirar están en la nota 0013, puntos 61 a 67.
+
+### 47. Qué va en la ventana
+
+`src/session.rs` le hace al núcleo dos preguntas, qué superficie se veía y cuál se eligió como pantalla principal, y con las respuestas decide. `surface.json` sigue diciendo con cuál se abre; `main-surface.json`, que ya se ha elegido.
+
+| Qué se sabe | Qué va |
+|---|---|
+| Ya se eligió | Los paneles, con la que se veía; si falta ese archivo, con la elegida |
+| No se ha elegido nunca, y se puede guardar | El selector |
+| No se puede leer uno de los dos | Los paneles, y se dice. Se guarda encima lo que se ve, y lo que había queda en `.bak`. Si el que no se entendía era el de la elegida, no se vuelve a preguntar: solo existe si ya se eligió |
+| No se ha elegido, y no se puede guardar | Los paneles, y se dice |
+
+- **Antes de enseñar el selector se prueba a guardar**, con `SaveSurface` y la superficie que ya había: es la misma carpeta y el mismo código que lo que se va a elegir. Si no se puede, preguntar sería hacerlo en cada arranque. Solo pasa mientras no se ha elegido.
+- **Con esa prueba se piden las disposiciones guardadas**, para que los dibujos sean los de quien elige.
+- **La ventana nace con todo dentro**: no hay un fotograma con los paneles antes del selector, ni al revés. **Si en un segundo no se sabe qué va, se abre vacía**, con el mismo fondo que tienen los paneles hasta que leen las disposiciones, y lo de dentro se pone al saberlo. Antes, al segundo se abría con el terminal delante y la respuesta que llegaba tarde se tiraba: quien tuviera los agentes delante veía otra cosa, y el selector habría salido otro día.
+- **Si se pierden eventos** mientras tanto (`Event::Lost`), se vuelve a preguntar.
+- **No hay ninguna opción para elegir la superficie al arrancar**, y no se ha añadido.
+
+### 48. Mientras está el selector, no arranca nada
+
+No existen ni los paneles, ni la barra, ni el cuadro de «nueva sesión»: se hacen al elegir (`Stage`, en `src/window.rs`). Así no hay ningún shell, ni se piden las sesiones, ni se reanuda ninguna, ni hay de qué avisar. **Cerrar la ventana ahí cierra la app sin elegir**, y la próxima vez vuelve a salir.
+
+Al elegir se ponen los paneles y después se guarda, con `SaveSurface` y `SaveMainSurface`: en ese orden, si algo falla, lo dicen ellos.
+
+**A quien viene del hito 1 le sale una vez**, con la que veía señalada, y conserva sus disposiciones (nota 0013, punto 62).
+
+### 49. Límites
+
+- **Con el disco parado del todo la ventana se queda vacía.** Antes pasaba lo mismo de otra forma: los paneles tampoco se ven hasta leer las disposiciones.
+- **La prueba de guardar no lo prueba todo**: si algo ocupa solo el sitio de `main-surface.json`, el selector no llega a salir o, si pasa después, se dice que no se ha guardado y vuelve a salir la próxima vez.
+- **`--perf-log` no dice qué hay en la ventana**: `mark name=open` es cuando se abre, también vacía.
+- **Los guiones de `0014-datos/`** dejan elegida la pantalla principal antes de abrir, y los dos que llevan coordenadas, además, la disposición de antes. No se han vuelto a pasar: piden una ventana. Falta uno del selector, que es de P50.
+
+### 50. Lo que se probó y lo que no
+
+- **13 tests más.** Con un núcleo de mentira, cada fila de la tabla del punto 47, lo que tarda y lo que se pierde. Con el de verdad y sin ventana, de punta a punta:
+  - quien viene del hito 1, con dos sesiones a medias y su disposición en el formato 1: le sale una vez, con el selector delante no se ha lanzado ningún agente ni ningún shell, y al elegir se reanudan las dos y conserva sus tres paneles;
+  - quien la abre por primera vez y la cierra sin elegir: le vuelve a salir, y no hay ni sesiones ni carpetas de trabajo;
+  - donde no se puede guardar, y si lo que falla es guardar lo elegido;
+  - que la ventana nace con el selector en su primer fotograma, y que abierta vacía se llena después.
+- **En una ventana de serie la barra de sesiones mide 260 px**, y en una de 2.560, 480: hay un test que lo mira.
+- **Los cambios a propósito y clippy para los otros sistemas**, en la nota 0013, punto 67.
+- **Los guiones** solo se han comprobado sueltos: que se dejan leer, y que lo que escriben antes de abrir es lo que se espera.
+
+**Sin probar**: nada de esto se ha visto en una ventana de verdad, ni cuánto tarda el núcleo la primera vez que se abre la app recién instalada, que es cuando podría verse vacía un momento. Es de P50.

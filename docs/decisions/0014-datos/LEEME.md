@@ -23,7 +23,8 @@ Acaba con 0 si todo sale bien, con 1 si algo falla y con 3 si no ha empezado. Lo
 - Le quitan el foco a lo que haya delante, así que solo empiezan si nadie ha tocado la máquina en cinco minutos, y se paran si la ventana deja de estar delante. No toques nada mientras.
 - `raton` y `paleta` usan el portapapeles. Al acabar devuelven el texto, el HTML y el RTF que hubiera; otros formatos se pierden.
 - `raton` y `foco` usan el Vim y el less de Git para Windows, sin leer ni escribir la configuración de nadie.
-- Las coordenadas de `raton` y de `paleta` son las de la ventana de serie con la escala 1,25.
+- Las coordenadas de `raton` y de `paleta` son las de la ventana de serie con la escala 1,25 y la disposición de fábrica de antes del 2026-12-27, que esos dos dejan guardada antes de abrir (`Set-OldLayout`). Los demás se abren con la de fábrica.
+- Todos se abren con la pantalla principal ya elegida, para que no salga el selector. Con el selector no hay ningún guion todavía.
 
 **Lo que no prueban:** un teclado y un ratón físicos, otras escalas, dos monitores, lo que tarda una tecla en verse y la CPU en reposo. Lo último es del paquete P28.
 

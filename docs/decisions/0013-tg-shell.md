@@ -55,7 +55,7 @@ Lo de esta nota lo decidió un agente por delegación del usuario; si el usuario
 ### 5. Cerrar
 
 - **Se quita de las tres disposiciones y se suelta su vista.** El sitio es para el de al lado si es de su tipo, y si no, se lo reparten los de su división, en la proporción que tenían (punto 28).
-- **Cerrar el último deja uno nuevo**, del tipo que esa superficie pone delante (`Surface::front()`): en «Terminal primero», un terminal recién abierto. Una ventana vacía pediría inventar una pantalla que el documento de identidad no tiene.
+- **Cerrar el último deja uno nuevo**, del tipo que esa superficie pone delante (`Surface::front()`): en «Terminal primero», un terminal recién abierto. Una ventana vacía pediría inventar una pantalla que el documento de identidad no tiene. Desde P47 pasa también si solo quedaría la barra de sesiones, y el nuevo va en el sitio del que se cierra (punto 63).
 - **Los números nuevos los reparte `Shell`**, por encima del más alto de los tres archivos, y el de un panel cerrado no se vuelve a dar mientras la app esté abierta.
 - **El cierre no pasa por el dock**, que se niega a cerrar el último panel de un grupo que está solo.
 - **Para el segundo cambio**: hoy no hay forma de volver a abrir un panel cerrado ni de volver a la disposición de fábrica. Y si algo cierra solo el panel de un terminal cuyo programa muere nada más empezar, el nuevo haría lo mismo sin fin: quien lo conecte tiene que dejar a la vista el que ha fallado.
@@ -205,7 +205,7 @@ Es el que pone el programa; si no, la última parte de su carpeta; si no, el nom
 | Cómo acaba | Qué pasa |
 |---|---|
 | Con código 0, dos segundos o más después de abrirse | El panel se cierra solo y el foco pasa a otro terminal, si lo hay (punto 28) |
-| Con código 0, y es el único panel de la superficie que se ve | Se queda parado |
+| Con código 0, y es el único panel de la superficie que se ve o, desde P47, al lado solo tiene la barra de sesiones (punto 63) | Se queda parado |
 | Con código 0, tapa una pestaña que nadie ha elegido todavía, y no se ha tecleado nada en él | Se queda parado |
 | Con código 0 antes de dos segundos | Se queda parado |
 | Con otro código, por una señal o sin que se sepa cómo | Se queda parado |
@@ -220,9 +220,9 @@ Es el que pone el programa; si no, la última parte de su carpeta; si no, el nom
 
 ### 18. Abrir, cerrar y volver a la de fábrica
 
-- **Abrir** en una pestaña, a la derecha o debajo, siempre desde el panel que tiene el foco y en su carpeta, si ha dicho cuál es. La pestaña nueva va detrás de la suya, y al dividir, cada uno se queda la mitad. Si no cabe en `LayoutSpec` no se hace, y se dice.
+- **Abrir** en una pestaña, a la derecha o debajo, siempre desde el panel que tiene el foco y en su carpeta, si ha dicho cuál es. La pestaña nueva va detrás de la suya, y al dividir, cada uno se queda la mitad. Desde P47, si ese panel no es un terminal ni una sesión, la pestaña va con los que lo son (punto 63). Si no cabe en `LayoutSpec` no se hace, y se dice.
 - **Cerrar un panel cierra su terminal, y cerrar la ventana, todos, con lo que tengan en marcha y sin preguntar.** Lo comprueba `cerrar_mata_el_programa`, mirando si el proceso sigue vivo. Preguntar pide saber si hay algo en marcha además del shell, y eso el núcleo no lo dice.
-- **La disposición de fábrica** es la de la superficie que se ve. Todos los terminales que había en ella siguen, como pestañas del grupo de los terminales, y sigue delante el que tenía el foco. De los otros tipos se usan los paneles que ya hay en las otras superficies, si su número está libre en esta: un archivo de disposición borrado vuelve con los números de fábrica, que ya pueden ser de un terminal. Eso último lo encontró el test con programas de verdad.
+- **La disposición de fábrica** es la de la superficie que se ve. Todos los terminales que había en ella siguen, como pestañas del grupo de los terminales, y sigue delante el que tenía el foco. De los otros tipos se usan los paneles que ya hay en las otras superficies, si su número está libre en esta: un archivo de disposición borrado vuelve con los números de fábrica, que ya pueden ser de un terminal. Eso último lo encontró el test con programas de verdad. Desde P47 quita además la zona vacía del editor, que las de fábrica ya no llevan (punto 62).
 - **Ir al panel de al lado** mira los pesos: el que comparte más borde por ese lado, y en el borde de la ventana no se da la vuelta.
 
 ### 19. Las acciones y sus atajos
@@ -358,7 +358,7 @@ El 2026-12-25 se abrió por primera vez la app con terminales de verdad (nota 00
 Con la disposición de fábrica, se dividió el terminal a la derecha y se escribió `exit` en el nuevo:
 
 - **El foco se iba a la zona vacía del editor**, que era el panel siguiente, y lo que se tecleaba después se perdía. Ahora va al panel más cercano **de su tipo**, de izquierda a derecha y de arriba abajo, y entre dos igual de cerca, al de antes, que es desde el que se abren los nuevos. Si no hay otro de su tipo, al más cercano. Si en su grupo quedan pestañas, a la que salga, como hasta ahora.
-- **El terminal de antes no recuperaba su sitio**: se repartía en proporción entre todos, y pasaba de ocupar del 18 al 70 % del ancho a ocupar del 24 al 60 %. Ahora, si al lado hay uno de su tipo a la vista, el sitio entero es para él, primero el de antes, y los demás no se mueven. Si no lo hay, como al cerrar el único terminal de la de fábrica, se sigue repartiendo en proporción.
+- **El terminal de antes no recuperaba su sitio**: se repartía en proporción entre todos, y pasaba de ocupar del 18 al 70 % del ancho a ocupar del 24 al 60 %. Ahora, si al lado hay uno de su tipo a la vista, el sitio entero es para él, primero el de antes, y los demás no se mueven. Si no lo hay, se sigue repartiendo en proporción. Era el caso del único terminal de la de fábrica, que desde P47 deja uno nuevo en su sitio (punto 63).
 
 Con las dos cosas, dividir y cerrar lo que se ha abierto deja todo como estaba, en las tres disposiciones de fábrica (`cerrar_lo_que_se_acaba_de_dividir`, y en las cuentas `cerrar_lo_que_se_acaba_de_dividir_lo_deja_como_estaba` y `el_foco_busca_otro_del_mismo_tipo`).
 
@@ -594,7 +594,7 @@ Todo lo que puede cambiarlo acaba en una función, `Shell::follow` (`src/shell/s
 
 ### 49. La zona de los agentes no baja de 200 px
 
-Al repartir una división de lado a lado, si a la zona de los agentes le tocan menos de `SIDEBAR_MIN_WIDTH`, mide eso y los demás se reparten el resto en su proporción (`extents`, en `src/convert.rs`). Si a alguno no le quedaran 100 px, que es lo menos que deja el dock, solo cuentan los pesos.
+Al repartir una división de lado a lado, si a la zona de los agentes le tocan menos de `SIDEBAR_MIN_WIDTH`, mide eso y los demás se reparten el resto en su proporción (`extents`, en `src/convert.rs`). Si a alguno no le quedaran 100 px, que es lo menos que deja el dock, solo cuentan los pesos. Desde P47 tiene también un máximo, de 480 px, menos con los agentes delante (punto 62).
 
 - **No cambia lo guardado**: en una ventana de 800 px mide 200, y al ensancharla vuelve a su 18 %. Mover otro borde mientras tanto tampoco: su parte se conserva y se reparten los demás.
 - **Al arrastrar su borde por debajo del mínimo se ve estrecha hasta que se suelta**: GPUI Kit no admite un mínimo por panel. Al soltar vuelve a 200.
@@ -750,3 +750,105 @@ La barra y los paneles preguntaban cosas distintas en momentos distintos. **Vale
 - **La pregunta admite tres líneas de título** y no dos: con un nombre de 60 letras, la más larga no cabía, y lo que se corta es el final, que es lo que se pregunta *[deducido de las medidas; no se ha visto pintada]*.
 
 **Iteraciones**: 1.
+
+## Decisiones (2026-12-27), paquete P47
+
+El selector de pantalla principal y las disposiciones de fábrica (`docs/plan-hito-2.md`, P47). Lo decidió un agente por delegación del usuario; si el usuario no está de acuerdo, se cambia. Cuándo sale el selector y qué se guarda es de `tg-app` (nota 0014, puntos 47 a 50). Lo que tiene que mirar el usuario está en el punto 65.
+
+- **Código citado**: el de `crates/ui/tg-shell` y `crates/core/tg-types` que llega con esta sección. GPUI y GPUI Kit, los que compila cargo: `gpui-pre` 0.3.15 y `gpui-component` 0.12.0.
+- **Medido en** Windows 11 x64 con las ventanas de mentira de los tests, y visto pintado en archivos. **Nadie lo ha visto en una ventana**, ni lo ha oído con un lector.
+
+### 61. El selector
+
+`SurfacePicker` (`src/picker.rs`) ocupa la ventana antes de que haya un `Shell`. Pregunta «¿Qué quieres tener delante?» y ofrece «El terminal delante» y «Los agentes delante», cada una en una tarjeta con su dibujo y una frase. «El editor delante» está al lado, apagada, y dice que llegará.
+
+- **El dibujo es la disposición que se va a ver**, recorriendo su árbol: la que tenga guardada el usuario o, si no hay, la de fábrica. Está hecho con las piezas de la interfaz. La zona del editor de una guardada sale vacía, que es como está.
+- **La señalada es la que tiene el foco**, y su anillo se ve siempre, también sin haber tocado el teclado: dice qué elige Intro. Sale señalada la que se veía o, si era el editor, la primera.
+- **Un clic elige y entra.** Con el teclado, las flechas van a la de al lado sin dar la vuelta, Tab y Mayús+Tab la dan, e Intro o Espacio eligen **al soltar la tecla**: así no le llega a un agente que esté esperando un permiso. Si la tecla ya estaba apretada al abrirse la ventana, no elige.
+- **Pulsar la del editor o el fondo no hace nada**, ni se lleva el foco. Con las flechas y con Tab no se pasa por ella, porque sería una parada en la que Intro no hace nada.
+- **Al pie dice cómo se cambia después**, con el atajo de la paleta que vale de verdad: el de serie, el del usuario o, si lo ha quitado, sin atajo. Manda buscar «delante», que encuentra las dos acciones.
+- **Para un lector de pantalla** es un grupo con el título y el pie, dos botones, «1 de 2» y «2 de 2», con su frase, y el editor, que es solo un texto.
+- **Sin animación de entrada.** Se mueven el anillo, en 180 ms, y el fondo de la que tiene el ratón, en 120. Quieto no se pinta nada.
+- **Las tres tarjetas miden lo mismo**, 280 px como mucho, y en la ventana más pequeña, de 640 × 480, cabe todo. Con menos alto se desplaza.
+
+### 62. Las disposiciones de fábrica
+
+| Superficie | Antes | Ahora |
+|---|---|---|
+| Terminal | Agentes 18, terminal 52, editor 30 | Agentes 260, terminal 1020 |
+| Agentes | Agentes 55; a la derecha, terminal y editor a medias | Agentes 55, terminal 45 |
+| Editor | Agentes 18; a la derecha, editor 68 y terminal 32 | Agentes 260; a la derecha, lo mismo |
+
+**260 y 1020 son los píxeles de una ventana de serie**, así que ahí la barra de sesiones mide lo que dice el documento de identidad, y no 230. Siguen siendo pesos: a 1920 mide 390. **De 480 px no pasa**, que es el máximo de ese documento: con estos pesos llega a él en una ventana de 2.363. La del editor también cambia, para que la barra no salte al ir de una a otra.
+
+El máximo va como el mínimo (punto 49): no cambia lo guardado, mover otro borde no le quita su parte, y si se suelta su borde más allá, vuelve a 480 (`limits`, en `src/convert.rs`). **No lo hay con los agentes delante**, donde no es una barra, **ni si en su sitio hay algo más**, como un terminal en otra pestaña o debajo: se lo quitaría a él.
+
+**Quien tenga una guardada la conserva**, con su zona vacía y su reparto, y también si es del formato 1. Los demás, la nueva:
+
+| Lo que hay guardado de una superficie | Qué se ve |
+|---|---|
+| Nada, porque no se ha movido ni cerrado nada en ella | La nueva de fábrica |
+| Una, porque se movió un borde o una pestaña, o se cerró un panel que estaba en ella | La suya. Si en ella la barra pasa de 480 px, se queda en 480, sin cambiar lo guardado |
+| Un archivo que no se entiende | El aviso de siempre y la nueva de fábrica |
+
+La zona vacía se quita con su cruz o con «Volver a la disposición de fábrica», que no pierde ningún terminal ni ninguna sesión. Si el foco estaba en ella, pasa al terminal.
+
+### 63. La barra de sesiones ni se queda sola ni se tapa
+
+Sin la zona del editor, dos cosas que antes casi no pasaban pasan el primer día.
+
+- **Cerrar el único terminal dejaba la barra ocupando la ventana entera.** Ahora, si solo quedaría ella, en el sitio del que se cierra va uno nuevo, con lo que medía, como cuando era el último panel (punto 5). Con un `exit` se queda parado y dice «Intro lo vuelve a abrir» (punto 17). **Con los agentes delante sí se queda sola**: es lo que se ha pedido ver (`Layouts::rest`).
+- **«Nuevo terminal» desde la barra lo abría en una pestaña encima de ella.** Con los agentes delante el foco empieza ahí, así que era lo primero que pasaba. Ahora va donde se abre el panel de una sesión (punto 48): con los terminales y las sesiones que se ven y, si no hay ninguno, a la derecha. Desde la zona del editor, igual. **Dividir no cambia**: parte el sitio de lo que tenga el foco, que es lo que dice.
+
+### 64. «Poner el editor delante» no sale en la paleta
+
+El selector dice que el editor no se puede elegir todavía y manda a la paleta, donde esa acción salía y dejaba una zona vacía en más de la mitad de la ventana, también la próxima vez que se abriera la app. No se ofrece mientras no haya editor. **Su atajo sigue**, y quien esté ahí puede ir a las otras dos.
+
+### 65. Lo que tiene que mirar el usuario
+
+Ninguna de estas cosas está en `docs/identidad-visual.md`. Mientras, vale lo hecho:
+
+| Lo que hay | La alternativa |
+|---|---|
+| Tres tarjetas iguales, la del editor apagada | Dos grandes, y el editor en una línea debajo |
+| Tarjetas de 280 px, con el dibujo a una quinta parte de la ventana | Más grandes, y entonces en la ventana más pequeña hay que desplazar |
+| La señalada, con el anillo del foco siempre a la vista | El relleno granate, como una fila elegida |
+| La apagada: sin fondo, el texto en secundario y el dibujo al 50 % | El dibujo en un solo tono, sin granate |
+| Un clic elige y entra | Elegir, y confirmar con un botón |
+| Los textos | Los que diga |
+| La barra, 260 px de serie, y crece con la ventana hasta 480 | Un ancho fijo, que el dock no sabe hacer |
+| Con los agentes delante, la lista ocupa el 55 % | Un 40 %, y más terminal |
+| Cerrar el único terminal pone otro en su sitio | Que la barra ocupe toda la ventana |
+
+### 66. Lo que se apartó del diseño previo y de su crítica, y los límites
+
+El diseño se escribió antes que el código, y otro agente lo criticó. Casi todo lo de los dos está arriba.
+
+- **El máximo de la barra**, 480 px, lo pedía la crítica y se puso en la revisión del código. Con los agentes delante la barra se ensancha a propósito, así que el reparto sabe ahora de qué superficie es. Lo que queda:
+  - al arrastrar su borde se ve más ancha hasta que se suelta, y al cambiar el tamaño de una ventana ancha puede verse así un fotograma, como con el mínimo;
+  - si a su lado hay dos zonas o más, soltarla más allá del máximo cambia lo que se reparten entre ellas. En las de fábrica solo hay una.
+- **Los dibujos del selector reparten por los pesos**, sin el mínimo ni el máximo de la barra: en una guardada con la barra más ancha de 480 px se ve más ancha de lo que saldrá.
+- **La frase de debajo del título se quitó**, como pedía la crítica: decía que las dos tienen lo mismo, y con una disposición guardada puede no ser verdad.
+- **Si se cambia el atajo de la paleta con el selector abierto**, el pie sigue diciendo el de antes.
+- **En X11 GPUI no dice que una tecla se repite**: un Intro apretado desde antes de abrir podría elegir.
+- **Con los agentes delante y sin ninguna sesión**, lo primero que se ve es «Nueva sesión», que abre el cuadro de P46 (nota 0014, punto 45).
+
+### 67. Lo que se probó y lo que no
+
+- **Los tests ya no usan las de fábrica como ejemplo.** Llevan las suyas, con un panel de cada tipo (`three`, en `src/testing.rs`), y los que sí van de las de fábrica sacan lo esperado de `tg_types::preset`. Pasan igual con las de antes y con las de ahora: así cambiarlas en `tg-types` no toca este crate.
+- **26 tests más**, 12 de ellos del selector: el teclado, el ratón, la señalada, los dibujos comparados con la disposición, lo que oye un lector, los colores en los dos modos, también los de los textos, el movimiento y su falta, lo que mide en tres ventanas, que donde no cabe se desplaza, y que quieto no pinta nada.
+- **78 cambios a propósito** en `tg-types`, `tg-shell` y `tg-app`, en una copia y de uno en uno: 70 se notaron. De los otros ocho, dos enseñaron que sobraba una línea, que se ha quitado; cuatro llevaron a un test o a afinar uno, y ya se notan; y dos no los nota ninguno, porque dan lo mismo: dónde se mira si cabe un terminal nuevo, y avisar de que ha cambiado lo de dentro de la ventana, que GPUI repinta ya al cambiar el foco *[deducido]*.
+- **Otros 19 después de la revisión**, en el máximo de la barra y en lo que ningún test notaba: 18 se notan. En dos de ellos los tests no acaban, porque la disposición se vuelve a poner sin parar *[deducido del código y de que el proceso no deja de crecer]*. El que no se nota es quitar el fondo de la ventana vacía, y da lo mismo: debajo está el de la raíz de GPUI Kit, del mismo color.
+- **Con el código como está, eso no pasa**: lo que se le da al dock es lo que después se espera de él en 400 disposiciones, las de fábrica y al azar, con las tres superficies, cinco escalas y 480 anchos de ventana *[medido con un test que no se ha dejado, porque tarda 18 segundos]*.
+- **Se ha visto pintado en un archivo**, en los dos modos, a 1280 × 800 y a 640 × 480, con las disposiciones de fábrica y con las de antes guardadas: con el pintor sin ventana de `gpui-pre-wgpu`, que es el de Linux, en una copia y en Windows.
+- **Clippy pasa para Linux y macOS** (`x86_64-unknown-linux-gnu` y `aarch64-apple-darwin`) con la receta de la nota 0003 (paquete P15) y lo que añade la 0011, sin bajar nada, en `tg-types`, `tg-shell` y `tg-app`. Allí no se ha ejecutado nada: falta el CI.
+
+Lo que hay que mirar en una ventana, en P50:
+
+1. El selector en los dos modos, y si se entiende que la señalada es la que elige Intro.
+2. Que al elegir no parpadea nada, con el ratón y con el teclado, y que se puede escribir en el terminal sin hacer clic.
+3. Abrir la app con Intro desde el explorador, y dejarlo apretado.
+4. Un lector de pantalla: si dice el pie, que va en el grupo, y si se entiende la del editor.
+5. Con los agentes delante, «Nuevo terminal» y `exit`.
+
+**Iteraciones**: 3. Dos al diseñarlo, por el reparto de los dibujos y por el texto del pie, y una al escribirlo, por la crítica: los dibujos de lo que hay guardado, y la frase que sobraba.

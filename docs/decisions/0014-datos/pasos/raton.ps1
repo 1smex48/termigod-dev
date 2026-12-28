@@ -1,6 +1,7 @@
 # Ratón, barra, selección, portapapeles, enlaces y programas que piden el ratón. Usa el
 # portapapeles del usuario y se lo devuelve (`Use-Clipboard`). Las coordenadas son de la
-# ventana de serie con la escala 1,25 y la disposición de fábrica: terminal de 298 a 1128.
+# ventana de serie con la escala 1,25 y la disposición de antes: terminal de 298 a 1128.
+$prepare = { Set-OldLayout }
 $test = {
     Use-Clipboard {
         $clip = [System.Windows.Forms.Clipboard]

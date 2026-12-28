@@ -127,7 +127,7 @@ La barra es un grupo con una lista; cada fila, una opción con su nombre, su sit
 ### 10. Límites
 
 - **La barra es otro suscriptor del núcleo**, y cada uno cuesta otro juego de fotogramas por terminal (nota 0010, punto 12). Sin medir: es de P50.
-- **De fábrica la barra ocupa el 18 % de la ventana**, 230 px en una de 1.280, y no los 260 del documento. Es de P47, que toca esas disposiciones.
+- **De fábrica la barra ocupa el 18 % de la ventana**, 230 px en una de 1.280, y no los 260 del documento. **Resuelto en P47**: ahí mide ya 260 (nota 0013, punto 62).
 - **Pasada la medianoche**, «desde 14:32» sigue así hasta que algo repinte.
 - **Un aviso larguísimo**, que pase de seis décimas partes de la barra, solo se desplaza con el ratón. Un lector lo oye entero.
 - **Si se cae quien las lleva, no se sabe si sus agentes siguen**, y la barra no lo dice más que con «sin noticias». El aviso de la ventana sale además del de la barra.
