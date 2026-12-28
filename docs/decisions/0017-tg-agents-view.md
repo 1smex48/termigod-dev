@@ -351,4 +351,10 @@ El aviso se ha comprobado preguntándole a Windows los que tiene de la app (`Toa
 - **Con agentes de verdad**, todo: los estados que cuentan, reanudarlos, y los dos casos con otra cosa trabajando. Pide el permiso del usuario y que tenga la sesión iniciada en ellos.
 - **Ver el aviso en la pantalla y pulsarlo.** Que Windows lo tenga no dice cómo se ve, y que al pulsarlo la ventana pase delante solo está en un test con la plataforma de mentira.
 - **El cuadro del sistema** con el que se elige la carpeta, un lector de pantalla, otras escalas y dos monitores.
-- **Un detalle feo**: en el globo de una sesión, una ruta larga de Windows se parte detrás de «C:». Falta arreglarlo.
+- **Un detalle feo**: en el globo de una sesión, una ruta larga de Windows se partía detrás de «C:». Arreglado el mismo día: punto 27.
+
+## Decisiones (2026-12-28), las rutas que no caben en una línea
+
+Lo decidió un agente por delegación del usuario.
+
+27. **Una ruta de Windows se corta detrás de una barra invertida.** En lo que sale al llegar a una sesión, `C:\…` dejaba `C:` solo al final de una línea, y el último nombre se partía por la mitad. Es la regla de Unicode, que GPUI sigue: no se corta al lado de una barra invertida, y sí detrás de unos dos puntos. Se le dice con dos caracteres que no se ven (`breakable`, en `src/pieces.rs`), solo en lo que se pinta: a un lector de pantalla le va el texto como está. Las rutas de Linux y de macOS ya se cortaban bien. Se ve con el guion `rotulo` de `0014-datos`.

@@ -20,7 +20,7 @@ use tg_ui::names::{one_line, quoted};
 use tg_ui::{SessionStatus, Theme, Tone, motion, sizes};
 
 use super::{AgentsView, LIST_PADDING};
-use crate::pieces::{own_button, ringed_inside, text_like};
+use crate::pieces::{breakable, own_button, ringed_inside, text_like};
 use crate::rows::{Fold, FolderRow, Part, Row, RowId, SessionRow, Told, told, told_folder};
 
 /// Lo que se le deja a un nombre antes de quitar lo que lleva al lado. Con esto, en una barra de
@@ -335,7 +335,7 @@ impl AgentsView {
 
 /// Lo que sale al pasar el ratón, una cosa por línea.
 pub(super) fn tip_lines(lines: &[String]) -> Div {
-    let lines = lines.iter().cloned().map(|line| div().child(line));
+    let lines = lines.iter().map(|line| div().child(breakable(line)));
     div().flex().flex_col().children(lines)
 }
 
@@ -404,7 +404,7 @@ fn project(path: &Path, name: &SharedString, cx: &Context<AgentsView>) -> Statef
         .px(sizes::ROW_PADDING_X)
         .child(line)
         .tooltip_show_delay(motion::DELAY_TOOLTIP)
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(breakable(&tip)).build(window, cx))
 }
 
 /// Lo que marca la fila elegida: con foco, el relleno granate y su barra; sin él, el fondo de la

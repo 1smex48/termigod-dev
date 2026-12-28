@@ -19,6 +19,7 @@ pwsh docs/decisions/0014-datos/guion.ps1 -Steps terminales
 | `sesiones` | Tres sesiones a la vez en tres ramas, matar la app y volver a abrirla, y contestar a las que esperan | 50 s |
 | `sesion-trabajando` | Los renders y la CPU con una sesión trabajando que no escribe nada, y cerrar con ella en marcha | 110 s |
 | `avisos` | El anillo del panel que espera y el aviso de Windows, preguntándole a él | 30 s |
+| `rotulo` | Lo que sale al llegar a una sesión con el teclado o con el ratón, su menú y el cuadro de crear otra | 25 s |
 
 Acaba con 0 si todo sale bien, con 1 si algo falla y con 3 si no ha empezado. Lo que no se puede comprobar solo queda en las capturas, en `target/ventana/<pasos>/`, junto a `perf.log`.
 
@@ -30,7 +31,7 @@ Acaba con 0 si todo sale bien, con 1 si algo falla y con 3 si no ha empezado. Lo
 - Las coordenadas de `raton` y de `paleta` son las de la ventana de serie con la escala 1,25 y la disposición de fábrica de antes del 2026-12-27, que esos dos dejan guardada antes de abrir (`Set-OldLayout`). Los demás se abren con la de fábrica.
 - Todos se abren con la pantalla principal ya elegida, para que no salga el selector. `selector` es la excepción.
 
-Los tres últimos usan `fake-agent` en el lugar de los agentes (`reparto.ps1`), con un repositorio propio y sin ninguna cuenta. Lo tiene que haber compilado antes algún test, como los de `tg-app`. Sus programas van en `termigod-reparto-…`, en la carpeta temporal, y los quita el guion siguiente.
+Los cuatro últimos usan `fake-agent` en el lugar de los agentes (`reparto.ps1`), con un repositorio propio y sin ninguna cuenta. Lo tiene que haber compilado antes algún test, como los de `tg-app`. Sus programas van en `termigod-reparto-…`, en la carpeta temporal, y los quita el guion siguiente.
 
 **Lo que no prueban:** un teclado y un ratón físicos, otras escalas, dos monitores, lo que tarda una tecla en verse y la CPU en reposo. Lo último es del paquete P28.
 

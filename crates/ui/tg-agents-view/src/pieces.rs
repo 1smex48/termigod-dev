@@ -73,9 +73,34 @@ pub(crate) fn text_like(element: Div, size: TextSize) -> Div {
         .font_weight(size.weight)
 }
 
+/// El texto, para pintarlo: una ruta de Windows que no quepa en una línea se corta detrás de una
+/// barra invertida, y no detrás de la unidad ni en mitad de un nombre.
+///
+/// Unicode no deja cortar al lado de una barra invertida, y sí detrás de los dos puntos: sin esto,
+/// de `C:\carpeta` sale `C:` al final de una línea. Lo dicen dos caracteres que no se ven, así que
+/// es solo para pintar: a un lector de pantalla le va el texto como está.
+pub(crate) fn breakable(text: &str) -> SharedString {
+    /// Aquí no se corta (U+2060, `WORD JOINER`).
+    const TOGETHER: char = '\u{2060}';
+    /// Aquí se puede cortar (U+200B, `ZERO WIDTH SPACE`).
+    const APART: char = '\u{200B}';
+    let mut shown = String::with_capacity(text.len());
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        shown.push(letter);
+        match (letter, letters.peek()) {
+            (':', Some('\\')) => shown.push(TOGETHER),
+            // Las dos con las que empieza la de un servidor van juntas.
+            ('\\', Some(next)) if *next != '\\' => shown.push(APART),
+            _ => {}
+        }
+    }
+    shown.into()
+}
+
 /// Un texto que le llega también a un lector de pantalla.
 pub(crate) fn spoken(id: &'static str, role: Role, text: SharedString) -> Stateful<Div> {
-    let element = div().id(id).role(role).child(text.clone());
+    let element = div().id(id).role(role).child(breakable(&text));
     // El nombre de una etiqueta es su valor: `aria_label` no se leería.
     if role == Role::Label {
         element.aria_value(text)
@@ -203,6 +228,23 @@ pub(crate) fn agents_note(agents: &[FoundAgent]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn una_ruta_se_corta_por_sus_barras() {
+        for (text, expected) in [
+            (r"Carpeta C:\uno\dos tres", r"Carpeta C:~\|uno\|dos tres"),
+            (r"\\servidor\uno", r"\\|servidor\|uno"),
+            (r"C:\", r"C:~\"),
+            ("/uno/dos: tres", "/uno/dos: tres"),
+            ("termigod/arreglar", "termigod/arreglar"),
+            ("", ""),
+        ] {
+            let shown = breakable(text)
+                .replace('\u{2060}', "~")
+                .replace('\u{200B}', "|");
+            assert_eq!(shown, expected);
+        }
+    }
 
     #[test]
     fn lo_que_dice_el_nucleo_es_una_frase() {

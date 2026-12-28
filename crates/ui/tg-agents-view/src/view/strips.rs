@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName;
 use tg_ui::{Theme, Tone, motion, sizes};
 
 use super::{AgentsView, Asked};
-use crate::pieces::{news_line, ringed, spoken, text_like};
+use crate::pieces::{breakable, news_line, ringed, spoken, text_like};
 use crate::rows::Notice;
 
 /// Lo que puede ocupar una pregunta, o los avisos, del alto de la barra: con más, su texto se
@@ -217,7 +217,7 @@ pub(super) fn question_strip(
         .gap_1()
         .min_h_0()
         .overflow_y_scroll()
-        .child(asked.words.question.clone())
+        .child(breakable(&asked.words.question))
         .children(losses);
     let answers = std::iter::zip(&asked.words.answers, &asked.focuses);
     let answers = answers
