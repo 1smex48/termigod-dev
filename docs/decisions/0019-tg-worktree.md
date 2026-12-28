@@ -161,3 +161,11 @@ Lo de esta sección lo decidió también un agente por delegación del usuario. 
 - **El del clon parcial** (`si_git_falla_a_medias_solo_queda_la_rama`, en macOS): la promesa del punto 1, que los archivos que faltan no se piden al remoto, se cumple con cualquier git desde el 2.38. Lo que no se cumplía era que al clon del test le faltaran. Está en la nota 0018, en la sección de este mismo día.
 - **Sin comprobar**: el guion que se queda parado se ha probado en Git Bash, y los tests que lo usan solo se compilan aquí para Linux y macOS. Lo confirmó el CI ese mismo día *[ejecución 52131328747]*.
 - **Otro que fallaba solo a veces en macOS**, `lo_que_cambia_despues_de_verlo_vuelve_a_pararlo`: no se perdía nada. Tras cada commit, git deja en marcha su mantenimiento (`git maintenance run --auto --detach`), que crea y borra `objects/maintenance.lock`; el test compara la carpeta entera antes y después, y lo pilló a medias *[visto en el registro]*. El git con el que los tests preparan sus repositorios lo lleva ahora apagado, aquí, en `tg-git` y en `tg-sessions`. Termigod no hace commits.
+
+## Decisiones (2026-12-28), acabar de crear también va por turnos
+
+Lo decidió un agente por delegación del usuario. Un test de `tg-core` falló una vez en Windows, y tenía razón: `matar_la_app_sin_haberles_escrito_nada_y_abrir_otra`, que crea tres sesiones a la vez. Una no se creó: `failed to read '.git/worktrees/mi-tarea/locked': No such file or directory`.
+
+Crear y quitar van por turnos en cada repositorio, pero lo último que se hace al crear, quitarle el bloqueo, quedaba fuera. Borra un archivo que `git worktree add` lee de todos los demás, y si falta justo entonces, git no crea el suyo. Ahora también espera su turno. El test `al_acabar_se_espera_a_la_otra_app` lo repite siempre.
+
+Un git que lance el usuario o un agente en ese instante no pide turno, y puede encontrarse con lo mismo. El suyo falla sin haber hecho nada, y basta con repetirlo.

@@ -195,6 +195,35 @@ fn se_puede_parar() {
     removed.remove(&created.id, &RemoveMode::Safe).unwrap();
 }
 
+/// Acabar de crear una borra un archivo que git lee al crear otra: también va por turnos.
+#[test]
+fn al_acabar_se_espera_a_la_otra_app() {
+    let endless = Endless::new(vec![Order::Child { detached: false }, Order::Hang]);
+    let repo = endless.sandbox.repo();
+    let worktrees = endless.worktrees(PrepareLimits::default());
+    let stop = AtomicBool::new(false);
+    let locked = repo.join(".git/worktrees/x/locked");
+    thread::scope(|scope| {
+        let creating = scope.spawn(|| create(&worktrees, &repo, ORDER, &stop));
+        let start = Instant::now();
+        while !endless.has_started() {
+            assert!(start.elapsed() < LIMIT && !creating.is_finished());
+            thread::sleep(Duration::from_millis(20));
+        }
+        let listed = endless.sandbox.worktrees().list(&repo).unwrap();
+        let container = listed[0].id.path.parent().unwrap().file_name().unwrap();
+        let turn = endless.sandbox.root().join(".uso").join(container);
+        let turn = fs::File::open(turn).unwrap();
+        turn.lock().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(700));
+        assert!(locked.exists() && !creating.is_finished());
+        turn.unlock().unwrap();
+        creating.join().unwrap();
+    });
+    assert!(!locked.exists());
+}
+
 #[test]
 fn tiene_un_plazo_y_un_tope() {
     let endless = Endless::new(vec![Order::Write("algo".into()), Order::Hang]);

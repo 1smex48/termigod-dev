@@ -167,8 +167,11 @@ impl Worktrees {
             .filter(|order| !order.trim().is_empty());
         let prepared = order.map(|order| prepare::run(order, path, &self.env, self.limits, stop));
 
-        // Hasta aquí, si la app muere, se sabe que está a medias.
+        // Hasta aquí, si la app muere, se sabe que está a medias. Con el turno: borra un archivo
+        // que git lee de todos los demás al crear otro, y si le falta a mitad, no lo crea.
+        let turn = in_use::turn(&spot.place, &spot.repository)?;
         self.git.unlock_worktree(&repo, path)?;
+        drop(turn);
         Ok(Created {
             branch: spot.branch,
             commit,
