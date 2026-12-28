@@ -1,12 +1,12 @@
 //! Los tests de `.github/workflows/nightly.yml`. No hay nada más: lo que hacen sus
-//! trabajos está en `mutants`, en `gpui_canary` y en el binario `vt-fuzz`.
+//! trabajos está en `mutants`, en `gpui_canary`, en `first_screens` y en el binario `vt-fuzz`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 
 use crate::testing::TempFolder;
-use crate::{tools, workspace_root};
+use crate::{first_screens, tools, workspace_root};
 
 fn workflow() -> String {
     fs::read_to_string(workspace_root().join(".github/workflows/nightly.yml")).unwrap()
@@ -49,13 +49,14 @@ fn solo_se_lanza_a_mano_y_cada_trabajo_se_puede_lanzar_suelto() {
     let jobs = jobs(&text);
     let names: Vec<&str> = jobs.keys().copied().collect();
     let expected = [
+        "agentes",
         "canario-aviso",
         "canario-gpui",
         "entrada-aleatoria",
         "mutantes",
     ];
     assert_eq!(names, expected);
-    let options = "        options: [todos, entrada-aleatoria, mutantes, canario-gpui]";
+    let options = "        options: [todos, entrada-aleatoria, mutantes, canario-gpui, agentes]";
     assert!(on.contains(&options), "{on:?}");
     for (name, lines) in &jobs {
         let has = |start: &str| lines.iter().any(|line| line.starts_with(start));
@@ -152,6 +153,12 @@ fn un_fallo_se_ve_y_el_aviso_sale_solo_si_lo_hay() {
         ["always() && needs.canario-gpui.outputs.informe != ''"]
     );
 
+    let not_windows = "runner.os != 'Windows'";
+    assert_eq!(
+        conditions("agentes"),
+        [&own("agentes"), not_windows, not_windows, "always()"]
+    );
+
     // Con una tubería, un paso de Linux falla por lo que hay delante solo si pide
     // `shell: bash`, que pone `pipefail`.
     let mut piped = Vec::new();
@@ -185,17 +192,32 @@ fn instala_las_versiones_de_xtask_y_lanza_el_binario_ya_compilado() {
     let jobs = jobs(&text);
     let tool = |tool: &tools::Tool| format!("{}@{}", tool.package, tool.version);
     let (mutants, nextest) = (tool(&tools::MUTANTS), tool(&tools::NEXTEST));
-    for (job, tools, command) in [
-        ("entrada-aleatoria", None, "vt-fuzz --minutes 30"),
+    // La de Linux y macOS se compila, y las de Windows se bajan.
+    let (ghostty, windows) = ("build-ghostty", "fetch-native");
+    for (job, tools, natives, command) in [
+        (
+            "entrada-aleatoria",
+            None,
+            &[ghostty][..],
+            "vt-fuzz --minutes 30",
+        ),
         (
             "mutantes",
             Some(format!("{mutants},{nextest}")),
+            &[ghostty],
             "mutants ${{ github.run_number }} 60 target/mutantes.md",
         ),
         (
             "canario-gpui",
             Some(nextest),
+            &[windows],
             "gpui-canary target/canario-gpui.md",
+        ),
+        (
+            "agentes",
+            None,
+            &[windows, ghostty],
+            "first-screens target/agentes.md",
         ),
     ] {
         let lines = &jobs[job];
@@ -210,14 +232,16 @@ fn instala_las_versiones_de_xtask_y_lanza_el_binario_ya_compilado() {
             position("fallback: none").is_some(),
             "{job}"
         );
-        // La biblioteca nativa, antes de lo que la usa; en Windows es la que se baja.
-        let native = position("xtask build-ghostty").or(position("xtask fetch-native"));
+        // Las bibliotecas nativas, antes de lo que las usa.
         let build = position("run: cargo build --locked --package xtask");
         let run = position(&format!("./target/debug/xtask {command}"));
-        assert!(
-            build.is_some() && build < native && native < run,
-            "{job}: {lines:#?}"
-        );
+        for native in natives {
+            let native = position(&format!("run: ./target/debug/xtask {native}"));
+            assert!(
+                build.is_some() && build < native && native < run,
+                "{job}: {lines:#?}"
+            );
+        }
         assert!(position("cargo run").is_none(), "{job}");
     }
     // El tope del trabajo deja sitio para lo que dura y para prepararlo.
@@ -230,6 +254,61 @@ fn instala_las_versiones_de_xtask_y_lanza_el_binario_ya_compilado() {
             "{job}"
         );
     }
+}
+
+/// Ejecuta tres programas de fuera: no se le da nada que pudieran usar ni estropear. Qué versión
+/// de cada uno se baja lo dice solo `first_screens.rs`.
+#[test]
+fn los_agentes_van_sin_cuenta_en_los_tres_sistemas_y_no_dejan_nada() {
+    let text = workflow();
+    let lines = &jobs(&text)["agentes"];
+    let has = |part: &str| lines.iter().any(|line| line.contains(part));
+    // Uno por cada sistema del que hay paquete, y que uno falle no para a los demás.
+    let os = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("        os: ["));
+    let os: Vec<&str> = os.unwrap().trim_end_matches(']').split(", ").collect();
+    // Cada runner con su arquitectura: `ubuntu-24.04-arm` y `macos-15-intel` son otras, y para
+    // ellas no hay paquete.
+    let runners = [
+        ("windows-2025", ("windows", "x86_64")),
+        ("ubuntu-24.04", ("linux", "x86_64")),
+        ("macos-15", ("macos", "aarch64")),
+    ];
+    assert_eq!(os, runners.map(|(runner, _)| runner));
+    assert_eq!(runners.map(|(_, system)| system), first_screens::SYSTEMS);
+    assert!(has("      fail-fast: false"), "{lines:#?}");
+    // Ni una variable más, ni otra forma de instalarlos, ni una versión que se quede vieja.
+    for part in [
+        " env:", "npm", "npx", "curl", "claude", "codex", "opencode", "KEY", "TOKEN",
+    ] {
+        assert!(!has(part), "{part}: {lines:#?}");
+    }
+    // Lo que se guarde después de ejecutarlos lo leería el CI: la caché solo se recupera.
+    assert!(has("uses: actions/cache/restore@"), "{lines:#?}");
+    for part in ["actions/cache@", "rust-cache@", "upload-artifact@"] {
+        assert!(!has(part), "{part}: {lines:#?}");
+    }
+    let steps = steps(lines);
+    // Las bibliotecas de Windows se bajan también en Windows: ese paso no lleva condición.
+    let runs = |step: &&Vec<&str>| step.iter().any(|line| line.contains("xtask fetch-native"));
+    let windows = steps.iter().find(runs).unwrap();
+    assert!(
+        !windows.iter().any(|line| line.contains(" if: ")),
+        "{windows:#?}"
+    );
+    // Detrás de ellos solo queda enseñar el resumen, y si se cuelgan da tiempo a enseñarlo.
+    let [.., launch, show] = &steps[..] else {
+        panic!("{steps:#?}");
+    };
+    assert!(launch.contains(&"        run: ./target/debug/xtask first-screens target/agentes.md"));
+    assert_eq!(show[1], "        if: always()");
+    let minutes = |lines: &[&str], start: &str| -> u32 {
+        let limit = lines.iter().find_map(|line| line.strip_prefix(start));
+        limit.unwrap().parse().unwrap()
+    };
+    let step = minutes(launch, "        timeout-minutes: ");
+    assert!(step + 10 < minutes(lines, "    timeout-minutes: "));
 }
 
 /// El guion que da el aviso.

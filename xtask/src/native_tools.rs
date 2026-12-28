@@ -310,6 +310,8 @@ pub fn allowed_url(url: &str) -> Result<(), String> {
 /// `Ok` si `url` es una dirección que se puede pedir a uno de `hosts`: HTTPS,
 /// uno de esos hosts escrito tal cual, y una ruta hecha solo de letras ASCII,
 /// cifras, `.`, `_`, `-` y `/`, sin tramos vacíos ni hechos de puntos.
+/// Un tramo puede empezar además por `@`, como el ámbito de un paquete en el
+/// registro de npm (`first_screens.rs`).
 ///
 /// Queda fuera todo lo demás que cabe en una dirección: otro protocolo, un
 /// puerto, un usuario delante del host (`https://host-bueno@otro/`), una
@@ -327,18 +329,19 @@ pub fn allowed_url_in(url: &str, hosts: &[&str]) -> Result<(), String> {
         let names: Vec<String> = hosts.iter().map(|host| format!("`{host}`")).collect();
         return refuse(&format!("solo se descarga de {}", names.join(" y de ")));
     }
-    let plain = |character: char| {
-        character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-' | '/')
+    let plain =
+        |character: char| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
+    let parts = || {
+        let parts = path.split('/');
+        parts.map(|part| part.strip_prefix('@').unwrap_or(part))
     };
-    if !path.chars().all(plain) {
+    if !parts().all(|part| part.chars().all(plain)) {
         return refuse(
-            "la ruta lleva un carácter que no es letra ASCII, cifra, `.`, `_`, `-` o `/`",
+            "la ruta lleva un carácter que no es letra ASCII, cifra, `.`, `_`, `-` o `/`, ni una \
+             `@` al principio de un tramo",
         );
     }
-    if path
-        .split('/')
-        .any(|part| part.chars().all(|character| character == '.'))
-    {
+    if parts().any(|part| part.chars().all(|character| character == '.')) {
         return refuse("la ruta lleva un tramo vacío o hecho de puntos");
     }
     Ok(())
@@ -1022,6 +1025,7 @@ mod tests {
             "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg",
             "https://release.files.ghostty.org/libghostty-vt/1.0.2/ghostty-vt-1.0.2-x86_64-windows-gnu.zip",
             "https://api.nuget.org/a",
+            "https://api.nuget.org/@a/b-c/-/b-c-1.0.0.tgz",
         ] {
             assert_eq!(allowed_url(url), Ok(()), "{url}");
         }
@@ -1099,6 +1103,11 @@ mod tests {
             "https://api.nuget.org/a b",
             "https://api.nuget.org/a\\b",
             "https://api.nuget.org/a@b",
+            "https://api.nuget.org/@",
+            "https://api.nuget.org/@/a",
+            "https://api.nuget.org/@../a",
+            "https://api.nuget.org/@@a/b",
+            "https://api.nuget.org/@a@b/c",
             "https://api.nuget.org/a:b",
             "https://api.nuget.org/añ",
             "https://api.nuget.org/a\nb",

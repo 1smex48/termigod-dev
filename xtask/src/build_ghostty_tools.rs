@@ -88,16 +88,11 @@ impl BuildTools for SystemBuildTools {
     }
 
     fn tar_list(&mut self, archive: &Path) -> Result<TarListing, String> {
-        let names = run_captured(&mut tar_command("-tf", archive), "listar Zig")?;
-        let verbose = run_captured(&mut tar_command("-tvf", archive), "listar Zig")?;
-        Ok(TarListing {
-            names: names.lines().map(str::to_owned).collect(),
-            verbose: verbose.lines().map(str::to_owned).collect(),
-        })
+        tar_list(archive, "Zig")
     }
 
     fn tar_extract(&mut self, archive: &Path, into: &Path) -> Result<(), String> {
-        run_captured(&mut tar_extract_command(archive, into), "sacar Zig").map(drop)
+        tar_extract(archive, into, "Zig")
     }
 
     fn zig_version(&mut self, zig: &Path) -> Result<String, String> {
@@ -188,6 +183,25 @@ fn clean_environment(
             command.env_remove(name);
         }
     }
+}
+
+/// Lo que dice `tar` de las entradas de `archive`, que lleva `what`. Lo usa también
+/// `first_screens.rs`.
+pub fn tar_list(archive: &Path, what: &str) -> Result<TarListing, String> {
+    let task = format!("listar {what}");
+    let names = run_captured(&mut tar_command("-tf", archive), &task)?;
+    let verbose = run_captured(&mut tar_command("-tvf", archive), &task)?;
+    Ok(TarListing {
+        names: names.lines().map(str::to_owned).collect(),
+        verbose: verbose.lines().map(str::to_owned).collect(),
+    })
+}
+
+/// Saca en `into` todo lo que lleva `archive`, que es `what`. Antes hay que haberlo mirado con
+/// `build_ghostty::check_tar`.
+pub fn tar_extract(archive: &Path, into: &Path, what: &str) -> Result<(), String> {
+    let task = format!("sacar {what}");
+    run_captured(&mut tar_extract_command(archive, into), &task).map(drop)
 }
 
 /// `tar <mode> <archive>`, con `LC_ALL=C` y sin opciones del entorno.

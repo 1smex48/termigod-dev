@@ -16,6 +16,7 @@ mod cargo_config;
 mod clippy_config;
 mod deny_config;
 mod dist;
+mod first_screens;
 mod gpui_canary;
 mod hashes;
 mod icon;
@@ -147,6 +148,12 @@ Comandos:
                                  repite con las versiones fijadas: si con ellas acaba bien,
                                  escribe en INFORME qué; si no, no se lo achaca a las nuevas.
                                  Necesita red. `check` no lo ejecuta.
+  first-screens RESUMEN          Solo en un CI: baja Claude Code, Codex y opencode, en las
+                                 versiones fijadas y comprobados con su resumen, y lanza cada
+                                 uno dentro del terminal de Termigod, sin ventana y sin
+                                 ninguna cuenta, hasta su primera pantalla. No les contesta.
+                                 Escribe en RESUMEN cómo le ha ido a cada uno, y acaba mal si
+                                 falla alguno. Necesita red. `check` no lo ejecuta.
   help                           Muestra esta ayuda.
 ";
 
@@ -189,8 +196,8 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
 
 /// Como `run`, con el `cargo` y la raíz del workspace que usan `vt-suite`,
 /// `vt-fuzz`, `agent-smoke` y `bench`, y lo que vale la variable `CI`, que miran
-/// `agent-smoke`, `mutants` y `gpui-canary`: un test les da los de un proyecto de mentira. Los demás
-/// comandos no los miran.
+/// `agent-smoke`, `mutants`, `gpui-canary` y `first-screens`: un test les da los de un proyecto de
+/// mentira. Los demás comandos no los miran.
 fn run_in(
     args: &[OsString],
     cargo: Command,
@@ -219,6 +226,7 @@ fn run_in(
         Some("installer") => installer::run(root, rest),
         Some("mutants") => mutants::run(&cargo_program(), root, rest, ci),
         Some("gpui-canary") => gpui_canary::run(&cargo_program(), root, rest, ci),
+        Some("first-screens") => first_screens::run(cargo, root, rest, ci),
         Some("help" | "--help" | "-h") => {
             print!("{USAGE}");
             Ok(())
@@ -588,11 +596,14 @@ mod tests {
         let mut installer = actions_of("installer.yml");
         installer.retain(|action| !ci.contains(action));
         assert!(installer.is_empty(), "{installer:?}");
-        // Los trabajos nocturnos añaden una, con la que se guarda la lista de mutantes.
+        // Los trabajos nocturnos añaden una, con la que se guarda la lista de mutantes, y la mitad
+        // de otra de las del CI, la que recupera una caché sin guardarla después.
         let mut nightly = actions_of("nightly.yml");
         nightly.retain(|action| !ci.contains(action));
-        assert_eq!(nightly.len(), 1, "{nightly:?}");
+        assert_eq!(nightly.len(), 2, "{nightly:?}");
         assert!(nightly[0].starts_with("actions/upload-artifact@"));
+        let whole = nightly[1].replace("actions/cache/restore@", "actions/cache@");
+        assert!(ci.contains(&whole) && whole != nightly[1], "{nightly:?}");
     }
 
     /// Los workflows de un repositorio público los lanza el PR de cualquiera, y lo que dejan lo
@@ -863,7 +874,8 @@ mod tests {
         assert_eq!(mentions.count(), 1);
     }
 
-    /// `agent-smoke` usa la cuenta de quien lo lanza: solo se lanza a mano.
+    /// `agent-smoke` usa la cuenta de quien lo lanza: solo se lanza a mano. Sin ninguna, lo lanza
+    /// `first-screens`.
     #[test]
     fn ni_check_ni_ningun_workflow_nombran_agent_smoke() {
         let check = include_str!("main.rs")
@@ -1171,8 +1183,13 @@ mod tests {
             ),
             (
                 "  gpui-canary INFORME ",
-                "  help ",
+                "  first-screens ",
                 ["Solo en un CI", "Cargo.lock", "crates/bins"],
+            ),
+            (
+                "  first-screens RESUMEN ",
+                "  help ",
+                ["Solo en un CI", "sin ninguna cuenta", "No les contesta"],
             ),
         ] {
             let lines = USAGE.lines().skip_while(|line| !line.starts_with(start));

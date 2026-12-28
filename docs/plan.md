@@ -365,7 +365,7 @@ Es lo que hace seguro que casi todo el Rust lo escriban agentes de IA.
 
 - Runners: windows-2025, windows-2022 (ConPTY más antiguo, que la máquina de desarrollo nunca ejercita; es la build 20348, anterior a la soportada, y los tests de `tg-pty` darán ahí el primer dato), macos-15 arm64, ubuntu-24.04. Los cuatro, en cada subida a un PR y en `main`, desde que el repositorio es público, el 2026-12-27 (nota 0001).
 - Bloqueante: formato, clippy con avisos como errores, `cargo-deny` (licencias y avisos de seguridad), comprobación de capas, nextest, vt-suite, benchmarks deterministas por recuento de instrucciones (`cargo xtask bench --quick`: las cuenta solo en Linux, con cachegrind; en Windows y macOS comprueba que cada benchmark funciona).
-- Nocturno: humo con agentes reales, mutantes y un canario que compila contra las versiones más nuevas de los cuatro crates de GPUI que se fijan y del crate de ACP y avisa si falla (en el resumen de la ejecución, porque las incidencias del repositorio están apagadas). Los mutantes y el canario de GPUI están escritos desde el 2026-12-26, en `nightly.yml`, que todavía se lanza a mano; el del crate de ACP llega con él, en el hito 2.
+- Nocturno: humo con agentes reales, mutantes y un canario que compila contra las versiones más nuevas de los cuatro crates de GPUI que se fijan y del crate de ACP y avisa si falla (en el resumen de la ejecución, porque las incidencias del repositorio están apagadas). Los mutantes y el canario de GPUI están escritos desde el 2026-12-26, y el humo con los agentes, sin cuenta, desde el 2026-12-28 (nota 0015), en `nightly.yml`, que todavía se lanza a mano; el del crate de ACP llega con él, en el hito 2.
 
 **Versiones fijadas y actualizaciones**:
 

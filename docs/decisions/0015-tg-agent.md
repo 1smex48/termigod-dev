@@ -438,3 +438,89 @@ Lo de esta sección lo decidió también un agente por delegación del usuario.
 - **Ahora los guiones los reparte `fake-agent`**: `TG_FAKE_AGENT_SCRIPT` puede ser una carpeta con `0.txt`, `1.txt` y así, y cada arranque se queda con el suyo. No hay nada que llegue tarde, y vale para todos los tests de `agent-smoke` que lanzan más de uno.
 - **Un test más dependía de lo cargada que estuviera la máquina**, y falló en macOS una vez de dos: `si_algo_tapa_lo_tecleado_no_pulsa_intro`. Si el diálogo tarda menos en salir que `agent-smoke` en mirar si se ve la última letra, lo que echa de menos es el sitio donde se escribe, y lo dice con otra frase. En los dos casos hace lo que debe, que es no pulsar Intro. El test admite las dos con Claude Code, que es de quien se sabe dónde se escribe; quitándole la espera sale en Windows el mismo fallo *[medido]*.
 - **`fake-agent` espera, antes de salir, a que lean lo que ha escrito**, cinco segundos como mucho. En macOS, si nadie lee mientras un programa cierra el terminal, el sistema tira lo que quedaba (nota 0003), y con el runner cargado se perdió entero lo de un guion que solo decía su número y acababa: `soltar_el_anfitrion_no_deja_ningun_programa_ni_ningun_hilo`, en `tg-term`, se agotó esperándolo. Se arregla en un solo sitio para todos los tests que lo usan. Con un programa de verdad puede pasar igual, si la app pasa ese tiempo sin leer.
+
+## Decisiones (2026-12-28), paquete P49
+
+El humo nocturno con los agentes de verdad: el trabajo `agentes` de `nightly.yml` baja Claude Code, Codex y opencode en una versión fijada y los lanza dentro del terminal de Termigod, sin ventana y **sin ninguna cuenta**, hasta su primera pantalla. Sirve para enterarse de que una versión nuestra ya no los abre, no los pinta o no los cierra. Lo decidió un agente por delegación del usuario.
+
+**Con los de verdad no ha corrido todavía.** Quien escribió esto no ha bajado, instalado ni lanzado ninguno: ha leído las fichas del registro de npm, la documentación y el código público. La primera ejecución puede fallar por lo que está marcado como *[deducido]*, y entonces lo que hay que corregir es eso.
+
+### 1. Dos piezas
+
+| Pieza | Qué hace |
+|---|---|
+| `agent-smoke --first-screen` | Lanza un agente sin cuenta, espera su primera pantalla, lo cierra y dice cómo ha ido |
+| `cargo xtask first-screens RESUMEN` | Baja los tres, los comprueba, lanza cada uno con lo anterior y escribe el resumen |
+
+- **Toca dos crates**, `tg-testkit` y `xtask`: el segundo no puede compilar el núcleo, y ninguna de las dos piezas sirve sin la otra. Es como `vt-fuzz` (P27).
+- **`cargo xtask agent-smoke` sigue igual**, y con `CI` puesta se sigue negando, se le pida lo que se le pida.
+- **Va uno detrás de otro.** Si uno no se puede bajar, no es el fijado, no llega o no se cierra, se apunta y se sigue con el siguiente. El comando acaba mal si falla alguno. El resumen se escribe antes de empezar cada uno y al acabar: si algo corta el trabajo, dice con cuál estaba y cuáles faltan.
+- **Si quien se rompe es `agent-smoke`**, el resumen lo dice, con su código de salida, en vez de dar por motivo lo último que escribió. Lo que explique por qué está en el registro del trabajo.
+
+### 2. Qué se da por bueno
+
+Llegar a una pantalla que se reconozca, que dure un segundo, y que al cerrar no quede ningún proceso.
+
+| Agente | Pantalla | Cómo se reconoce |
+|---|---|---|
+| Claude Code | Elegir el tema, la confianza en la carpeta o iniciar sesión | Por las frases de P25, que son de la 2.1.346. La que se prueba es la 2.1.358, y pueden haber cambiado |
+| Codex | Iniciar sesión, o la confianza en la carpeta | «Sign in with ChatGPT» y «Trust this folder» *[leído, `codex-rs/tui/src/onboarding/auth.rs` y `trust_directory.rs`, etiqueta `rust-v0.180.0`]* |
+| opencode | La principal | Pone «Ask anything» y cuenta que está en reposo *[leído, `packages/tui/src/component/prompt/index.tsx`, etiqueta `v2.6.7`]*. Que sin sesión empiece ahí es *[deducido]*: lo único que se ha visto que abra solo son las novedades de una versión, y en una carpeta de usuario vacía no salen *[leído, `packages/tui/src/app.tsx` y `util/highlights.ts`]* |
+| Los tres | Cuenta con OSC 7501 que espera el inicio de sesión | Por el informe |
+
+- **Lo demás es un fallo**, y dice qué es, o el bulto de siempre si no se reconoce: cuántas filas, rayas y marcas. También un diálogo que se reconoce y no es de esos: si Claude Code preguntara por una clave de API, es que le ha llegado una.
+- **La pantalla principal solo vale en opencode.** Claude Code y Codex no llegan a la suya sin sesión, así que verla es la señal más clara de que les ha llegado una cuenta: el trabajo sale en rojo y no se les pulsa nada. La de Claude Code se reconoce, y lo dice. La de Codex no, a propósito, y sale como algo que no se reconoce: tomar por ella otra cosa sería pulsarle Ctrl+C. La de opencode exige las dos señales por lo mismo.
+- **A un diálogo no se le pulsa nada, tampoco Ctrl+C**, como en los demás modos: se cierra el terminal, y se mira que muera con todo lo que haya lanzado. Aquí no hay nadie por quien contestar y se podría haber hecho una excepción, pero la regla vale más sin ninguna. **Lo que se pierde**: que Claude Code y Codex salgan con los dos Ctrl+C no se prueba aquí. opencode sí, porque llega a la principal.
+- **Con opencode esa regla tiene un límite.** Pinta sus diálogos en una capa encima de lo demás, que se seguiría viendo *[lo segundo, deducido de `packages/tui/src/ui/dialog.tsx`]*, y no se sabe que lleven el pie por el que se reconocen los de los otros dos. Se reconoce el de las novedades, por «What's new in», y es un fallo; es el único que se ha visto que abra solo *[leído con una herramienta que resume cada página, `packages/tui/src/app.tsx` y `component/dialog-highlights.tsx`, etiqueta `v2.6.7`]*. Si otra versión abriera otro y se siguiera viendo «Ask anything», saldría como la principal y recibiría los dos Ctrl+C. No sería la respuesta de nadie, porque ahí no hay ninguna cuenta, pero el resultado diría que ha llegado a donde no ha llegado.
+- **Claude Code puede contar «en reposo» con uno de esos delante** (P38, punto 10), así que no se usa para decidir. Codex cuenta la confianza en la carpeta y no el inicio de sesión *[leído, `terminal_program_status.rs`]*.
+
+### 3. Que no se use con una cuenta
+
+Hay dos cerraduras, y ninguna depende de la otra:
+
+1. **Sin la variable `CI` no se lanza nada**, ni para preguntar la versión. Lo miran las dos piezas, cada una por su lado. Para `agent-smoke` es al revés que en los demás modos: ahí quien se niega con `CI` es `xtask`.
+2. **Aunque la ponga alguien a mano, o el CI tenga una clave, no llega ninguna cuenta.** El agente recibe solo las variables de una lista, las que necesita cualquier programa para arrancar: no se quitan las que se sabe que llevan claves, porque puede haber otras. La carpeta del usuario es una vacía que se borra al acabar, y a su lado hay otra, también vacía, en la que se lanza. Con cambiar `HOME` no bastaba: Codex le pregunta a Windows cuál es la carpeta del usuario, así que se le da `CODEX_HOME`, y con `CLAUDE_CONFIG_DIR` Claude Code tampoco mira en macOS la entrada del llavero de quien lo lanza *[leído, https://code.claude.com/docs/en/authentication.md]*. A opencode se le dan las cuatro `XDG_…`.
+
+De paso, el agente no ve `CI`, y con ella un programa puede pintar de otra forma.
+
+En el workflow no hay ningún secreto ni ninguna variable de más, y un test falla si aparecen. **La caché de libghostty-vt solo se recupera**: guardarla iría al final, después de ejecutar tres programas de fuera, y es la misma que lee el CI.
+
+### 4. Las versiones, y lo que se baja
+
+| Agente | Versión | Paquete de npm |
+|---|---|---|
+| Claude Code | 2.1.358 | `@anthropic-ai/claude-code-SISTEMA` |
+| Codex | 0.180.0 | `@openai/codex`, en la versión `0.180.0-SISTEMA` |
+| opencode | 2.6.7 | `@opencode/cli-SISTEMA` |
+
+- **Son las que se leyeron para las definiciones** de `tg-agent-pty` (P35). Están en un solo sitio, `xtask/src/first_screens.rs`. El workflow no dice ninguna, y un test falla si nombra a un agente. Otro compara el nombre y el programa de cada uno con su definición, y que la versión no sea anterior a la mínima.
+- **`opencode-ai`, el paquete de siempre, es la versión 1**, que la app no reconoce (P38, punto 10). La 2 se publica como `@opencode/cli`.
+- **Se baja el paquete de cada sistema, que lleva el ejecutable, y no se usa npm.** `agent-smoke` necesita en Windows un `.exe`, y npm deja un `.cmd`; y así no se ejecuta ningún guion de instalación. Se comprueba con el SHA-512 que publica el registro, fijado en el código, antes de escribirlo en el disco. Los nueve se han leído dos veces de su ficha, y son los del código *[medido el 2026-12-28]*. Se saca con las piezas de `build-ghostty`: se mira cada entrada antes de sacar nada.
+- **El programa se busca por su nombre**, y tiene que haber uno solo. El de Codex está en `vendor/DESTINO/bin/` *[leído, `codex-cli/bin/codex.js`]*, y el de opencode se llama así al compilarlo *[leído, `packages/cli/script/build.ts`]*. Dónde lo pone el paquete de Claude Code no está escrito en ningún sitio que se pueda leer sin bajarlo.
+- **Queda en la carpeta temporal del sistema** y no en `target/`: un agente que esté dentro del repositorio no cuenta (P35, punto 4).
+- **Lo que se lanza tiene que decir la versión fijada**, al empezar y al acabar. Si no la dice de una forma que se entienda, es un fallo: la definición de `tg-agent-pty` ya no vale. La de opencode, que es *[deducida]* (P38, punto 10), no se ha comparado nunca con lo que contesta el de verdad.
+- **`native_tools.rs` admite ahora una `@` al principio de un tramo de la dirección**, que es como empieza el ámbito de un paquete de npm. El host se compara antes, entero, así que no abre otro sitio al que pedir.
+
+### 5. Lo que hacen por su cuenta
+
+| | No actualizarse | No mandar datos de uso |
+|---|---|---|
+| Claude Code | `DISABLE_AUTOUPDATER` | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` *[las dos en su documentación, https://code.claude.com/docs/en/env-vars.md]* |
+| Codex | `check_for_update_on_startup=false` | `analytics.enabled=false` *[las dos en su documentación, https://developers.openai.com/codex/config-reference]* |
+| opencode | `OPENCODE_DISABLE_AUTOUPDATE`, que está en su código (`packages/cli/src/services/updater.ts`); su documentación lo dice con `update` en su configuración | No dice nada en las páginas que se han mirado. Según su código solo los manda si se le da una dirección en `OTEL_EXPORTER_OTLP_ENDPOINT`, y no se le da |
+
+Los datos de uso solo se apagan en este modo. En los otros el agente es el del usuario, y eso es cosa suya.
+
+### 6. En qué sistemas
+
+Windows, Linux y macOS, cada uno en su job y sin parar a los demás: macOS solo cuesta tres resúmenes más. Se lanza a mano, como los otros trabajos nocturnos (nota 0001, «Decisiones (2026-12-26)»), con `-f trabajo=agentes`. La estimación, de 10 a 20 minutos en cada uno, casi todo compilar y bajar; el tope es de 30 para lanzarlos y de 60 para el trabajo. Si los tres agotaran todos sus plazos serían unos 40 *[deducido: por agente, 10 minutos para bajarlo, 2 para su pantalla, y lo que tarda en decir su versión dos veces y en cerrarse]*, así que con una red muy lenta el paso se corta antes de probar el último, y el resumen lo dice.
+
+### 7. Qué se midió y qué no
+
+- **Con `fake-agent` haciendo de los tres**, en Windows: los cinco diálogos que valen, la principal de opencode, la misma en los otros dos, que es un fallo, las novedades de opencode, lo que no se reconoce, una clave de API, uno que se muere, uno que cambia de versión a mitad, y que no le llega ninguna de las variables que se le ponen de más. En `xtask`, con paquetes hechos en el momento con el `tar` del sistema y un `agent-smoke` de mentira. **Ningún test usa la red.**
+- **Con 35 cambios a propósito** en una copia, de uno en uno, los tests notaron 34: 14 en `agent-smoke`, 13 en `xtask` y 7 en el workflow. El otro, salir con Ctrl+C también de un diálogo, no llega a pulsar nada: ya lo impide la función que sale, que mira la pantalla antes de cada tecla. Otros 11, sobre lo que se corrigió al revisarlo, se notaron todos.
+- **Clippy** pasa para `x86_64-unknown-linux-gnu` y `aarch64-apple-darwin` con la receta de la nota 0003 (paquete P15), sin bajar nada. Allí no se ha ejecutado nada.
+- **Sin comprobar**: todo lo de los programas de verdad, y el workflow, que GitHub no ha leído todavía. Sobre todo, que las frases de Claude Code sean las mismas, que opencode llegue a su pantalla sin red de más y salga en los tres segundos que le da su definición, y que los paquetes lleven un solo archivo con el nombre del programa.
+- **Falta para darlo por hecho**: dos noches seguidas en verde.
+
+**Para revertir**, quitar el trabajo `agentes` del workflow, `first_screens.rs` y el modo `--first-screen` (`first.rs` y `home.rs`).

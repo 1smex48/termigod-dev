@@ -1,9 +1,10 @@
 name: Trabajos nocturnos
 
-# Tres trabajos que no bloquean nada y no publican nada (P27 de docs/plan-hito-1.md): la entrada
-# aleatoria larga del terminal, los mutantes del núcleo y el canario de GPUI. Ninguno espera a
-# otro, y que falle uno no para los demás. Lo que dice cada uno sale en el resumen de la
-# ejecución. Qué hacen y por qué está en la nota 0001, «Decisiones (2026-12-26)».
+# Cuatro trabajos que no bloquean nada y no publican nada: la entrada aleatoria larga del terminal,
+# los mutantes del núcleo, el canario de GPUI (P27 de docs/plan-hito-1.md) y los agentes de código
+# de verdad, sin cuenta (P49 de docs/plan-hito-2.md). Ninguno espera a otro, y que falle uno no
+# para los demás. Lo que dice cada uno sale en el resumen de la ejecución. Qué hacen y por qué está
+# en la nota 0001, «Decisiones (2026-12-26)», y lo de los agentes, en la 0015, «paquete P49».
 #
 # Todavía no son nocturnos: se lanzan a mano, todos o uno, con «Run workflow» en la pestaña Actions
 # o con `gh workflow run nightly.yml --ref RAMA -f trabajo=mutantes`. GitHub lo ofrece cuando este
@@ -15,8 +16,8 @@ name: Trabajos nocturnos
 #     - cron: "23 2 * * *"
 #
 # Lo que tardarían, estimado con los tiempos del CI y sin que haya acabado ninguno: la entrada
-# aleatoria, 35 minutos; los mutantes, 70; y el canario, de 4 a 16, o el doble cuando falle, porque
-# lo repite con las versiones fijadas.
+# aleatoria, 35 minutos; los mutantes, 70; el canario, de 4 a 16, o el doble cuando falle, porque
+# lo repite con las versiones fijadas; y los agentes, de 10 a 20 en cada sistema.
 #
 # Lo que deja una ejecución lo puede ver y bajar cualquiera: aquí, el resumen y la lista de
 # mutantes. Ningún trabajo sube la app ni nada que la lleve dentro.
@@ -27,7 +28,7 @@ on:
         description: Qué se lanza
         type: choice
         default: todos
-        options: [todos, entrada-aleatoria, mutantes, canario-gpui]
+        options: [todos, entrada-aleatoria, mutantes, canario-gpui, agentes]
 
 permissions:
   contents: read
@@ -211,3 +212,59 @@ jobs:
           "## $title`n`n$env:REPORT`nProbado en el commit $env:SOURCE." >> $env:GITHUB_STEP_SUMMARY
           "::error::$title. Está en el resumen de la ejecución."
           exit 1
+
+  # Claude Code, Codex y opencode, dentro del terminal de Termigod y hasta su primera pantalla. Qué
+  # versión de cada uno, y con qué se comprueba lo que se baja, lo dice xtask/src/first_screens.rs.
+  #
+  # Sin ninguna cuenta: aquí no hay ninguna, no se pone ninguna variable y los tres ven una carpeta
+  # de usuario vacía. De lo que pintan no se enseña ni se guarda nada, ni se les contesta.
+  agentes:
+    name: agentes (${{ matrix.os }})
+    if: contains(fromJSON('["todos", "agentes"]'), inputs.trabajo || 'todos')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04, macos-15]
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar el toolchain fijado
+        run: rustup toolchain install
+
+      - name: Compilar xtask
+        run: cargo build --locked --package xtask
+
+      # Las de Windows. En los demás no baja nada y lo dice.
+      - name: Bibliotecas nativas
+        run: ./target/debug/xtask fetch-native
+
+      # Solo se recupera. Guardarla iría al final del trabajo, después de haber ejecutado los tres
+      # programas, y la leería el CI.
+      - name: Caché de libghostty-vt compilada
+        if: runner.os != 'Windows'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native/ghostty-vt-1.0.2
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/src/native.rs', 'xtask/src/build_ghostty.rs') }}
+          restore-keys: |
+            ghostty-vt-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Compilar libghostty-vt
+        if: runner.os != 'Windows'
+        run: ./target/debug/xtask build-ghostty
+
+      # Va uno detrás de otro, y si uno falla se prueban los demás. El tope es del paso, y no solo
+      # del trabajo, para que después se enseñe lo que haya.
+      - name: Lanzar los tres
+        timeout-minutes: 30
+        run: ./target/debug/xtask first-screens target/agentes.md
+
+      - name: Enseñar el resumen
+        if: always()
+        shell: bash
+        run: if [ -f target/agentes.md ]; then cat target/agentes.md >> "$GITHUB_STEP_SUMMARY"; fi

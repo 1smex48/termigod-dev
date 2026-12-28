@@ -440,7 +440,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`. Las medidas y los tiempos d
 
 - **Solo si** el repositorio es público, y lo es desde el 2026-12-27. **Depende de**: P38. **Tamaño**: 1 a 2.
 - **Qué**: lo que pide `docs/plan.md:358` y dejó para aquí el hito 1 (`docs/plan-hito-1.md:340`): en `nightly.yml`, los tres agentes en una versión fijada, sin sesión iniciada, hasta su primera pantalla. No bloquea nada.
-- **Hecho cuando**: dos noches seguidas en verde.
+- **Hecho cuando**: dos noches seguidas en verde. **Escrito el 2026-12-28**, por delegación del usuario (nota 0015, «Decisiones (2026-12-28), paquete P49»): el trabajo `agentes` de `nightly.yml`, en Windows, Linux y macOS, con `cargo xtask first-screens` y el modo `--first-screen` de `agent-smoke`, que solo va en un CI y no usa ninguna cuenta. **Falta lanzarlo**: con los agentes de verdad no ha corrido nunca, y las dos noches en verde están por ver.
 
 #### P50. En una ventana, y las medidas
 

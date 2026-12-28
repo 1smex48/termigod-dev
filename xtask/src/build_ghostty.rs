@@ -1265,7 +1265,7 @@ pub fn check_extracted(folder: &Path, top: &str) -> Result<(), String> {
     for (name, _) in read_folder(folder)? {
         if name != top {
             return Err(format!(
-                "sacar Zig dejó `{}` junto a `{top}`, y solo tenía que dejar esa carpeta",
+                "al sacarlo quedó `{}` junto a `{top}`, y solo tenía que quedar esa carpeta",
                 visible(&name)
             ));
         }
@@ -2358,7 +2358,7 @@ mod tests {
                 tools
                     .unpacked
                     .push(("colado".to_owned(), b"colado".to_vec()));
-                "sacar Zig dejó `colado` junto a `zig-prueba-9.9.9`".to_owned()
+                "al sacarlo quedó `colado` junto a `zig-prueba-9.9.9`".to_owned()
             } else {
                 tools.unpacked_link =
                     Some(("zig-prueba-9.9.9/lib/fuera".to_owned(), outside.clone()));

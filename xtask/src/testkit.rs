@@ -21,7 +21,8 @@
 //! su informe (nota 0004, «Decisiones (2026-12-24), paquete P12»). A
 //! `agent-smoke`, porque usa una cuenta: tampoco lo lanza el CI, y ningún test
 //! le deja encontrar un agente de verdad (nota 0003, «Decisiones
-//! (2026-12-25), paquete P25»).
+//! (2026-12-25), paquete P25»). El mismo binario, en un modo que no usa ninguna,
+//! lo lanza en el CI `cargo xtask first-screens` (`first_screens.rs`).
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -38,7 +39,7 @@ const PACKAGE: &str = "tg-testkit";
 /// la feature que se llama como él. Sin red si no falta nada, y sin tocar
 /// `Cargo.lock`. El perfil es el de `check`, y sus features las incluyen: la
 /// mayor parte ya está compilada después de él.
-fn build_args(name: &str) -> [&str; 8] {
+pub fn build_args(name: &str) -> [&str; 8] {
     [
         "build",
         "--locked",
@@ -78,7 +79,8 @@ pub fn vt_fuzz(cargo: Command, root: &Path, args: &[OsString]) -> Result<(), Fai
 /// Con ella puesta se niega, antes de compilar y aunque solo se le pida la
 /// ayuda: en un CI no hay ninguna cuenta que usar, y no debería haberla. Quien
 /// se niega es `xtask` y no el binario, porque los tests del binario, que no
-/// lanzan ningún agente de verdad, sí van en el CI.
+/// lanzan ningún agente de verdad, sí van en el CI. Allí, sin ninguna cuenta,
+/// los lanza `first_screens.rs`.
 ///
 /// De la carpeta del usuario no se enseña nada, tampoco si falla al compilar:
 /// lo que dice este comando se copia en las notas.
