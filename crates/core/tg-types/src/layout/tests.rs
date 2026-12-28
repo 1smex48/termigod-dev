@@ -1663,16 +1663,15 @@ fn las_tres_de_fabrica_pasan_la_validacion() {
 /// paneles y sus pesos, que son los del dibujo de la documentación de
 /// `preset`. Son datos y no formato: cambiar una a propósito es cambiar su
 /// texto aquí, sin subir la versión. Lo que este texto impide es que cambien
-/// sin querer, porque las demás comprobaciones (válidas, distintas, con los
-/// mismos paneles y con el suyo delante) dejan pasar otros repartos.
+/// sin querer, porque las demás comprobaciones (válidas, distintas, con sus
+/// paneles y con el suyo delante) dejan pasar otros repartos.
 const PRESET_JSON: [(Surface, &str); 3] = [
     (
         Surface::TerminalFirst,
         concat!(
             r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
-            r#"{"weight":18,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
-            r#"{"weight":52,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}},"#,
-            r#"{"weight":30,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}}"#,
+            r#"{"weight":260,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
+            r#"{"weight":1020,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
             r#"]}}}"#,
         ),
     ),
@@ -1680,8 +1679,8 @@ const PRESET_JSON: [(Surface, &str); 3] = [
         Surface::EditorFirst,
         concat!(
             r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
-            r#"{"weight":18,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
-            r#"{"weight":82,"node":{"split":{"axis":"vertical","children":["#,
+            r#"{"weight":260,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
+            r#"{"weight":1020,"node":{"split":{"axis":"vertical","children":["#,
             r#"{"weight":68,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}},"#,
             r#"{"weight":32,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
             r#"]}}}"#,
@@ -1693,10 +1692,7 @@ const PRESET_JSON: [(Surface, &str); 3] = [
         concat!(
             r#"{"version":2,"root":{"split":{"axis":"horizontal","children":["#,
             r#"{"weight":55,"node":{"tabs":{"active":0,"panels":[{"id":3,"kind":"agents"}]}}},"#,
-            r#"{"weight":45,"node":{"split":{"axis":"vertical","children":["#,
-            r#"{"weight":50,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}},"#,
-            r#"{"weight":50,"node":{"tabs":{"active":0,"panels":[{"id":2,"kind":"editor"}]}}}"#,
-            r#"]}}}"#,
+            r#"{"weight":45,"node":{"tabs":{"active":0,"panels":[{"id":1,"kind":"terminal"}]}}}"#,
             r#"]}}}"#,
         ),
     ),
@@ -1722,23 +1718,23 @@ fn las_tres_de_fabrica_son_distintas_entre_si() {
 }
 
 #[test]
-fn las_tres_de_fabrica_llevan_los_mismos_tres_paneles() {
-    // Los mismos identificadores en las tres, para que al cambiar de
-    // disposición cada panel siga siendo el mismo y solo cambie de sitio.
-    for surface in Surface::ALL {
+fn cada_panel_de_fabrica_lleva_el_mismo_numero_en_todas() {
+    // El mismo identificador en todas las que lo llevan, para que al cambiar de
+    // disposición cada panel siga siendo el mismo y solo cambie de sitio. La
+    // zona del editor, que todavía está vacía, solo está donde va delante.
+    let (terminal, editor, agents) = (
+        (1, PanelKind::Terminal),
+        (2, PanelKind::Editor),
+        (3, PanelKind::Agents),
+    );
+    for (surface, expected) in [
+        (Surface::TerminalFirst, vec![agents, terminal]),
+        (Surface::EditorFirst, vec![agents, editor, terminal]),
+        (Surface::AgentsFirst, vec![agents, terminal]),
+    ] {
         let spec = preset(surface);
-        let mut found: Vec<(u64, PanelKind)> =
-            spec.panels().map(|p| (p.id.get(), p.kind)).collect();
-        found.sort_by_key(|(raw, _)| *raw);
-        assert_eq!(
-            found,
-            [
-                (1, PanelKind::Terminal),
-                (2, PanelKind::Editor),
-                (3, PanelKind::Agents),
-            ],
-            "{surface:?}"
-        );
+        let found: Vec<_> = spec.panels().map(|p| (p.id.get(), p.kind)).collect();
+        assert_eq!(found, expected, "{surface:?}");
     }
 }
 
@@ -1749,7 +1745,6 @@ fn cada_disposicion_de_fabrica_pone_delante_la_superficie_de_su_nombre() {
     for surface in Surface::ALL {
         let spec = preset(surface);
         let shares = shares(&spec);
-        assert_eq!(shares.len(), 3, "{surface:?}");
         let total: f64 = shares.iter().map(|(_, share)| share).sum();
         assert!((total - 1.0).abs() < 1e-9, "{surface:?}: suman {total}");
         for (kind, share) in shares {

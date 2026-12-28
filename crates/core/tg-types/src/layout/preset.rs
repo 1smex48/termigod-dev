@@ -37,29 +37,35 @@ impl Surface {
     }
 }
 
-/// Los tres paneles de las disposiciones de fábrica. Llevan el mismo
-/// identificador en las tres.
+/// Los paneles de las disposiciones de fábrica. Llevan el mismo identificador
+/// en todas las que los tienen.
 const TERMINAL: PanelId = PanelId::new(1);
 const EDITOR: PanelId = PanelId::new(2);
 const AGENTS: PanelId = PanelId::new(3);
 
+/// Lo que se reparten la zona de los agentes y lo demás cuando ella no va
+/// delante: con la ventana de serie, que mide 1280 de ancho, son sus píxeles.
+const SIDEBAR: u16 = 260;
+const REST: u16 = 1280 - SIDEBAR;
+
 /// La disposición de fábrica de una superficie.
 ///
-/// Las tres llevan los mismos tres paneles, con los mismos identificadores
-/// (1, el terminal; 2, la zona del editor; 3, la zona de los agentes), en
-/// otro sitio y con otro tamaño, para que al cambiar de superficie cada panel
-/// siga siendo el mismo. «Delante» quiere decir que el panel de esa
-/// superficie ocupa más de la mitad de la ventana:
+/// Un panel lleva el mismo identificador en todas las que lo tienen (1, el
+/// terminal; 2, la zona del editor; 3, la zona de los agentes), en otro sitio
+/// y con otro tamaño, para que al cambiar de superficie siga siendo el mismo.
+/// «Delante» quiere decir que el panel de esa superficie ocupa más de la mitad
+/// de la ventana. La zona del editor solo está en la suya mientras no haya
+/// editor: en las demás sería un hueco.
 ///
 /// ```text
 /// TerminalFirst            EditorFirst              AgentsFirst
-/// ┌────┬──────────┬─────┐  ┌────┬───────────────┐  ┌───────────┬────────┐
-/// │    │          │     │  │    │               │  │           │terminal│
-/// │agen│ terminal │edit.│  │agen│    editor     │  │  agentes  ├────────┤
-/// │    │          │     │  │    ├───────────────┤  │           │ editor │
-/// │    │          │     │  │    │   terminal    │  │           │        │
-/// └────┴──────────┴─────┘  └────┴───────────────┘  └───────────┴────────┘
-///  18%     52%      30%     18%   82% (68 y 32)        55%     45% (mitades)
+/// ┌────┬────────────────┐  ┌────┬───────────────┐  ┌───────────┬────────┐
+/// │    │                │  │    │               │  │           │        │
+/// │agen│    terminal    │  │agen│    editor     │  │  agentes  │terminal│
+/// │    │                │  │    ├───────────────┤  │           │        │
+/// │    │                │  │    │   terminal    │  │           │        │
+/// └────┴────────────────┘  └────┴───────────────┘  └───────────┴────────┘
+///  260        1020          260  1020 (68 y 32)         55         45
 /// ```
 ///
 /// ```
@@ -74,30 +80,22 @@ pub fn preset(surface: Surface) -> LayoutSpec {
     let editor = || LayoutNode::panel(EDITOR, PanelKind::Editor);
     let agents = || LayoutNode::panel(AGENTS, PanelKind::Agents);
     let root = match surface {
-        Surface::TerminalFirst => LayoutNode::split(
-            Axis::Horizontal,
-            [(18, agents()), (52, terminal()), (30, editor())],
-        ),
+        Surface::TerminalFirst => {
+            LayoutNode::split(Axis::Horizontal, [(SIDEBAR, agents()), (REST, terminal())])
+        }
         Surface::EditorFirst => LayoutNode::split(
             Axis::Horizontal,
             [
-                (18, agents()),
+                (SIDEBAR, agents()),
                 (
-                    82,
+                    REST,
                     LayoutNode::split(Axis::Vertical, [(68, editor()), (32, terminal())]),
                 ),
             ],
         ),
-        Surface::AgentsFirst => LayoutNode::split(
-            Axis::Horizontal,
-            [
-                (55, agents()),
-                (
-                    45,
-                    LayoutNode::split(Axis::Vertical, [(50, terminal()), (50, editor())]),
-                ),
-            ],
-        ),
+        Surface::AgentsFirst => {
+            LayoutNode::split(Axis::Horizontal, [(55, agents()), (45, terminal())])
+        }
     };
     LayoutSpec::trusted(root)
 }
