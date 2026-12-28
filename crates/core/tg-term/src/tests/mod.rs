@@ -18,6 +18,7 @@ mod filter;
 mod frames;
 mod listening;
 mod orders;
+mod pasting;
 mod real;
 mod recording;
 mod status;

@@ -4,7 +4,8 @@
 //! dos hilos le avisan: uno lee lo que escribe el programa y otro espera a que
 //! acabe. Todo le llega por su [`Inbox`], y en cada vuelta hace esto:
 //!
-//! 1. Atiende **todas** las órdenes.
+//! 1. Atiende **todas** las órdenes. Las que deciden por lo que se ve, y un Intro del
+//!    usuario, procesan antes lo que haya llegado ([`Actor::catch_up`]).
 //! 2. Procesa **un trozo** de lo que ha escrito el programa, y contesta en el
 //!    acto a lo que haya preguntado.
 //! 3. Le da a quien esté esperando lo que haya cambiado.
@@ -26,19 +27,24 @@ use std::time::{Duration, Instant};
 use tg_pty::{ExitWaiter, Pty, PtySystem};
 use tg_types::GridSize;
 use tg_vt::{
-    CellPixels, Frame, InputConfig, InputEvent, KeyAction, LineRange, Modes, Scroll, SnapshotKind,
-    TermEvent, TerminalBackend, TerminalOptions, TextSpan, in_band_size_report,
+    CellPixels, CellPos, Frame, InputConfig, InputEvent, Key, KeyAction, KeyEvent, LineRange,
+    Modes, Modifiers, Scroll, SnapshotKind, TermEvent, TerminalBackend, TerminalOptions, TextSpan,
+    in_band_size_report,
 };
 use tokio::sync::oneshot;
 
 use crate::error::Failed;
 use crate::filter::QueryFilter;
 use crate::inbox::{CHUNK, Command, ConsumerKey, Inbox, Reply, Work};
+use crate::paste::{LastPaste, is_framed, without_controls};
 use crate::recorder::{Full, Recorder, Studio};
 use crate::recording::{Entry, Start, set_theme, set_up};
 use crate::status::Reader;
+use crate::typing::{Typing, is_plain_enter};
 use crate::update::is_state;
-use crate::{OpenSpec, ProgramExit, TermUpdate, Theme};
+use crate::{
+    OpenSpec, PasteId, Pasted, ProgramExit, Since, Submitted, TermUpdate, Theme, TypedSince,
+};
 
 /// Lo que se espera a que acaben los programas al cerrar antes de matarlos
 /// (nota 0003, «Decisiones (2026-12-17)», punto 3).
@@ -159,6 +165,10 @@ struct Actor {
     /// Las respuestas del último `feed`. Se guarda para no pedir memoria cada
     /// vez.
     replies: Vec<u8>,
+    /// Lo que se ha tecleado, para saber si hay algo sin mandar.
+    typing: Typing,
+    /// El último pegado que no ha hecho el usuario.
+    last_paste: Option<LastPaste>,
     consumers: Vec<Consumer>,
     /// Lo que recibirá al llegar el siguiente que se ponga a mirar: cómo está el
     /// terminal y, si no hay nadie mirando la pantalla, lo que va pasando.
@@ -256,6 +266,8 @@ impl Actor {
             scrolled: false,
             seen: None,
             replies: Vec::new(),
+            typing: Typing::default(),
+            last_paste: None,
             consumers: Vec::new(),
             waiting: TermUpdate::default(),
             failure: None,
@@ -359,6 +371,18 @@ impl Actor {
             Command::Input(event, reply) => {
                 let _ = reply.send(self.input(&event));
             }
+            Command::Paste(id, parts, sign, reply) => {
+                let _ = reply.send(self.paste_framed(id, &parts, sign));
+            }
+            Command::Since(id, reply) => {
+                let _ = reply.send(self.since(id));
+            }
+            Command::Submit(id, reply) => {
+                let _ = reply.send(self.submit(id));
+            }
+            Command::MarkTyped(reply) => {
+                let _ = reply.send(self.mark_typed());
+            }
             Command::Scroll(to, reply) => {
                 let _ = reply.send(self.scroll(to));
             }
@@ -442,6 +466,11 @@ impl Actor {
             return self.break_down(error.to_string());
         }
         let events = core.drain_events();
+        for event in &events {
+            if let TermEvent::ProgramStatus(status) = event {
+                self.typing.report(status);
+            }
+        }
         if let Some(recorder) = &mut self.recorder {
             recorder.traffic().add(&events, &self.replies);
         }
@@ -670,16 +699,18 @@ impl Actor {
         }
     }
 
-    /// Los modos que tiene puestos el programa ahora mismo.
-    fn modes(&mut self) -> Result<Modes, Failed> {
+    /// El último fotograma, al día y sin sus filas.
+    fn screen(&mut self) -> Result<&Frame, Failed> {
         if self.dirty || self.seen.is_none() {
             self.refresh()?;
         }
-        Ok(self
-            .seen
-            .as_ref()
-            .map(|frame| frame.modes)
-            .unwrap_or_default())
+        let screen = self.seen.as_ref();
+        screen.ok_or_else(|| Failed::closed("ya no tiene pantalla"))
+    }
+
+    /// Los modos que tiene puestos el programa ahora mismo.
+    fn modes(&mut self) -> Result<Modes, Failed> {
+        Ok(self.screen()?.modes)
     }
 
     // --- Las órdenes ---
@@ -718,16 +749,32 @@ impl Actor {
     }
 
     fn input(&mut self, event: &InputEvent) -> Result<(), Failed> {
+        if is_plain_enter(event) {
+            // Es la única tecla con la que lo tecleado puede darse por mandado. Si el programa
+            // ya había dicho que trabaja, no es por ella.
+            self.catch_up();
+        }
         let mut bytes = Vec::new();
         self.usable()?.encode_input(event, &mut bytes)?;
         self.writer.write_all(&bytes)?;
-        // Quien no se ha movido no paga nada, ni se graba nada, por cada tecla.
-        if self.scrolled && !bytes.is_empty() && is_typing(event) {
-            // La tecla ya está mandada, y un error diría que no. Si el núcleo falla,
-            // lo cuenta lo siguiente que se le pida.
-            let _ = self.scroll(Scroll::Bottom);
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.typing.input(event);
+        if is_typing(event) {
+            self.back_to_screen();
         }
         Ok(())
+    }
+
+    /// Vuelve abajo después de escribirle algo al programa.
+    fn back_to_screen(&mut self) {
+        // Quien no se ha movido no paga nada, ni se graba nada, por cada tecla.
+        if self.scrolled {
+            // Lo escrito ya está mandado, y un error diría que no. Si el núcleo falla, lo
+            // cuenta lo siguiente que se le pida.
+            let _ = self.scroll(Scroll::Bottom);
+        }
     }
 
     fn scroll(&mut self, to: Scroll) -> Result<(), Failed> {
@@ -782,6 +829,11 @@ impl Actor {
         if core_changes {
             self.usable()?;
             self.record(|| Entry::Size(size, cell_px));
+            if self.core_size.0 != size
+                && let Some(paste) = &mut self.last_paste
+            {
+                paste.resized = true;
+            }
             self.usable()?.resize(size, cell_px)?;
             self.core_size = (size, cell_px);
             self.dirty = true;
@@ -800,6 +852,161 @@ impl Actor {
             self.writer.write_all(&in_band_size_report(size, cell_px))?;
         }
         Ok(())
+    }
+
+    // --- Lo que se escribe sin que lo teclee el usuario ---
+
+    /// Procesa todo lo que el programa ya había escrito y espera su turno. Las órdenes van
+    /// por delante, y quien decide por lo que se ve no puede hacerlo con una pantalla
+    /// vieja: lo que falte puede ser un menú. Ni un Intro puede adelantar a un «trabajo» que
+    /// ya se había dicho. Son [`OUTPUT_LIMIT`](crate::inbox::OUTPUT_LIMIT) y dos trozos
+    /// como mucho.
+    fn catch_up(&mut self) {
+        let first = self.todo.output.take();
+        for bytes in first.into_iter().chain(self.inbox.take_output()) {
+            self.tick(Instant::now());
+            self.process(&bytes);
+        }
+        // Puede haber vencido una retención sin que nadie se lo haya dicho al núcleo.
+        self.tick(Instant::now());
+    }
+
+    /// Si no queda nadie a quien escribirle, o no se sabe quién es.
+    fn is_program_gone(&self) -> bool {
+        self.waiting.exit.is_some() || self.waiting.output_ended
+    }
+
+    /// Lo mira todo antes de escribir, y lo escribe de una vez: o va entero, o no va nada.
+    fn paste_framed(
+        &mut self,
+        id: PasteId,
+        parts: &[String],
+        sign: String,
+    ) -> Result<Pasted, Failed> {
+        self.usable()?;
+        let parts = parts.iter().filter(|part| !part.is_empty());
+        let events: Vec<_> = parts
+            .map(|part| InputEvent::Paste(without_controls(part)))
+            .collect();
+        if events.is_empty() {
+            return Err(Failed::refused("no hay nada que pegar"));
+        }
+        self.catch_up();
+        self.usable()?;
+        if self.is_program_gone() {
+            return Ok(Pasted::Ended);
+        }
+        let mut bytes = Vec::new();
+        for event in &events {
+            let mut part = Vec::new();
+            self.usable()?.encode_input(event, &mut part)?;
+            if !is_framed(&part) {
+                return Ok(Pasted::NoBrackets);
+            }
+            bytes.append(&mut part);
+        }
+        let screen = self.screen()?;
+        if screen.sync_held {
+            return Ok(Pasted::Repainting);
+        }
+        let alt_screen = screen.modes.alt_screen;
+        let before = self.count_on_screen(&sign)?;
+
+        self.writer.write_all(&bytes)?;
+        let typed_before = self.typing.has_draft();
+        for event in &events {
+            self.typing.input(event);
+        }
+        self.typing.restart();
+        self.last_paste = Some(LastPaste {
+            id,
+            sign,
+            before,
+            alt_screen,
+            resized: false,
+            typed_before,
+        });
+        self.back_to_screen();
+        Ok(Pasted::Done {
+            paste: id,
+            typed_before,
+        })
+    }
+
+    fn since(&mut self, id: PasteId) -> Result<Since, Failed> {
+        self.last_paste(id)?;
+        self.catch_up();
+        Ok(Since {
+            seen: self.is_paste_seen()?,
+            typed: self.typing.since(),
+        })
+    }
+
+    fn submit(&mut self, id: PasteId) -> Result<Submitted, Failed> {
+        let typed_before = self.last_paste(id)?.typed_before;
+        self.catch_up();
+        self.usable()?;
+        if typed_before || self.typing.since() != TypedSince::Nothing {
+            return Ok(Submitted::Typed);
+        }
+        if self.typing.is_busy() {
+            return Ok(Submitted::Busy);
+        }
+        if !self.is_paste_seen()? {
+            return Ok(Submitted::NotSeen);
+        }
+        let enter = plain_enter();
+        let mut bytes = Vec::new();
+        self.usable()?.encode_input(&enter, &mut bytes)?;
+        self.writer.write_all(&bytes)?;
+        self.typing.input(&enter);
+        Ok(Submitted::Pressed)
+    }
+
+    fn mark_typed(&mut self) -> Result<(), Failed> {
+        self.usable()?;
+        self.typing.mark();
+        Ok(())
+    }
+
+    /// El último pegado, si es ese.
+    fn last_paste(&mut self, id: PasteId) -> Result<&LastPaste, Failed> {
+        self.usable()?;
+        let last = self.last_paste.as_ref().filter(|last| last.id == id);
+        last.ok_or_else(|| Failed::refused("ese pegado no es el último de este terminal"))
+    }
+
+    /// Si se ve lo que enseña el programa al recibir el último pegado, y es la de ese. Ante
+    /// la duda, no: los casos están en [`TerminalHost::since`](crate::TerminalHost::since).
+    fn is_paste_seen(&mut self) -> Result<bool, Failed> {
+        self.usable()?;
+        let screen = self.screen()?;
+        let modes = screen.modes;
+        let is_clear = !screen.sync_held && screen.lines_below() == 0 && modes.bracketed_paste;
+        let is_gone = self.is_program_gone();
+        let Some(paste) = &self.last_paste else {
+            return Ok(false);
+        };
+        // Una en blanco está en todas partes.
+        let has_sign = !paste.sign.trim().is_empty();
+        let is_same_screen = !paste.resized && paste.alt_screen == modes.alt_screen;
+        if !is_clear || is_gone || !has_sign || !is_same_screen {
+            return Ok(false);
+        }
+        let (sign, before) = (paste.sign.clone(), paste.before);
+        Ok(self.count_on_screen(&sign)? > before)
+    }
+
+    /// Cuántas veces está `sign` en la pantalla del programa, aunque se esté mirando el
+    /// historial. De lo que hay en ella solo sale esa cuenta.
+    ///
+    /// El núcleo junta las filas que partió el ajuste automático, y da cada celda una vez.
+    fn count_on_screen(&mut self, sign: &str) -> Result<usize, Failed> {
+        let screen = self.screen()?;
+        let (size, last) = (screen.size, screen.lines.last);
+        let first = last.saturating_sub(u64::from(size.rows()).saturating_sub(1));
+        let span = TextSpan::new(CellPos::new(first, 0), CellPos::new(last, size.cols()));
+        Ok(self.text(span)?.matches(sign).count())
     }
 
     // --- El final ---
@@ -933,6 +1140,19 @@ fn is_typing(event: &InputEvent) -> bool {
         InputEvent::Paste(_) => true,
         InputEvent::Mouse(_) | InputEvent::Focus(_) => false,
     }
+}
+
+/// Un Intro como el del teclado, sin nada más pulsado.
+fn plain_enter() -> InputEvent {
+    InputEvent::Key(KeyEvent {
+        key: Key::Enter,
+        mods: Modifiers::NONE,
+        consumed_mods: Modifiers::NONE,
+        text: None,
+        unshifted: None,
+        action: KeyAction::Press,
+        physical: None,
+    })
 }
 
 /// Dónde empieza la última pantalla del modo 2026, si el trozo acaba sin que se

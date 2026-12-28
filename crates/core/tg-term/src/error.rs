@@ -97,6 +97,14 @@ impl Failed {
         }
     }
 
+    /// No se hace, y el terminal sigue como estaba.
+    pub(crate) fn refused(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+            closed: false,
+        }
+    }
+
     /// Lo mismo que [`Error::is_closed`].
     pub(crate) fn is_closed(&self) -> bool {
         self.closed

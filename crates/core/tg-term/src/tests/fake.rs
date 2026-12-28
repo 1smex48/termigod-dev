@@ -20,6 +20,9 @@ pub struct Program {
     exit: Mutex<Option<mpsc::Sender<Event<ExitStatus>>>>,
     /// Lo que ha recibido por su entrada.
     input: Mutex<Vec<u8>>,
+    /// Cuántas cosas ha escrito, y a cuántas se ha ido el lector.
+    written: AtomicUsize,
+    fetched: AtomicUsize,
     /// Ya no le cabe más.
     pub full: AtomicBool,
     /// No hace caso de que le cierren el terminal.
@@ -70,8 +73,19 @@ impl Program {
 
     #[track_caller]
     fn send(&self, output: Event<Vec<u8>>) {
+        self.written.fetch_add(1, Ordering::Relaxed);
         let sender = self.output.lock().unwrap();
         sender.as_ref().unwrap().send(output).unwrap();
+    }
+
+    /// Espera a que todo lo que ha escrito esté en la cola del actor: el lector ya ha ido a
+    /// por lo siguiente.
+    #[track_caller]
+    pub fn wait_read(&self) {
+        let [written, fetched] = [&self.written, &self.fetched];
+        wait_for("que se lea lo escrito", String::new, || {
+            fetched.load(Ordering::Relaxed) > written.load(Ordering::Relaxed)
+        });
     }
 
     /// Sale con ese código, pero deja a otro usando el terminal.
@@ -161,6 +175,8 @@ impl PtySystem for FakeSystem {
             output: Mutex::new(Some(output)),
             exit: Mutex::new(Some(exit)),
             input: Mutex::default(),
+            written: 0.into(),
+            fetched: 0.into(),
             full: false.into(),
             deaf: false.into(),
             immortal: false.into(),
@@ -170,8 +186,9 @@ impl PtySystem for FakeSystem {
         });
         let _ = self.born.send(Arc::clone(&program));
         Ok(Box::new(FakePty {
-            program,
+            program: Arc::clone(&program),
             reader: Some(FakeReader {
+                program: Arc::clone(&program),
                 from: reader,
                 left: Vec::new(),
                 _done: Done(Arc::clone(&self.control)),
@@ -271,6 +288,7 @@ impl Drop for Done {
 }
 
 struct FakeReader {
+    program: Arc<Program>,
     from: mpsc::Receiver<Event<Vec<u8>>>,
     left: Vec<u8>,
     _done: Done,
@@ -279,6 +297,7 @@ struct FakeReader {
 impl Read for FakeReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.left.is_empty() {
+            self.program.fetched.fetch_add(1, Ordering::Relaxed);
             // Si no va a llegar nada más, se ha acabado.
             let next = self.from.recv().unwrap_or(Event::Got(Vec::new()));
             self.left = next.resolve()?;

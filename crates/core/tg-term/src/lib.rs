@@ -11,6 +11,9 @@
 //!   [`Updates`], de las que sale un [`TermUpdate`] cada vez que hay algo nuevo.
 //!   [`TerminalHost::listen`] da solo las segundas, sin la pantalla: es para un
 //!   terminal que no se ve.
+//! - [`TerminalHost::paste_framed`] pega un texto solo si el programa sabe que es un
+//!   pegado, y [`TerminalHost::submit`] pulsa Intro solo si se sigue viendo y nadie ha
+//!   tecleado. Es para lo que se le escribe a un agente sin que lo haga el usuario.
 //! - [`recording`] es para depurar: una sesión se puede grabar y volver a pasar por
 //!   otro núcleo.
 //!
@@ -52,10 +55,12 @@ mod error;
 mod filter;
 mod host;
 mod inbox;
+mod paste;
 mod recorder;
 pub mod recording;
 mod spec;
 mod status;
+mod typing;
 mod update;
 
 // Los sistemas en los que `tg-vt-ghostty` no está vacío: los tests lo usan.
@@ -70,5 +75,6 @@ mod tests;
 pub use error::{Error, Result};
 pub use filter::HiddenQueries;
 pub use host::{InProcHost, InProcUpdates, TerminalHost, Updates};
+pub use paste::{PasteId, Pasted, Since, Submitted, TypedSince};
 pub use spec::{OpenSpec, Theme};
 pub use update::{ProgramExit, TermUpdate};

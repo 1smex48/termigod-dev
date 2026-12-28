@@ -10,8 +10,8 @@ mod tests {
     use serde::de::DeserializeOwned;
     use tg_pty::{ClosePolicy, CommandSpec, GlyphWidth, SpawnSpec};
     use tg_term::{
-        Error, HiddenQueries, OpenSpec, ProgramExit, Result, TermUpdate, TerminalHost, Theme,
-        Updates,
+        Error, HiddenQueries, OpenSpec, PasteId, Pasted, ProgramExit, Result, Since, Submitted,
+        TermUpdate, TerminalHost, Theme, TypedSince, Updates,
     };
     use tg_types::{GridSize, TerminalId};
     use tg_vt::{
@@ -78,6 +78,39 @@ mod tests {
                 return Ok(());
             };
             Err(send(&Error::closed(format!("escribir en {id}"), text)))
+        }
+
+        async fn paste_framed(
+            &self,
+            id: TerminalId,
+            parts: Vec<String>,
+            sign: String,
+        ) -> Result<Pasted> {
+            let (parts, sign) = send(&(parts, sign));
+            Ok(send(&Pasted::Done {
+                paste: PasteId::new(id.get() + parts.len() as u64),
+                typed_before: sign.is_empty(),
+            }))
+        }
+
+        async fn since(&self, id: TerminalId, paste: PasteId) -> Result<Since> {
+            Ok(send(&Since {
+                seen: send(&paste).get() > id.get(),
+                typed: TypedSince::Nothing,
+            }))
+        }
+
+        async fn submit(&self, id: TerminalId, paste: PasteId) -> Result<Submitted> {
+            let is_seen = self.since(id, paste).await?.seen;
+            Ok(send(&if is_seen {
+                Submitted::Pressed
+            } else {
+                Submitted::NotSeen
+            }))
+        }
+
+        async fn mark_typed(&self, _: TerminalId) -> Result<()> {
+            Ok(())
         }
 
         async fn scroll(&self, _: TerminalId, to: Scroll) -> Result<()> {
@@ -168,6 +201,19 @@ mod tests {
         let error = host.input(id, event).await.unwrap_err();
         assert_eq!((error.detail(), error.is_closed()), ("no", true));
         host.scroll(id, Scroll::By(-3)).await.unwrap();
+        host.mark_typed(id).await.unwrap();
+        let parts = vec!["uno".to_owned(), "dos".to_owned()];
+        let pasted = host.paste_framed(id, parts, "señal".to_owned()).await;
+        let Pasted::Done {
+            paste,
+            typed_before: false,
+        } = pasted.unwrap()
+        else {
+            panic!("no se ha pegado");
+        };
+        assert!(host.since(id, paste).await.unwrap().seen);
+        let submitted = host.submit(id, paste).await.unwrap();
+        assert_eq!(submitted, Submitted::Pressed);
         watcher.await.unwrap()
     }
 

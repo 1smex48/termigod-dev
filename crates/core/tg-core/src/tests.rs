@@ -11,7 +11,10 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use tg_sessions::Outside;
-use tg_term::{OpenSpec, ProgramExit, TermUpdate, TerminalHost, Theme, Updates};
+use tg_term::{
+    OpenSpec, PasteId, Pasted, ProgramExit, Since, Submitted, TermUpdate, TerminalHost, Theme,
+    Updates,
+};
 use tg_types::{GridSize, Surface, TerminalId, preset};
 use tg_vt::{
     CellPixels, CellPos, ColorScheme, Frame, InputEvent, LineRange, Palette, Rgb, Scroll,
@@ -233,6 +236,27 @@ impl TerminalHost for Fake {
             "muerto" => Err(tg_term::Error::closed(doing, "falló su hilo")),
             _ => Ok(()),
         }
+    }
+
+    async fn paste_framed(
+        &self,
+        _: TerminalId,
+        _: Vec<String>,
+        _: String,
+    ) -> tg_term::Result<Pasted> {
+        panic!("no se pide")
+    }
+
+    async fn since(&self, _: TerminalId, _: PasteId) -> tg_term::Result<Since> {
+        panic!("no se pide")
+    }
+
+    async fn submit(&self, _: TerminalId, _: PasteId) -> tg_term::Result<Submitted> {
+        panic!("no se pide")
+    }
+
+    async fn mark_typed(&self, _: TerminalId) -> tg_term::Result<()> {
+        panic!("no se pide")
     }
 
     async fn scroll(&self, _: TerminalId, to: Scroll) -> tg_term::Result<()> {

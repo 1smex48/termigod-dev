@@ -26,7 +26,7 @@ use crate::recording::{
     EXTENSION, Entry, Part, Problem, Progress, Reader, ReplayError, Start, Summary, Traffic,
     Writer, replay,
 };
-use crate::{HiddenQueries, OpenSpec, TerminalHost, Theme};
+use crate::{HiddenQueries, OpenSpec, Pasted, TerminalHost, Theme};
 
 /// Un disco de mentira, con un solo archivo.
 pub struct Disk {
@@ -288,6 +288,33 @@ fn lleva_lo_que_vio_el_nucleo_y_nada_mas() {
     let reached = replay_here(&bytes).unwrap();
     assert_eq!(reached.bytes, 9);
     assert!(reached.summaries >= 2);
+}
+
+/// Lo que se le escribe a un agente sin que lo teclee nadie, tampoco. Solo está si él lo
+/// repite.
+#[test]
+fn no_lleva_lo_que_se_pega_ni_la_senal() {
+    let (fake, disk) = recorded();
+    let (id, program, mut viewer) = open(&fake, spec());
+    program.write("\x1b[?2004hlisto");
+    viewer.until_text("listo");
+    let (parts, sign) = (vec!["el-lote".to_owned()], "la-señal".to_owned());
+    let pasted = wait(fake.host.paste_framed(id, parts, sign)).unwrap();
+    let Pasted::Done { paste, .. } = pasted else {
+        panic!("{pasted:?}");
+    };
+    program.write("\r\nrecibido");
+    viewer.until_text("recibido");
+    assert!(!wait(fake.host.since(id, paste)).unwrap().seen);
+    wait(fake.host.close(id)).unwrap();
+    viewer.until_ended();
+    let bytes = disk.bytes();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("recibido"));
+    for hidden in ["el-lote", "la-señal"] {
+        assert!(!text.contains(hidden), "{hidden}");
+    }
+    replay_here(&bytes).unwrap();
 }
 
 /// Con el terminal quieto no se apunta un resumen tras otro.

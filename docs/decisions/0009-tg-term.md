@@ -473,3 +473,111 @@ En Windows, con otro agente compilando a la vez:
 - **`cargo xtask bench --quick` no se ha pasado**: contar instrucciones pide Linux. Los benchmarks que se cuentan le dan los bytes al núcleo sin pasar por `tg-term`, así que no deberían cambiar *[deducido]*.
 - **En Linux y macOS no se ha ejecutado nada.** Clippy pasa para los dos con la receta de la nota 0003 (paquete P15), sin bajar nada.
 - **Ningún agente de verdad** ha pasado por aquí. Es de P38.
+
+## Decisiones (2026-12-28), paquete P55
+
+El primer paquete del hito 3 que toca este crate (`docs/plan-hito-3.md`, P55). Lo decidió un agente por delegación del usuario. `TerminalHost` gana cuatro métodos para escribirle a un agente algo que el usuario no está tecleando: pegar un texto solo si el programa sabe que es un pegado, y pulsar Intro solo si en ese instante se sigue viendo y nadie ha tecleado. **Ante la duda, no se escribe y no se pulsa.**
+
+### 1. Los métodos
+
+```rust
+fn paste_framed(&self, id: TerminalId, parts: Vec<String>, sign: String) -> impl Future<Output = Result<Pasted>> + Send;
+fn since(&self, id: TerminalId, paste: PasteId) -> impl Future<Output = Result<Since>> + Send;
+fn submit(&self, id: TerminalId, paste: PasteId) -> impl Future<Output = Result<Submitted>> + Send;
+fn mark_typed(&self, id: TerminalId) -> impl Future<Output = Result<()>> + Send;
+
+enum Pasted { Done { paste: PasteId, typed_before: bool }, NoBrackets, Repainting, Ended }
+struct Since { seen: bool, typed: TypedSince }
+enum TypedSince { Nothing, Enter, More }
+enum Submitted { Pressed, Typed, Busy, NotSeen }
+```
+
+Lo que cambia respecto a lo que proponía el plan:
+
+| Cambia | Por qué |
+|---|---|
+| `since` y `submit` reciben un `PasteId`, y no el `Pasted` | Que no se haya pegado es una respuesta normal, con su motivo, y entonces no hay nada por lo que preguntar. El número no se repite en todo el anfitrión: ni el de otro terminal ni el de un pegado anterior valen, y dan un error que lo dice |
+| No sale cuántas veces estaba la señal en la pantalla | No lo necesita nadie: la cuenta y la señal se quedan en el hilo del terminal, que es quien compara |
+| `submit` tampoco pulsa si ya había algo tecleado antes de pegar | El plan se lo dejaba a quien llama. Si se le olvida, se mandaría la frase a medias del usuario |
+| Ni si lo último que ha dicho la raíz es que trabaja o que espera algo (`Busy`) | **No decide por el estado de la sesión, que es de P59**, que lo mira antes y con todo delante. Pero entre que lo mira y que llega la orden puede cambiar, y el único que lo ve en su orden es este hilo |
+
+- **Menos con `Done`, no le ha llegado ni un byte; menos con `Pressed`, no se ha pulsado nada.** Un error tampoco deja nada escrito: se mira todo antes, y se escribe de una sola vez en una cola que se lo queda entero o no se queda nada.
+- **Un pegado no se manda dos veces.** El Intro de `submit` cuenta como tecleado, y otro `submit` contesta `Typed`.
+- Son datos, y van y vuelven por JSON. Ninguno lleva el texto, la señal ni nada de la pantalla, así que tampoco sale en un `Debug`; los errores tampoco lo llevan. En la grabación no hay nada de esto, salvo lo que el programa repita.
+
+### 2. Se decide con todo lo que haya llegado
+
+Las órdenes van por delante de lo que el programa ha escrito y espera su turno (punto 1 de la primera sección). Para estas tres no vale: lo que falte por procesar puede ser un menú, o que acaba de quitar los corchetes. Antes de decidir, el actor procesa todo lo que haya en la cola, que es 1 MiB y poco más como mucho. Un test lo comprueba con el menú ya leído y sin procesar.
+
+**Un Intro del usuario también espera a eso**, sin Mayús, Ctrl ni Alt: es la única tecla con la que lo tecleado puede darse después por mandado. Si el programa ya había dicho que trabaja y ese aviso se apuntaba detrás del Intro, parecía que trabajaba por él, y una frase que podía estar en cola se daba por mandada: el lote siguiente se habría mandado con ella. Lo encontró la revisión, y tiene su test. Las demás teclas, como Ctrl+C, siguen yendo por delante de los datos: con ellas, el orden solo puede hacer que salga que hay algo.
+
+**Si el programa tiene pedidos los corchetes** se mira en los bytes que se van a escribir y no en los modos: cada trozo tiene que ser un pegado entero, con sus corchetes y sin ningún Escape dentro. Así no hay dos sitios que puedan decir cosas distintas.
+
+**Todos los caracteres de control se cambian aquí por espacios**, menos el salto de línea y el tabulador. El plan daba por hecho que ya lo hacía el núcleo, y **no lo hace con todos** *[medido]*: libghostty cambia Escape, Supr y otros catorce, como Ctrl+C, y deja pasar el retorno de carro, la campana y otros trece, y los 32 de 8 bits, uno de los cuales (U+009B) también empieza una secuencia. ConPTY entrega tal cual los que se han probado, dentro de los corchetes *[medido con `fake-agent`]*. Un programa que hace caso de los corchetes no tendría que notarlo, pero un comentario puede citar una línea que escribió un agente, y no cuesta nada. Lo que pega el usuario por `input` sigue como estaba.
+
+### 3. La señal
+
+`Since::seen` es que está en la pantalla más veces que antes de pegar. Lo cuenta `TerminalBackend::text` sobre las filas de la pantalla del programa: da cada celda una vez y junta las que partió el ajuste automático, así que ahí se encuentra. Si la parte el propio programa, no.
+
+| Qué pasa | Qué se hace |
+|---|---|
+| Se sube por el historial | No se ve hasta que se vuelve abajo: moverle la pantalla a quien está leyendo, para pulsar un Intro que no ve, es lo contrario de lo que se quiere. Al pegar sí se vuelve, como al teclear |
+| Pasa a la otra pantalla, la principal o la alternativa | No vale la cuenta. Al volver a la suya, sí |
+| Cambia el tamaño | No se ve nunca más, aunque se vuelva al de antes: al recolocarse las líneas puede asomar la señal de otro pegado que no se había contado. Cambiar solo lo que mide una celda no cuenta |
+| Está a medias de pintar (modo 2026) | Al preguntar, no se ve. Al pegar no se pega (`Repainting`): la cuenta podría salir de menos, y una señal vieja pasaría por nueva. Dura 150 ms como mucho |
+| La pantalla se pinta otra vez sin las de antes | No se ve si no hay más que al pegar. Se pierde el Intro, no la seguridad |
+| La señal viene en blanco | Se pega, y no se ve nunca: es para un agente que no enseña nada que buscar |
+
+### 4. Tecleado y sin mandar
+
+Una máquina pequeña y aparte (`src/typing.rs`), con sus tablas de tests. Sigue la regla de «Los pasos» del plan, y donde el plan no lo dice:
+
+- **Qué cuenta**: lo que recibe el programa. Una tecla que no manda nada, o que no cupo, no.
+- **El ratón, si el programa lo pide**: pulsar, soltar y arrastrar cuentan. Pasar por encima, no: hay programas que lo piden siempre, y habría algo tecleado siempre. La rueda no deja nada en el cuadro, y leer lo que ha hecho el agente es lo que se hace antes de comentarlo; pero desde un pegado sí cuenta como «algo más», porque puede mover lo que un Intro acepta. Los programas que quieren flechas en lugar de la rueda las reciben como teclas, y cuentan.
+- **«Detrás de una `\`»** es que pueda haber una justo delante del cursor. Escribir algo detrás la aparta; borrar, moverse o una mención pueden devolver el cursor a su lado, y entonces se da por que está.
+- **«Se pone a trabajar»** es que la raíz pase de otra cosa a trabajando. Que lo repita, o que lo diga un hijo, no.
+- **Contestar a un permiso también acaba en un Intro y en que trabaja**, y no es mandar un mensaje. Si al preguntar ya había una frase a medias, sigue ahí, y el Intro de la respuesta no la quita. Si no la había, contestar con un Intro, con flechas o cifras antes o sin ellas, no deja nada: si no, después de cada permiso el lote siguiente lo tendría que mandar el usuario. Con una letra o una cifra sola, sin Intro, sí queda que hay algo (punto 7).
+- **Un Intro justo antes de que diga que pregunta algo** pudo ser para esa pregunta, que ya se veía. Se da por que la frase sigue ahí.
+
+**`TypedSince` se para cuando el lote está mandado**: si solo se ha pulsado un Intro y el programa dice después que trabaja, lo que se teclee luego es otra cosa y ya no cuenta. Sin esto, P59 vería «algo más» si el usuario empieza la frase siguiente antes de que le dé tiempo a preguntar.
+
+### 5. Lo que se corta a medias
+
+| Qué pasa | Qué se hace |
+|---|---|
+| El programa quita los corchetes antes de pegar | No se escribe nada (`NoBrackets`) |
+| Los quita después | El pegado ya va entero y con sus corchetes. No se pulsa Intro mientras no los tenga pedidos. Si los vuelve a pedir y la señal sigue a la vista, sí |
+| No lee, y el pegado se queda en la cola | Se dará por pegado, y la señal no sale: no se pulsa |
+| La cola está llena | Error, y no se ha escrito nada. El pegado de antes, si lo había, sigue valiendo |
+| Acaba | `Ended` al pegar, y `NotSeen` al pulsar, aunque la señal siga en la pantalla |
+| Falla el núcleo al leer la pantalla | Error, y no se ha escrito nada |
+
+### 6. Lo que tienen que saber los demás
+
+- **P56 y P57.** La señal tiene que salir cuando el programa ha recibido el pegado **entero**, y caber en una línea. Cada trozo que no esté vacío es un pegado aparte: con el primero, que es corto, no tiene que salir, o se daría por visto el lote sin haber llegado.
+- **P59.** Con `Repainting` se puede volver a pedir enseguida. `since` puede contestar que no se ve en mitad de un repintado: el medio segundo seguido empieza de nuevo, y para eso están los 5 segundos. Después de que el agente diga que trabaja se le pregunta a `since`: `Enter` es que el lote está mandado, y `More`, que no se sabe. Los hijos que trabajan o esperan algo no los mira nadie aquí.
+- **P60 y las vistas.** **Mandar un lote no puede cambiar el tamaño del terminal**, ni en el momento ni justo antes: si al pulsar «Mandar» se abre o se cierra un panel a su lado, no se pulsará Intro nunca.
+- **P75.** `mark_typed` se llama antes de mandar la mención.
+- **Hito 4.** Los números de los pegados los reparte el anfitrión y valen mientras viva.
+
+### 7. Límites
+
+- **Lo que el programa esté pintando y no haya llegado todavía no se puede ver.** Es lo que el plan llama la tecla que ya va de camino. Lo mismo con lo que diga de su estado: si ya trabaja y no ha llegado, un Intro pulsado justo entonces se dará por mandado.
+- **Contestar a un permiso con una sola letra o cifra deja algo sin mandar** *[medido]*, y es una forma normal de contestar (en Codex, `a`, `d` o `c`). El lote siguiente se pega y lo manda el usuario, hasta que mande otro mensaje. Es la regla del plan, que solo se fía de un Intro, y es el lado seguro: esa letra puede ser también lo primero de un texto, o haber caído en el cuadro si la pregunta se cerró sola. Si en P61 molesta, se puede dar por respuesta una única letra pulsada mientras pregunta, sin nada antes ni después; eso cambia la regla, así que va con su decisión. Hay un test que dice cómo es hoy.
+- **Una señal vieja que no estaba en la pantalla al pegar y aparece después cuenta como nueva**, si no ha cambiado el tamaño ni la pantalla: por ejemplo, si el programa repinta entera su conversación, o si se pega mientras se recoloca tras un cambio de tamaño.
+- **Que un programa quite los corchetes y los vuelva a pedir entre dos miradas no se nota.** Vale lo de ese instante. Saberlo pediría un fotograma por cada trozo de salida, o buscar la secuencia en los bytes.
+- **Después de interrumpir al agente**, o de teclear mientras trabaja, el lote siguiente se pega y lo manda el usuario, hasta que mande otro mensaje. Lo mismo con un agente que no cuente nada de la raíz.
+- **Un menú que abra el usuario con un Intro, y un agente que se ponga a trabajar solo justo detrás**, dejan la cuenta en que no hay nada. Lo que lo para entonces es la señal, que con un menú delante no debería verse *[deducido; lo mira P61]*.
+- Preguntar por un pegado pide un fotograma si ha cambiado algo, también si nadie mira el terminal. Lo dice la documentación de `listen`.
+
+### 8. Medido, y sin comprobar
+
+En Windows, con otras compilaciones a la vez:
+
+- **16 y 64 KiB llegan byte a byte** a `fake-agent` a través de ConPTY, con tildes, letras de dos columnas, emojis compuestos, tabuladores y líneas de más de 120 columnas. Los dos, con el recorrido entero hasta el Intro, en 0,4 s. En los otros sistemas lo hará por primera vez el CI.
+- **Los tests**: 197 en `tg-term` con el que lo usa desde fuera, 43 más, en unos 4 s; los nuevos tardan 0,4 entre todos. Se escribieron antes que el código, con los métodos dando un error, y se vieron fallar; no los de lo que se decidió después: los caracteres de control, la señal en blanco y lo que añadió el punto siguiente.
+- **79 errores puestos a propósito** en una copia. En la primera ronda se escaparon 13. Dos enseñaron que sobraba una comparación, que ya no está. Los demás tienen ahora su test, y los que importaban eran que se cuente una línea del historial de más, que `since` no se ponga al día, que se procese solo el primer trozo de los que esperan, y que al sacarlo todo de la cola no se avise al lector, que se quedaría parado para siempre. En la segunda, con 78, se escapó otra vez el último, porque su test dependía de quién llegara antes; está corregido. En la última pasada, con cada uno falló al menos un test.
+- **La revisión del paquete** puso otros 49 y se escaparon tres. Que al ponerse al día no se le dijera la hora al núcleo se notaba solo a veces, porque el actor podía despertarse antes a vencer la retención: ahora la retención vence con el actor parado, y con ese error el test falla las diez veces que se ha repetido. Y que un atajo con Ctrl, o con la tecla de Windows, contara como escribir su letra, que solo se probaba con Alt. Al corregirla se probaron 10 más, y vivió uno, que era una comparación repetida: se ha reordenado para que no lo esté.
+- **Ponerse al día cuesta poco**: es 1 MiB y dos trozos como mucho, y a la velocidad medida en la primera parte de esta nota son de 3 a 6 ms *[deducido]*. Con el programa parado no hay nada que procesar. Es también lo que puede esperar un Intro. Un test cuenta que preguntar sin que haya cambiado nada no hace ningún fotograma.
+- **En Linux y macOS no se ha ejecutado nada.** Clippy pasa para los dos con la receta de la nota 0003 (paquete P15), sin bajar nada.
+- **Ningún agente de verdad** ha pasado por aquí: qué enseña cada uno, y qué hace con un Intro, es de P61.

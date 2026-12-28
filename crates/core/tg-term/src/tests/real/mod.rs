@@ -16,6 +16,7 @@ use tg_vt::{Key, Modifiers};
 use super::support::{Control, Viewer, key, new_backend, open_spec, wait, wait_for};
 use crate::{InProcHost, OpenSpec, ProgramExit, TerminalHost};
 
+mod pasting;
 mod programs;
 mod recording;
 mod shells;

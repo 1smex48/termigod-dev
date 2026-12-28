@@ -2,9 +2,10 @@
 //!
 //! Hay dos colas: la de las órdenes y la de los bytes del programa. El actor
 //! recoge siempre todas las órdenes y, como mucho, un trozo de bytes, así que
-//! una orden no espera nunca a que se procese lo que el programa ha escrito
-//! antes. La de los bytes tiene un límite: cuando se llena se para el lector, y
-//! con él, el programa.
+//! una orden no espera a que se procese lo que el programa ha escrito antes, salvo
+//! las que tienen que contar con ello y lo recogen todo ([`Inbox::take_output`]). La
+//! de los bytes tiene un límite: cuando se llena se para el lector, y con él, el
+//! programa.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -15,7 +16,7 @@ use tg_vt::{CellPixels, Frame, InputEvent, LineRange, Scroll, TextSpan};
 use tokio::sync::oneshot;
 
 use crate::error::Failed;
-use crate::{ProgramExit, TermUpdate, Theme};
+use crate::{PasteId, Pasted, ProgramExit, Since, Submitted, TermUpdate, Theme};
 
 /// Lo que el actor procesa de una vez, como mucho: entre un trozo y el siguiente
 /// atiende las órdenes y a quien espera un fotograma. Es también lo que se lee
@@ -43,6 +44,11 @@ pub(crate) enum Command {
     Next(ConsumerKey, oneshot::Sender<TermUpdate>),
     Detach(ConsumerKey),
     Input(InputEvent, Reply<()>),
+    /// Los trozos, y lo que enseña el programa cuando los ha recibido.
+    Paste(PasteId, Vec<String>, String, Reply<Pasted>),
+    Since(PasteId, Reply<Since>),
+    Submit(PasteId, Reply<Submitted>),
+    MarkTyped(Reply<()>),
     Scroll(Scroll, Reply<()>),
     Resize(GridSize, CellPixels, Reply<()>),
     SetTheme(Arc<Theme>, Reply<()>),
@@ -152,6 +158,15 @@ impl Inbox {
                 }
             };
         }
+    }
+
+    /// Todo lo que ha escrito el programa y no se ha procesado: como mucho,
+    /// [`OUTPUT_LIMIT`] y un trozo.
+    pub(crate) fn take_output(&self) -> VecDeque<Vec<u8>> {
+        let mut state = self.lock();
+        state.queued = 0;
+        self.room.notify_one();
+        std::mem::take(&mut state.output)
     }
 
     pub(crate) fn send(&self, command: Command) -> Result<(), Gone> {
@@ -284,9 +299,17 @@ mod tests {
         assert_eq!(inbox.lock().queued, OUTPUT_LIMIT);
         inbox.next(None);
         assert_eq!(receiver.recv_timeout(Duration::from_secs(20)), Ok(fits));
+        // Si se saca todo, cabe otro tanto. También con el lector ya parado.
+        assert!(receiver.recv_timeout(Duration::from_millis(50)).is_err());
+        assert_eq!(inbox.take_output().len(), fits);
+        let last = 2 * fits;
+        for turn in fits + 1..=last {
+            assert_eq!(receiver.recv_timeout(Duration::from_secs(20)), Ok(turn));
+        }
+        assert_eq!(inbox.lock().queued, OUTPUT_LIMIT);
         // Y si el actor se acaba, no se queda esperando.
         inbox.finish(HashMap::new());
-        assert_eq!(reader.join().unwrap(), fits + 1);
+        assert_eq!(reader.join().unwrap(), last + 1);
     }
 
     #[test]

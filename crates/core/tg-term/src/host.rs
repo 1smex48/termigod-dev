@@ -16,7 +16,7 @@ use crate::actor::{self, Parts, Timing};
 use crate::error::Failed;
 use crate::inbox::{Command, ConsumerKey, Gone, Inbox, Reply};
 use crate::recorder::Studio;
-use crate::{OpenSpec, Result, TermUpdate, Theme};
+use crate::{OpenSpec, PasteId, Pasted, Result, Since, Submitted, TermUpdate, Theme};
 
 /// Quien tiene los terminales.
 ///
@@ -26,10 +26,12 @@ use crate::{OpenSpec, Result, TermUpdate, Theme};
 /// cerca. También se puede cumplir con uno de mentira, para probar a quien lo usa.
 ///
 /// Las órdenes sobre un terminal se cumplen en el orden en que se piden, y no
-/// esperan a que se procese lo que el programa haya escrito antes. La excepción
-/// son los cambios de tamaño ([`resize`](Self::resize)). Una orden a un terminal
-/// que ya no está da un error que lo dice
-/// ([`Error::is_closed`](crate::Error::is_closed)).
+/// esperan a que se procese lo que el programa haya escrito antes. Las excepciones
+/// son los cambios de tamaño ([`resize`](Self::resize)), un Intro
+/// ([`input`](Self::input)) y las que deciden por lo que se ve
+/// ([`paste_framed`](Self::paste_framed), [`since`](Self::since) y
+/// [`submit`](Self::submit)). Una orden a un terminal que ya no está da un error que
+/// lo dice ([`Error::is_closed`](crate::Error::is_closed)).
 ///
 /// Dejar de esperar una respuesta no deshace lo pedido, salvo en
 /// [`open`](Self::open).
@@ -64,7 +66,9 @@ pub trait TerminalHost: Send + Sync {
     /// Por muchos que escuchen, si nadie mira la pantalla no se hace ninguno por lo que
     /// escriba el programa. Se hacen los de siempre, escuche alguien o no: como mucho uno
     /// cada vez que se cambia el tamaño ([`resize`](Self::resize)) o el tema
-    /// ([`set_theme`](Self::set_theme)), y uno por segundo si se graba.
+    /// ([`set_theme`](Self::set_theme)) o se pregunta por un pegado
+    /// ([`paste_framed`](Self::paste_framed), [`since`](Self::since) y
+    /// [`submit`](Self::submit)), y uno por segundo si se graba.
     ///
     /// Vale lo mismo que con [`attach`](Self::attach), con tres diferencias:
     ///
@@ -84,7 +88,84 @@ pub trait TerminalHost: Send + Sync {
     /// Una tecla o un pegado que el programa recibe devuelve a la pantalla, si se
     /// había subido por el historial ([`scroll`](Self::scroll)): quien escribe
     /// quiere ver lo que escribe. Soltar la tecla, el ratón y el foco no.
+    ///
+    /// Un Intro sin Mayús, Ctrl ni Alt espera a que se procese lo que ya haya llegado del
+    /// programa, que es 1 MiB y pico como mucho. Es el que manda un mensaje, y para saber
+    /// después si se mandó hay que saber cómo estaba el programa al pulsarlo
+    /// ([`submit`](Self::submit)). Las demás teclas, como Ctrl+C, no esperan.
     fn input(&self, id: TerminalId, event: InputEvent) -> impl Future<Output = Result<()>> + Send;
+
+    /// Pega esos trozos, uno detrás de otro y cada uno en su pegado, **solo si en ese
+    /// instante el programa tiene pedido el pegado entre corchetes**. Si no, no le llega
+    /// ni un byte, y la respuesta dice por qué. Un error tampoco deja nada escrito.
+    ///
+    /// Es para escribirle a un programa, como un agente, algo que el usuario no está
+    /// tecleando. Lo que pega el usuario va por [`input`](Self::input).
+    ///
+    /// `sign` es lo que enseña ese programa cuando ha recibido un pegado así, y con ello
+    /// se sabe después si lo tiene en su cuadro. Tiene que ser algo que salga cuando lo ha
+    /// recibido **entero**, y que quepa en una línea. Se cuenta cuántas veces está ya en la
+    /// pantalla, porque la de otro pegado puede seguir a la vista.
+    ///
+    /// - Los trozos vacíos se saltan. Si no queda ninguno, es un error.
+    /// - Con la señal en blanco se pega igual, y no se ve nunca: es para el programa que no
+    ///   enseña nada que buscar, y entonces el Intro lo pulsa siempre el usuario.
+    /// - Todos los caracteres de control se cambian por espacios, menos el salto de línea y
+    ///   el tabulador: el texto no puede cerrar los corchetes ni llevar un Intro.
+    /// - Va entero o no va. Si el programa tarda en leerlo se queda esperando su turno, y
+    ///   mientras tanto la señal no sale.
+    /// - Cuenta como teclear: si se había subido por el historial, se vuelve a la pantalla;
+    ///   y desde entonces hay algo sin mandar.
+    ///
+    /// Deja sin valor el pegado anterior de este terminal, si llega a pegar.
+    fn paste_framed(
+        &self,
+        id: TerminalId,
+        parts: Vec<String>,
+        sign: String,
+    ) -> impl Future<Output = Result<Pasted>> + Send;
+
+    /// Cómo está el último pegado de [`paste_framed`](Self::paste_framed): si se ve, y qué
+    /// se ha tecleado desde entonces. No cambia nada, así que se puede preguntar las veces
+    /// que haga falta. Es un error si `paste` no es el último de este terminal.
+    ///
+    /// **Se ve** si la señal está en la pantalla más veces que antes de pegar. Se busca en
+    /// lo que el programa tiene en su pantalla en ese momento, con todo lo que haya escrito
+    /// hasta entonces, y se encuentra también si el ajuste automático la ha partido entre
+    /// dos filas. Si la ha partido el programa, no.
+    ///
+    /// Y **no se ve**, aunque esté, si no se puede asegurar que es la de este pegado o que
+    /// el programa lo sigue esperando:
+    ///
+    /// - se ha subido por el historial: al volver abajo se vuelve a ver;
+    /// - el programa está en la otra pantalla que cuando se pegó, la principal o la
+    ///   alternativa: al volver a la suya, también;
+    /// - está a medias de pintar (modo 2026), o ya no tiene pedidos los corchetes;
+    /// - ha cambiado el tamaño del terminal desde que se pegó. **Esto ya no tiene
+    ///   vuelta**: al recolocarse las líneas puede asomar la señal de otro pegado;
+    /// - el programa ha acabado.
+    fn since(&self, id: TerminalId, paste: PasteId) -> impl Future<Output = Result<Since>> + Send;
+
+    /// Pulsa Intro para mandar el último pegado de [`paste_framed`](Self::paste_framed),
+    /// **solo si en ese instante se ve ([`since`](Self::since)), no se ha tecleado nada ni
+    /// antes ni después, y el programa no ha dicho que trabaja o que espera algo**. Si no,
+    /// no pulsa nada, y la respuesta dice por qué. Un error tampoco deja nada pulsado.
+    ///
+    /// Un pegado no se manda dos veces: el Intro cuenta como tecleado.
+    ///
+    /// Entre mirar y pulsar no cabe nada de lo que haya llegado al terminal. Lo que no se
+    /// puede ver es lo que el programa haya empezado a pintar y no haya llegado todavía.
+    /// Cuánto tiempo tiene que llevar viéndose antes de pulsar lo decide quien llama.
+    fn submit(
+        &self,
+        id: TerminalId,
+        paste: PasteId,
+    ) -> impl Future<Output = Result<Submitted>> + Send;
+
+    /// Apunta que en el cuadro del programa ha entrado algo sin pasar por el terminal, como
+    /// una mención que le manda el editor. Cuenta como tecleado, así que se llama **antes**
+    /// de mandarlo.
+    fn mark_typed(&self, id: TerminalId) -> impl Future<Output = Result<()>> + Send;
 
     /// Mueve por el historial la ventana que se ve, y el programa no se entera. La
     /// que se ve ahora la dicen [`Frame::top_line`], [`Frame::lines`] y
@@ -190,6 +271,9 @@ struct Terminals {
     last_id: u64,
     /// El del último enganche.
     last_consumer: ConsumerKey,
+    /// El del último pegado. Es de todos los terminales, para que el de uno no valga para
+    /// otro.
+    last_paste: u64,
     open: HashMap<TerminalId, Terminal>,
 }
 
@@ -358,6 +442,40 @@ impl TerminalHost for InProcHost {
 
     async fn input(&self, id: TerminalId, event: InputEvent) -> Result<()> {
         self.request("escribir en", id, |reply| Command::Input(event, reply))
+            .await
+    }
+
+    async fn paste_framed(
+        &self,
+        id: TerminalId,
+        parts: Vec<String>,
+        sign: String,
+    ) -> Result<Pasted> {
+        let paste = {
+            let mut terminals = self.lock();
+            terminals.last_paste += 1;
+            PasteId::new(terminals.last_paste)
+        };
+        self.request("pegar en", id, |reply| {
+            Command::Paste(paste, parts, sign, reply)
+        })
+        .await
+    }
+
+    async fn since(&self, id: TerminalId, paste: PasteId) -> Result<Since> {
+        self.request("mirar lo pegado en", id, |reply| {
+            Command::Since(paste, reply)
+        })
+        .await
+    }
+
+    async fn submit(&self, id: TerminalId, paste: PasteId) -> Result<Submitted> {
+        self.request("pulsar Intro en", id, |reply| Command::Submit(paste, reply))
+            .await
+    }
+
+    async fn mark_typed(&self, id: TerminalId) -> Result<()> {
+        self.request("apuntar lo que ha entrado en", id, Command::MarkTyped)
             .await
     }
 
