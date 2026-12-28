@@ -202,6 +202,13 @@ mod tests {
         [kit.font_family.clone(), kit.mono_font_family.clone()]
     }
 
+    /// Cuáles de esas son las nuestras. De las demás no se dice el nombre: en estos tests no hay
+    /// ninguna instalada, y el kit puede quedarse con una cualquiera (`src/theme/system_font.rs` de
+    /// `gpui-component` 1.2.0).
+    fn are_ours([interface, mono]: &[SharedString; 2]) -> [bool; 2] {
+        [interface == "IBM Plex Sans", mono == "Lilex"]
+    }
+
     /// Arranca con las letras de `folder`: las que quedan en el kit, y lo que ha ido mal.
     fn start(folder: &Path, cx: &mut TestAppContext) -> ([SharedString; 2], Vec<FontProblem>) {
         let problems = cx.update(|cx| crate::init_with_fonts(folder, cx));
@@ -325,8 +332,6 @@ mod tests {
     fn si_un_archivo_falta_o_esta_mal_no_se_carga_su_familia(cx: &mut TestAppContext) {
         const BOLD: &str = "lilex/Lilex-Bold.ttf";
         const TITLES: &str = "ibm-plex-sans/IBMPlexSans-SemiBold.ttf";
-        cx.update(gpui_component::init);
-        let of_kit = cx.update(|cx| families_of_kit(cx));
         type Spoil = fn(&Path);
         let cases: [(&str, Spoil, &str, &str); 6] = [
             (
@@ -385,30 +390,20 @@ mod tests {
             let (families, problems) = start(&copy.0, &mut cx);
             assert_eq!(problems, [FontProblem { file, reason }], "{name}");
             // La otra familia sale igual.
-            let expected = if file == BOLD {
-                ["IBM Plex Sans".into(), of_kit[1].clone()]
-            } else {
-                [of_kit[0].clone(), "Lilex".into()]
-            };
-            assert_eq!(families, expected, "{name}");
+            let expected = [file == BOLD, file == TITLES];
+            assert_eq!(are_ours(&families), expected, "{name}: {families:?}");
         }
     }
 
     #[gpui::test]
     fn si_el_sistema_no_quiere_un_archivo_no_se_carga_su_familia(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
-        let [interface, mono] = cx.update(|cx| families_of_kit(cx));
-        let cases: [(&str, &str, [SharedString; 2]); 2] = [
+        let cases = [
             (
                 "ibm-plex-sans/IBMPlexSans-SemiBold.ttf",
                 "ibm-plex-sans/",
-                [interface, "Lilex".into()],
+                [false, true],
             ),
-            (
-                "lilex/Lilex-Bold.ttf",
-                "lilex/",
-                ["IBM Plex Sans".into(), mono],
-            ),
+            ("lilex/Lilex-Bold.ttf", "lilex/", [true, false]),
         ];
         for (refused, file, expected) in cases {
             let mut cx = TestAppContext::build_with_text_system(
@@ -420,7 +415,7 @@ mod tests {
             let reason = "rejected";
             assert_eq!(problems, [FontProblem { file, reason }]);
             // La otra familia sale igual.
-            assert_eq!(families, expected, "{file}");
+            assert_eq!(are_ours(&families), expected, "{file}: {families:?}");
         }
     }
 
