@@ -183,7 +183,7 @@ Además: `crates/bins/*`, `xtask/` (comandos del proyecto), `spikes/` (prototipo
 | `tg-agent` | Trait `AgentAdapter`, descriptores, capacidades, máquina de estados | 2 |
 | `tg-agent-pty` | Adaptadores de TUIs en PTY a partir de definiciones declarativas | 2 |
 | `tg-sessions` | `SessionManager`, persistencia, cola de atención (nota 0016) | 2 |
-| `tg-doc` | Búfer de texto, deshacer, tree-sitter, diff | 3 |
+| `tg-doc` | Un archivo de texto: abrirlo, guardarlo sin estropear nada, saber si otro lo ha cambiado y una copia de lo no guardado. El texto y deshacer son del editor del kit (nota 0022) | 3 |
 | `tg-project` | Árbol de archivos, vigilancia, búsqueda, apertura difusa | 3 |
 | `tg-review` | Conjuntos de cambios y comentarios en lote | 3 |
 | `tg-ide-mcp` | Trait `EditorContext`, servidor MCP con `rmcp`, puente IDE de Claude Code como adaptador que se apaga con un ajuste (nota 0005) | 3 |

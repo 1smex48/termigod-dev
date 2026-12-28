@@ -1,0 +1,27 @@
+[package]
+name = "tg-doc"
+description = "Un archivo de texto: abrirlo, guardarlo sin estropear nada, saber si ha cambiado por fuera y guardar una copia de lo no guardado"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `serde` y `serde_json` son para la cabecera de la copia de lo no guardado, y `sha2`, para la
+# huella de lo que se ha leído y el nombre de esa copia.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+# Cuántos nombres tiene un archivo y si es uno del disco. La biblioteca estándar todavía no lo
+# da en Windows, y con ella habría que escribir código que aquí no se permite.
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
+
+# Los atributos extendidos, donde van también los permisos con nombre (ACL) de Linux.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[lints]
+workspace = true

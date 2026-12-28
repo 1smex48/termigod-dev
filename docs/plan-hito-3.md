@@ -549,7 +549,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`, y lo que se proponga se apu
   - **La copia de lo no guardado**, en la carpeta de datos, solo para su dueño, a los dos segundos de dejar de teclear. Se borra al guardar o al descartar.
 - **Qué no**: ni texto en memoria, ni deshacer, ni colores.
 - **Tests**: abrir y guardar sin tocar nada, con CRLF, con los dos mezclados, con BOM y vacío; matar entre escribir y cambiar el nombre; un archivo de solo lectura, uno abierto por otro programa y una carpeta que ya no está; y al azar, que lo guardado es siempre lo de antes o lo nuevo, entero.
-- **Hecho cuando**: `cargo nextest run -p tg-doc`.
+- **Hecho cuando**: `cargo nextest run -p tg-doc`. **Hecho en local el 2026-12-28**, en Windows y por delegación del usuario (nota 0022, «Decisiones (2026-12-28), paquete P68»); falta el CI. Lo que se aparta de lo de arriba: si acaba o no en un salto de línea no se apunta, porque lo dice el texto; y los dos segundos de la copia los cuenta quien la pide (P70 y P71), porque aquí no hay hilos. Lo que queda abierto: en Windows se pierden los permisos puestos a mano en un archivo, y copiarlos pide `unsafe` (punto 5 de esa sección; está apuntado en P71 y P73).
 
 #### P69. `tg-project`: los archivos de una carpeta
 
@@ -563,14 +563,14 @@ Antes de cada uno se lee `docs/identidad-visual.md`, y lo que se proponga se apu
 #### P70. `tg-core`: órdenes de archivos
 
 - **Depende de**: P60, porque es el mismo crate, P68 y P69. **Tamaño**: 1 a 2.
-- **Qué**: abrir, guardar, preguntar si ha cambiado, la copia de lo no guardado y un evento con qué archivos la tienen, lo que hay en una carpeta, encontrar y buscar. La carpeta del proyecto es la de la sesión con la que está el usuario o, si no hay, la que él abra. Qué archivos había abiertos, en un archivo aparte. **Nada de esto ejecuta un programa.**
+- **Qué**: abrir, guardar, preguntar si ha cambiado, la copia de lo no guardado (al abrir se mira si el archivo tiene una, con `Drafts::of`: guardar otra la quita) y un evento con qué archivos la tienen, lo que hay en una carpeta, encontrar y buscar. La carpeta del proyecto es la de la sesión con la que está el usuario o, si no hay, la que él abra. Qué archivos había abiertos, en un archivo aparte. **Nada de esto ejecuta un programa.**
 - **Tests**: por `CoreHandle`; que buscar no frena a los terminales; y que solo se puede guardar en un archivo que se haya abierto antes.
 - **Hecho cuando**: `cargo nextest run -p tg-core`.
 
 #### P71. `tg-editor-view`: abrir, editar y guardar
 
 - **Depende de**: P67 y P70. **Tamaño**: 3 a 4.
-- **Qué**: el crate nuevo, y solo él: lo que hace falta en la ventana y en la revisión es de P73. Una pestaña por archivo, el editor del kit con nuestro tema, guardar, buscar y sustituir, ir a una línea, y el punto de lo no guardado.
+- **Qué**: el crate nuevo, y solo él: lo que hace falta en la ventana y en la revisión es de P73. Una pestaña por archivo, el editor del kit con nuestro tema, guardar, buscar y sustituir, ir a una línea, y el punto de lo no guardado. **Pendiente, y va antes de P73**: en Windows, guardar quita los permisos puestos a mano en un archivo y nadie lo dice (nota 0022, punto 5 de P68); o se copian, con una función `unsafe` en un cambio aparte y con su nota, o se advierte aquí.
   - **Si el archivo cambia por fuera y aquí no se ha tocado**, se pone al día solo, sin mover la vista y como un paso que se puede deshacer. **Si se ha tocado**, no se pisa nada: una franja con «Ver la diferencia», «Quedarme con lo mío» y «Cargar el del disco».
   - Cerrar una pestaña con algo sin guardar pregunta.
   - Al volver a abrir la app, lo que quedó sin guardar está, y lo dice.
@@ -588,7 +588,7 @@ Antes de cada uno se lee `docs/identidad-visual.md`, y lo que se proponga se apu
 
 #### P73. El editor, en la ventana y en la revisión
 
-- **Depende de**: P64 y P71. **Tamaño**: 1 a 3, en tres cambios. Va antes que P72: hasta que esté, el editor no se usa.
+- **Depende de**: P64 y P71, y de que esté decidido lo de los permisos de Windows, que P71 deja pendiente. **Tamaño**: 1 a 3, en tres cambios. Va antes que P72: hasta que esté, el editor no se usa.
 - **Qué**:
   1. `tg-shell`: «El editor delante» deja de estar apagado (`crates/ui/tg-shell/src/actions.rs:305`) y en el selector la tarjeta del editor se puede elegir, con «vista previa», que es lo que dice `docs/plan.md:41` hasta el hito 5. A quien ya eligió no se le vuelve a preguntar. En las otras dos disposiciones de fábrica sigue sin haber zona del editor: se abre al abrir un archivo. **Y cerrar la ventana con algo sin guardar pregunta**, en la misma pregunta que ya hace por las sesiones (`crates/ui/tg-shell/src/shell/questions.rs:284`).
   2. `tg-review-view`: abrir el archivo en la línea que se mira; y si tiene en el editor un cambio sin guardar, la revisión lo dice. Lo segundo lo sabe por el núcleo (P70), sin depender de `tg-editor-view`.

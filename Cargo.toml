@@ -36,6 +36,8 @@ toml = { version = "1.2.3", default-features = false, features = ["std", "parse"
 # `tg-pty` usa también `rustix`, con más features, que pide él.
 crossterm_winapi = "0.9.1"
 rustix = { version = "1.1.6", features = ["termios"] }
+# Cuántos nombres tiene un archivo en Windows, para `tg-doc`. Ya estaba en `Cargo.lock`, por GPUI.
+winapi-util = "0.1.11"
 signal-hook = { version = "0.4.6", default-features = false }
 # La API de Windows para `tg-pty`. Con la versión exacta, la del prototipo S4 (nota
 # 0003, «Decisiones (2026-12-17)», punto 1): es código `unsafe` escrito contra estas

@@ -6429,6 +6429,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-doc"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "winapi-util",
+]
+
+[[package]]
 name = "tg-git"
 version = "0.0.0"
 dependencies = [
